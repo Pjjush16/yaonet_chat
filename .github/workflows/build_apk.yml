@@ -1,0 +1,47 @@
+name: build_apk
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: 安装 SDK 组件（NDK 21.4 / cmake / build-tools 33）
+        run: |
+          yes | sdkmanager "platforms;android-33" "build-tools;33.0.0" "ndk;21.4.7075529" "cmake;3.22.1" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/21.4.7075529" >> "$GITHUB_ENV"
+
+      - name: 生成本地 API_KEYS（编译期占位，后续换成自己的）
+        run: |
+          printf 'APP_ID=%s\nAPP_HASH=%s\n' "${TG_APP_ID:-1}" "${TG_APP_HASH:-0123456789abcdef0123456789abcdef}" > TMessagesProj/API_KEYS
+
+      - name: 适配 runner 自带的 cmake（原仓库写死 3.10.2）
+        run: sed -i "s/version '3.10.2'/version '3.22.1'/" TMessagesProj/build.gradle
+
+      - name: 编译 APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatDebug --no-daemon --stacktrace
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: yaonet_chat_apk
+          path: TMessagesProj_App/build/outputs/apk/**/*.apk
+          if-no-files-found: error
