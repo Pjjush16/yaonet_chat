@@ -1,4 +1,3 @@
-include ':TMessagesProj'
-include ':TMessagesProj_App'
-
+// 只构建我们自己的应用模块；Telegram 源码保留在仓库里作为界面素材池，
+// 需要搬哪个界面再逐个引入，避免被 MTProto / NDK / API_KEYS 拖住构建。
 include ':YaonetApp'
