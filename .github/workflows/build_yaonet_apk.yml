@@ -34,9 +34,13 @@ jobs:
           ls -l "$RUNNER_TEMP/yaonet.p12"
       - name: 打印签名指纹（公开信息，用于核对 assetlinks）
         run: |
+          set +e
           keytool -list -v -keystore "$RUNNER_TEMP/yaonet.p12" \
             -storepass "${{ secrets.YAONET_KEYSTORE_PASSWORD }}" \
-            -alias "${{ secrets.YAONET_KEY_ALIAS }}" | grep -iE "Alias name|Valid from|SHA256:"
+            -alias "${{ secrets.YAONET_KEY_ALIAS }}" > "$RUNNER_TEMP/fp.txt" 2>&1
+          echo "keytool exit=$?"
+          sed -n '1,50p' "$RUNNER_TEMP/fp.txt"
+          grep -i "SHA256:" "$RUNNER_TEMP/fp.txt" | sed 's/^[[:space:]]*//' || echo "::warning::没取到指纹，见上面的 keytool 输出"
       - name: 编译 release
         run: |
           chmod +x gradlew
