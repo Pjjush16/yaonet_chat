@@ -22,16 +22,32 @@ jobs:
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           J17="$(ls -d /usr/lib/jvm/*17* 2>/dev/null | head -1)"
-          echo "sdk=$SDK jdk17=$J17"
           (yes | JAVA_HOME="$J17" "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1) || true
           JAVA_HOME="$J17" "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-33" "build-tools;33.0.0"
           ls "$SDK/platforms" "$SDK/build-tools"
-      - name: 编译
+      - name: 还原发布签名密钥
+        run: |
+          printf '%s' "${{ secrets.YAONET_KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/yaonet.p12"
+          echo "YAONET_KEYSTORE_FILE=$RUNNER_TEMP/yaonet.p12" >> "$GITHUB_ENV"
+          echo "YAONET_KEYSTORE_PASSWORD=${{ secrets.YAONET_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          echo "YAONET_KEY_ALIAS=${{ secrets.YAONET_KEY_ALIAS }}" >> "$GITHUB_ENV"
+          ls -l "$RUNNER_TEMP/yaonet.p12"
+      - name: 打印签名指纹（公开信息，用于核对 assetlinks）
+        run: |
+          keytool -list -v -keystore "$RUNNER_TEMP/yaonet.p12" \
+            -storepass "${{ secrets.YAONET_KEYSTORE_PASSWORD }}" \
+            -alias "${{ secrets.YAONET_KEY_ALIAS }}" | grep -iE "Alias name|Valid from|SHA256:"
+      - name: 编译 release
         run: |
           chmod +x gradlew
-          ./gradlew :YaonetApp:assembleDebug --no-daemon --stacktrace
+          ./gradlew :YaonetApp:assembleRelease --no-daemon --stacktrace
+      - name: 校验签名
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APK=$(ls YaonetApp/build/outputs/apk/release/*.apk | head -1)
+          "$SDK/build-tools/33.0.0/apksigner" verify --print-certs "$APK" | grep -iE "Signer #1 certificate SHA-256|Verified using"
       - uses: actions/upload-artifact@v4
         with:
           name: yaonet_chat_apk
-          path: YaonetApp/build/outputs/apk/debug/*.apk
+          path: YaonetApp/build/outputs/apk/release/*.apk
           if-no-files-found: error
