@@ -159,20 +159,22 @@ public class MainActivity extends Activity {
                 String id = user != null ? user.optString("id", "?") : "?";
                 meText = "已登录 " + name + "\n账号 " + id;
 
-                JSONArray convs = new JSONArray(get("/api/conversations"));
+                // 后端返回 {"conversations":[{id,kind,title,members:[{id,username,nickname,avatar}],peer_read,...}]}
+                JSONObject convs = new JSONObject(get("/api/conversations"));
                 JSONArray arr = convs.optJSONArray("conversations");
-                if (arr == null) arr = convs.optJSONArray("items");
-                if (arr == null) arr = convs;
+                if (arr == null) arr = new JSONArray();
                 list.append("会话 ").append(arr.length()).append(" 个\n\n");
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject c = arr.optJSONObject(i);
                     if (c == null) continue;
-                    String title = c.optString("title", "");
-                    if (TextUtils.isEmpty(title)) title = c.optString("name", "未命名会话");
                     String kind = c.optString("kind", "");
                     String cid = c.optString("id", "");
+                    String title = c.optString("title", "");
+                    if (TextUtils.isEmpty(title)) title = peerName(c, id, kind);
                     list.append("· ").append(title);
                     if (!TextUtils.isEmpty(kind)) list.append("  [").append(kind).append("]");
+                    String last = c.optString("last_at", "");
+                    if (!TextUtils.isEmpty(last)) list.append("  ").append(fmtTime(c.optLong("last_at", 0)));
                     list.append("\n   ").append(cid).append("\n\n");
                 }
             } catch (Exception e) {
@@ -185,6 +187,36 @@ public class MainActivity extends Activity {
                 listView.setText(body);
             });
         }).start();
+    }
+
+    /** 单聊没有 title，取对方昵称（没有昵称就用用户名）。 */
+    private String peerName(JSONObject conv, String selfId, String kind) {
+        if ("group".equals(kind)) return "群聊";
+        JSONArray members = conv.optJSONArray("members");
+        if (members == null) return "未命名会话";
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m == null) continue;
+            if (!TextUtils.equals(m.optString("id", ""), selfId)) {
+                String nick = m.optString("nickname", "");
+                return TextUtils.isEmpty(nick) ? m.optString("username", "未命名会话") : nick;
+            }
+        }
+        return "未命名会话";
+    }
+
+    /** 时间戳 → 今天显示 HH:mm，其他显示 M月d日。 */
+    private String fmtTime(long ts) {
+        if (ts <= 0) return "";
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        c.setTimeInMillis(ts);
+        if (c.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR)
+                && c.get(java.util.Calendar.DAY_OF_YEAR) == now.get(java.util.Calendar.DAY_OF_YEAR)) {
+            return String.format(java.util.Locale.CHINA, "%02d:%02d",
+                    c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE));
+        }
+        return (c.get(java.util.Calendar.MONTH) + 1) + "月" + c.get(java.util.Calendar.DAY_OF_MONTH) + "日";
     }
 
     private String get(String path) throws Exception {
