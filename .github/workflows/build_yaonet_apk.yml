@@ -21,9 +21,10 @@ jobs:
       - name: 安装 SDK 组件
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          echo "sdk=$SDK"
-          (yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1) || true
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-33" "build-tools;33.0.0" > /dev/null
+          J17="$(ls -d /usr/lib/jvm/*17* 2>/dev/null | head -1)"
+          echo "sdk=$SDK jdk17=$J17"
+          (yes | JAVA_HOME="$J17" "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1) || true
+          JAVA_HOME="$J17" "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-33" "build-tools;33.0.0"
           ls "$SDK/platforms" "$SDK/build-tools"
       - name: 编译
         run: |
