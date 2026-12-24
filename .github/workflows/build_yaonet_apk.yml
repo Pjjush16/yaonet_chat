@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - 'YaonetApp/**'
-      - 'gradle.properties'
+      - 'settings.gradle'
       - '.github/workflows/build_yaonet_apk.yml'
 
 jobs:
@@ -22,12 +22,13 @@ jobs:
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           echo "sdk=$SDK"
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" "build-tools;33.0.0" > /dev/null
+          (yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1) || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-33" "build-tools;33.0.0" > /dev/null
+          ls "$SDK/platforms" "$SDK/build-tools"
       - name: 编译
         run: |
           chmod +x gradlew
-          ./gradlew :YaonetApp:assembleDebug --no-daemon
+          ./gradlew :YaonetApp:assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: yaonet_chat_apk
