@@ -50,7 +50,16 @@ jobs:
           echo "NINJA_PATH=$NINJA_PATH"
           cd TMessagesProj/jni
           if [ -f libvpx/build/arm64-v8a/lib/libvpx.a ]; then echo "libvpx 已缓存，跳过"; else ./build_libvpx_clang.sh arm64; fi
-          if [ -f ffmpeg/build/arm64-v8a/lib/libavcodec.a ]; then echo "ffmpeg 已缓存，跳过"; else ./patch_ffmpeg.sh; ./build_ffmpeg_clang.sh arm64; fi
+          # 0002 补丁是 2021 年针对旧版 get_bits.h 写的，会把 libavutil 的公共头从 get_bits.h 里删掉，
+          # 而这里固定的 ffmpeg 是 2022-12 的提交，删了就直接 implicit declaration 报错。
+          # 只保留 0001 和“复制内部头文件”那部分。
+          if [ -f ffmpeg/build/arm64-v8a/lib/libavcodec.a ]; then
+            echo "ffmpeg 已缓存，跳过"
+          else
+            sed -i '/0002-compilation-magic-2.patch/d' patch_ffmpeg.sh
+            ./patch_ffmpeg.sh
+            ./build_ffmpeg_clang.sh arm64
+          fi
           if [ -f boringssl/build/arm64-v8a/crypto/libcrypto.a ]; then echo "boringssl 已缓存，跳过"; else ./build_boringssl.sh arm64; fi
           ls -l ffmpeg/build/arm64-v8a/lib libvpx/build/arm64-v8a/lib boringssl/build/arm64-v8a/crypto
       - name: 写 API_KEYS 占位（M1 不连 Telegram，只为满足编译期常量）
