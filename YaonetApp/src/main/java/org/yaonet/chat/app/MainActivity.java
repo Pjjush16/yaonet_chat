@@ -280,8 +280,9 @@ public class MainActivity extends Activity {
             try {
                 HttpURLConnection c = open(IM + "/api/conversations", "GET", tk);
                 String body = readAll(c);
-                if (c.getResponseCode() != 200) {
-                    ui.post(() -> list.setText("会话列表读取失败（HTTP " + c.getResponseCode() + "）\n" + body));
+                final int status = c.getResponseCode();
+                if (status != 200) {
+                    ui.post(() -> list.setText("会话列表读取失败（HTTP " + status + "）\n" + body));
                     return;
                 }
                 JSONObject j = new JSONObject(body);
