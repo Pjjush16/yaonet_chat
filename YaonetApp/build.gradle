@@ -21,7 +21,7 @@ android {
         // 换 one 域或改绑定域名时，这三行跟着改，不需要动 Java 代码。
         buildConfigField "String", "ONE_BASE", '"https://one.yaonet.de5.net"'
         buildConfigField "String", "IM_BASE", '"https://chat.yaonet.de5.net"'
-        buildConfigField "String", "ONE_CLIENT_ID", '"app_f21285c6e6183783"'
+        buildConfigField "String", "ONE_CLIENT_ID", '"app_cb1a732632af29ef"'
     }
 
     compileOptions {
