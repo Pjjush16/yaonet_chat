@@ -3,5 +3,35 @@
     xmlns:tools="http://schemas.android.com/tools"
     package="org.telegram.messenger.regular"
     android:installLocation="auto">
-    <application android:name="org.telegram.messenger.ApplicationLoaderImpl" tools:replace="name" />
+    <application android:name="org.telegram.messenger.ApplicationLoaderImpl" tools:replace="name">
+        <!-- M2：自有入口。Telegram 的 LaunchActivity 仍在包里，等界面接完再决定谁当主入口。 -->
+        <activity
+            android:name="org.yaonet.shell.ShellActivity"
+            android:exported="true"
+            android:label="YAONET Chat"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode">
+            <!-- ONE 授权回跳：yaonet-shell://oauth/callback -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="yaonet-shell"
+                    android:host="oauth"
+                    android:path="/callback" />
+            </intent-filter>
+        </activity>
+        <activity-alias
+            android:name="org.yaonet.shell.ShellAlias"
+            android:exported="true"
+            android:label="YAONET Chat"
+            android:targetActivity="org.yaonet.shell.ShellActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+    </application>
 </manifest>
