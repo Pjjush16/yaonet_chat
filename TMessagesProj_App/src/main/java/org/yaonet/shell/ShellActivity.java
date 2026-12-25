@@ -614,12 +614,12 @@ public class ShellActivity extends Activity {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 
-    private TextView text(String s, int sp, int color, Typeface tf) {
+    private TextView text(String s, int sp, int color, int style) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
-        t.setTypeface(tf);
+        t.setTypeface(Typeface.DEFAULT, style);
         return t;
     }
 
