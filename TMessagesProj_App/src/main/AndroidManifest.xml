@@ -4,7 +4,7 @@
     package="org.telegram.messenger.regular"
     android:installLocation="auto">
     <!-- M2：不走 Telegram 的 ApplicationLoaderImpl，避免启动时初始化整套 MTProto 内核 -->
-    <application android:name="android.app.Application">
+    <application android:name="android.app.Application" tools:replace="android:name">
         <!-- M2：自有入口。Telegram 的 LaunchActivity 仍在包里，等界面接完再决定谁当主入口。 -->
         <activity
             android:name="org.yaonet.shell.ShellActivity"
