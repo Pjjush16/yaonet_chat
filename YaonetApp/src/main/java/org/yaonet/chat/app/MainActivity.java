@@ -4,19 +4,22 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.util.Base64;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.text.TextUtils;
+import android.util.Base64;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -33,24 +36,19 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * YAONET Chat 安卓客户端（里程碑 M2：正规原生登录）。
+ * YAONET Chat 安卓壳（0.3.x）。
  *
- * 登录方式按 RFC 8252 走系统浏览器 + PKCE，不再用内嵌 WebView：
- *   1) 点「用浏览器登录」，用 ACTION_VIEW 打开 ONE 的 /oauth/authorize；
- *      redirect_uri 是 ONE 托管给本 App 的 https App Link（/oauth/native/<client_id>）；
- *   2) 登录完成后系统把 https 链接交给本 App（assetlinks.json 校验通过），
- *      或被 ONE 落地页自动用自定义 scheme 唤起；
- *   3) 用 code + code_verifier 在后台线程换 access_token（公开客户端，不带 secret）；
- *   4) 之后所有 IM 请求都带 Authorization: Bearer，Cookie 彻底不参与。
- *
- * 消息正文是端到端加密的，解密层在 M3 接；本页只负责身份与列表。
+ * 思路：不重写客户端界面。网页版 chat.yaonet.de5.net 已经包含端到端加密、群聊、语音等
+ * 全部功能，App 只负责它网站做不到的三件事：
+ *   1) 登录用系统浏览器 + PKCE（RFC 8252 要求，WebView 不能当 OAuth 入口）；
+ *   2) 拿 ONE 的 access_token 向 IM 换一张 sid 会话；
+ *   3) 把 sid 塞进 WebView 的 Cookie，然后整屏加载网页客户端 —— UI、加密、业务逻辑全部复用。
  */
 public class MainActivity extends Activity {
 
     private static final String PREFS = "yaonet";
     private static final String K_TOKEN = "access_token";
     private static final String K_REFRESH = "refresh_token";
-    private static final String K_EXP = "expires_at";
     private static final String K_VERIFIER = "pkce_verifier";
     private static final String K_STATE = "oauth_state";
 
@@ -60,23 +58,23 @@ public class MainActivity extends Activity {
     private static final String REDIRECT = ONE + "/oauth/native/" + CLIENT_ID;
     private static final String SCOPE = "openid profile";
 
-    private LinearLayout root;
+    private FrameLayout root;
+    private LinearLayout loginView;
     private TextView status;
-    private TextView list;
-    private Button loginBtn;
-    private Button logoutBtn;
-    private final Handler ui = new Handler(Looper.getMainLooper());
+    private ProgressBar spinner;
+    private WebView web;
+    private boolean webReady = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CookieManager.getInstance().setAcceptCookie(true);
         buildUi();
-        // 冷启动就是从浏览器跳回来的情况
         handleIntent(getIntent());
-        if (token() == null) {
-            setStatus("还没登录。点下面的按钮，用系统浏览器登录 YAONET ONE。");
+        if (token() != null) {
+            enterWeb();
         } else {
-            refreshAll();
+            setStatus("还没登录。点下面的按钮，用系统浏览器登录 YAONET ONE。");
         }
     }
 
@@ -87,73 +85,106 @@ public class MainActivity extends Activity {
         handleIntent(intent);
     }
 
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && web != null && web.getVisibility() == View.VISIBLE && web.canGoBack()) {
+            web.goBack();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
     // ---------------- 界面 ----------------
 
     private void buildUi() {
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(28), dp(20), dp(20));
-        root.setBackgroundColor(0xFFF4F5F2);
+        root = new FrameLayout(this);
+
+        loginView = new LinearLayout(this);
+        loginView.setOrientation(LinearLayout.VERTICAL);
+        loginView.setPadding(dp(22), dp(40), dp(22), dp(22));
+        loginView.setBackgroundColor(0xFFF4F5F2);
 
         TextView title = new TextView(this);
         title.setText("YAONET Chat");
-        title.setTextSize(22);
+        title.setTextSize(23);
         title.setTextColor(0xFF1D201F);
-        title.setPadding(0, 0, 0, dp(6));
-        root.addView(title);
+        loginView.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("登录会跳到系统浏览器完成，回来后直接进入聊天。");
+        sub.setTextSize(13);
+        sub.setTextColor(0xFF5C6360);
+        sub.setPadding(0, dp(8), 0, dp(22));
+        loginView.addView(sub);
 
         status = new TextView(this);
         status.setTextSize(13);
-        status.setTextColor(0xFF5C6360);
-        status.setLineSpacing(dp(4), 1f);
-        root.addView(status, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        status.setTextColor(0xFF1D201F);
+        status.setLineSpacing(dp(5), 1f);
+        loginView.addView(status);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, dp(18), 0, dp(14));
+        spinner = new ProgressBar(this);
+        spinner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(18);
+        loginView.addView(spinner, sp);
 
-        loginBtn = new Button(this);
+        Button loginBtn = new Button(this);
         loginBtn.setText("用浏览器登录");
         loginBtn.setAllCaps(false);
         loginBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { startLogin(); }
         });
-        row.addView(loginBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(20);
+        loginView.addView(loginBtn, lp);
 
-        logoutBtn = new Button(this);
-        logoutBtn.setText("退出登录");
-        logoutBtn.setAllCaps(false);
-        logoutBtn.setVisibility(View.GONE);
-        logoutBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { clearSession(); setStatus("已退出，本地令牌已清空。"); loginBtn.setEnabled(true); logoutBtn.setVisibility(View.GONE); list.setText(""); }
+        Button clearBtn = new Button(this);
+        clearBtn.setText("清除本地登录状态");
+        clearBtn.setAllCaps(false);
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                prefs().edit().clear().apply();
+                CookieManager.getInstance().removeAllCookies(null);
+                CookieManager.getInstance().flush();
+                setStatus("已清除。下次进入需要重新登录。");
+            }
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMargins(dp(10), 0, 0, 0);
-        row.addView(logoutBtn, lp);
-        root.addView(row);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.topMargin = dp(10);
+        loginView.addView(clearBtn, lp2);
 
-        ScrollView sv = new ScrollView(this);
-        list = new TextView(this);
-        list.setTextSize(13);
-        list.setTextColor(0xFF1D201F);
-        list.setLineSpacing(dp(6), 1f);
-        sv.addView(list);
-        root.addView(sv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(loginView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        web = new WebView(this);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        ws.setUserAgentString(ws.getUserAgentString() + " YaonetApp/" + BuildConfig.VERSION_NAME);
+        web.setWebViewClient(new WebViewClient());
+        web.setVisibility(View.GONE);
+        root.addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
     }
 
-    private void setStatus(String text) {
-        ui.post(() -> status.setText(text));
+    private void setStatus(final String text) {
+        runOnUiThread(() -> { status.setText(text); spinner.setVisibility(View.GONE); });
     }
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
 
-    // ---------------- PKCE 与登录 ----------------
+    // ---------------- 登录 ----------------
 
     private void startLogin() {
         try {
@@ -161,17 +192,14 @@ public class MainActivity extends Activity {
             String challenge = b64url(sha256(verifier.getBytes(StandardCharsets.US_ASCII)));
             String state = randomUrlSafe(16);
             prefs().edit().putString(K_VERIFIER, verifier).putString(K_STATE, state).apply();
-
             String url = ONE + "/oauth/authorize"
-                    + "?response_type=code"
-                    + "&client_id=" + enc(CLIENT_ID)
+                    + "?response_type=code&client_id=" + enc(CLIENT_ID)
                     + "&redirect_uri=" + enc(REDIRECT)
                     + "&scope=" + enc(SCOPE)
                     + "&state=" + enc(state)
                     + "&code_challenge=" + enc(challenge)
                     + "&code_challenge_method=S256";
             setStatus("正在打开浏览器…");
-            // 系统浏览器（外部 user-agent），不用内嵌 WebView
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (Exception e) {
             setStatus("发起登录失败：" + e.getMessage());
@@ -197,15 +225,16 @@ public class MainActivity extends Activity {
         String savedState = prefs().getString(K_STATE, null);
         if (code == null) return;
         if (savedState != null && state != null && !savedState.equals(state)) {
-            setStatus("state 不匹配，已拒绝这次回调（可能不是你自己发起的登录）。");
+            setStatus("state 不匹配，已拒绝这次回调。");
             return;
         }
+        spinner.setVisibility(View.VISIBLE);
         exchange(code);
     }
 
     private void exchange(final String code) {
         final String verifier = prefs().getString(K_VERIFIER, null);
-        if (verifier == null) { setStatus("缺少 code_verifier，请重新点登录。"); return; }
+        if (verifier == null) { setStatus("缺少 code_verifier，请重新登录。"); return; }
         setStatus("正在换取令牌…");
         new Thread(() -> {
             try {
@@ -222,91 +251,57 @@ public class MainActivity extends Activity {
                 os.write(formEncode(form).getBytes(StandardCharsets.UTF_8));
                 os.close();
                 String body = readAll(c);
-                int code2 = c.getResponseCode();
-                if (code2 != 200) { ui.post(() -> setStatus("换令牌失败（HTTP " + code2 + "）：" + body)); return; }
+                int status = c.getResponseCode();
+                if (status != 200) { setStatus("换令牌失败（HTTP " + status + "）：" + body); return; }
                 JSONObject j = new JSONObject(body);
-                long exp = System.currentTimeMillis() + j.optLong("expires_in", 3600) * 1000L;
                 prefs().edit()
                         .putString(K_TOKEN, j.getString("access_token"))
                         .putString(K_REFRESH, j.optString("refresh_token", null))
-                        .putLong(K_EXP, exp)
                         .remove(K_VERIFIER).remove(K_STATE)
                         .apply();
-                ui.post(() -> { loginBtn.setEnabled(true); logoutBtn.setVisibility(View.VISIBLE); });
-                loadMe();
-                loadConversations();
+                enterWeb();
             } catch (Exception e) {
-                ui.post(() -> setStatus("换令牌出错：" + e.getMessage()));
+                setStatus("换令牌出错：" + e.getMessage());
             }
         }).start();
     }
 
-    // ---------------- 业务请求 ----------------
+    // ---------------- 换取网页会话并进入 WebView ----------------
 
-    private void refreshAll() {
-        loginBtn.setEnabled(true);
-        logoutBtn.setVisibility(View.VISIBLE);
-        loadMe();
-        loadConversations();
-    }
-
-    private void loadMe() {
+    private void enterWeb() {
         final String tk = token();
         if (tk == null) return;
+        setStatus("正在建立会话…");
         new Thread(() -> {
             try {
-                HttpURLConnection c = open(IM + "/api/me", "GET", tk);
+                HttpURLConnection c = open(IM + "/api/auth/native-session", "POST", tk);
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                OutputStream os = c.getOutputStream();
+                os.write("{}".getBytes(StandardCharsets.UTF_8));
+                os.close();
                 String body = readAll(c);
-                int code = c.getResponseCode();
-                if (code == 401) { ui.post(() -> { clearSession(); setStatus("令牌失效了，请重新登录。"); }); return; }
-                if (code != 200) { ui.post(() -> setStatus("读取账号失败（HTTP " + code + "）：" + body)); return; }
-                JSONObject j = new JSONObject(body);
-                JSONObject u = j.optJSONObject("user");
-                JSONObject p = j.optJSONObject("profile");
-                final String who = u == null ? "?" : (u.optString("username") + "  ·  " + u.optString("id"));
-                final String nick = p == null ? "" : p.optString("nickname", "");
-                ui.post(() -> setStatus("已登录：" + who + (TextUtils.isEmpty(nick) ? "" : "（" + nick + "）")
-                        + "\n令牌方式：Bearer（无 Cookie）"));
-            } catch (Exception e) {
-                ui.post(() -> setStatus("读取账号出错：" + e.getMessage()));
-            }
-        }).start();
-    }
-
-    private void loadConversations() {
-        final String tk = token();
-        if (tk == null) return;
-        new Thread(() -> {
-            try {
-                HttpURLConnection c = open(IM + "/api/conversations", "GET", tk);
-                String body = readAll(c);
-                final int status = c.getResponseCode();
-                if (status != 200) {
-                    ui.post(() -> list.setText("会话列表读取失败（HTTP " + status + "）\n" + body));
+                int status = c.getResponseCode();
+                if (status == 401) {
+                    prefs().edit().remove(K_TOKEN).apply();
+                    setStatus("令牌已失效，请重新登录。");
                     return;
                 }
-                JSONObject j = new JSONObject(body);
-                JSONArray arr = j.optJSONArray("conversations");
-                StringBuilder sb = new StringBuilder();
-                if (arr == null || arr.length() == 0) {
-                    sb.append("还没有会话。");
-                } else {
-                    sb.append("会话（").append(arr.length()).append("）\n\n");
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject o = arr.optJSONObject(i);
-                        if (o == null) continue;
-                        String title = o.optString("title", "");
-                        if (TextUtils.isEmpty(title)) title = o.optString("kind", "会话");
-                        sb.append("· ").append(title)
-                          .append("\n  id: ").append(o.optString("id"))
-                          .append("\n  seq: ").append(o.optLong("last_seq", 0))
-                          .append("\n\n");
-                    }
-                }
-                final String text = sb.toString();
-                ui.post(() -> list.setText(text));
+                if (status != 200) { setStatus("建立会话失败（HTTP " + status + "）：" + body); return; }
+                String sid = new JSONObject(body).optString("sid", "");
+                if (TextUtils.isEmpty(sid)) { setStatus("建立会话失败：没有拿到会话标识。"); return; }
+                CookieManager cm = CookieManager.getInstance();
+                cm.setCookie(IM, "im_sid=" + sid + "; Path=/; Secure; SameSite=Lax");
+                cm.flush();
+                runOnUiThread(() -> {
+                    loginView.setVisibility(View.GONE);
+                    web.setVisibility(View.VISIBLE);
+                    spinner.setVisibility(View.GONE);
+                    web.loadUrl(IM + "/");
+                    webReady = true;
+                });
             } catch (Exception e) {
-                ui.post(() -> list.setText("会话列表出错：" + e.getMessage()));
+                setStatus("建立会话出错：" + e.getMessage());
             }
         }).start();
     }
@@ -320,10 +315,6 @@ public class MainActivity extends Activity {
     private String token() {
         String t = prefs().getString(K_TOKEN, null);
         return TextUtils.isEmpty(t) ? null : t;
-    }
-
-    private void clearSession() {
-        prefs().edit().remove(K_TOKEN).remove(K_REFRESH).remove(K_EXP).remove(K_VERIFIER).remove(K_STATE).apply();
     }
 
     private HttpURLConnection open(String url, String method, String bearer) throws Exception {
@@ -348,7 +339,7 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    private static String formEncode(Map<String, String> m) throws Exception {
+    private static String formEncode(Map<String, String> m) {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, String> e : m.entrySet()) {
             if (sb.length() > 0) sb.append('&');
