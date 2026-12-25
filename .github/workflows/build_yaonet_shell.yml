@@ -38,7 +38,7 @@ jobs:
             TMessagesProj/jni/ffmpeg/build
             TMessagesProj/jni/libvpx/build
             TMessagesProj/jni/boringssl/build
-          key: jni-arm64-v2-${{ hashFiles('TMessagesProj/jni/build_ffmpeg_clang.sh','TMessagesProj/jni/build_libvpx_clang.sh','TMessagesProj/jni/build_boringssl.sh','TMessagesProj/jni/patch_ffmpeg.sh') }}-v1
+          key: jni-arm64-v3-${{ hashFiles('TMessagesProj/jni/build_ffmpeg_clang.sh','TMessagesProj/jni/build_libvpx_clang.sh','TMessagesProj/jni/build_boringssl.sh','TMessagesProj/jni/patch_ffmpeg.sh') }}-v1
       - name: 编译原生依赖（libvpx / ffmpeg / boringssl，仅 arm64）
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
@@ -57,6 +57,9 @@ jobs:
             echo "ffmpeg 已缓存，跳过"
           else
             ./build_ffmpeg_clang.sh arm64
+            # ffmpeg 本体已经编完，再把两个补丁打到源码上，只为产出「能被 Telegram C++ 直接 include」的头文件：
+            # 0001 把 isom.h 里的内部依赖去掉，0002 把 get_bits.h / golomb.h 精简掉。
+            patch -d ffmpeg -p1 < patches/ffmpeg/0001-compilation-magic.patch
             patch -d ffmpeg -p1 < patches/ffmpeg/0002-compilation-magic-2.patch
             sed -i '/0001-compilation-magic.patch/d; /0002-compilation-magic-2.patch/d' patch_ffmpeg.sh
             ./patch_ffmpeg.sh
