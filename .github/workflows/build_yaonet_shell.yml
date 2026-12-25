@@ -26,7 +26,7 @@ jobs:
           J17="$(ls -d /usr/lib/jvm/*17* 2>/dev/null | head -1)"
           (yes | JAVA_HOME="$J17" "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1) || true
           JAVA_HOME="$J17" "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
-            "platforms;android-33" "build-tools;33.0.0" "ndk;21.4.7075529" "cmake;3.10.2"
+            "platforms;android-33" "build-tools;33.0.0" "ndk;21.4.7075529" "cmake;3.22.1"
           ls "$SDK/ndk" "$SDK/cmake"
       - name: 写 API_KEYS 占位（M1 不连 Telegram，只为满足编译期常量）
         run: |
