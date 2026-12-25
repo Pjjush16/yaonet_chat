@@ -38,7 +38,7 @@ jobs:
             TMessagesProj/jni/ffmpeg/build
             TMessagesProj/jni/libvpx/build
             TMessagesProj/jni/boringssl/build
-          key: jni-arm64-v3-${{ hashFiles('TMessagesProj/jni/build_ffmpeg_clang.sh','TMessagesProj/jni/build_libvpx_clang.sh','TMessagesProj/jni/build_boringssl.sh','TMessagesProj/jni/patch_ffmpeg.sh') }}-v1
+          key: jni-arm64-v4-${{ hashFiles('TMessagesProj/jni/build_ffmpeg_clang.sh','TMessagesProj/jni/build_libvpx_clang.sh','TMessagesProj/jni/build_boringssl.sh','TMessagesProj/jni/patch_ffmpeg.sh') }}-v1
       - name: 编译原生依赖（libvpx / ffmpeg / boringssl，仅 arm64）
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
@@ -64,7 +64,24 @@ jobs:
             sed -i '/0001-compilation-magic.patch/d; /0002-compilation-magic-2.patch/d' patch_ffmpeg.sh
             ./patch_ffmpeg.sh
           fi
-          if [ -f boringssl/build/arm64-v8a/crypto/libcrypto.a ]; then echo "boringssl 已缓存，跳过"; else ./build_boringssl.sh arm64; fi
+          if [ -f boringssl/build/arm64-v8a/crypto/libcrypto.a ]; then
+            echo "boringssl 已缓存，跳过"
+          else
+            # tgcalls 的 legacy 实现要用 AES_ige_encrypt，BoringSSL 自己不带，得先打仓库里的补丁
+            (
+              cd boringssl
+              for p in ../patches/boringssl/0001-add-aes-ige-mode.patch \
+                       ../patches/boringssl/0001-only-build-what-we-need.patch \
+                       ../patches/boringssl/0001-do-not-build-tests.patch; do
+                if git apply --3way "$p" 2>/dev/null || git apply "$p" 2>/dev/null; then
+                  echo "补丁已应用：$p"
+                else
+                  echo "补丁跳过（对不上就算了）：$p"
+                fi
+              done
+            )
+            ./build_boringssl.sh arm64
+          fi
           ls -l ffmpeg/build/arm64-v8a/lib libvpx/build/arm64-v8a/lib boringssl/build/arm64-v8a/crypto
       - name: 写 API_KEYS 占位（M1 不连 Telegram，只为满足编译期常量）
         run: |
