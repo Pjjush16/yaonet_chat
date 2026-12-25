@@ -18,27 +18,32 @@
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
             android:windowSoftInputMode="adjustResize">
+
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- App Links：ONE 授权完跳回 https://chat.yaonet.de5.net/oauth/app?code=…，
-                 系统按 assetlinks.json 里的签名指纹校验通过后直接进 App，不经过选择器。 -->
+            <!-- 主通道：ONE 托管给本 App 的 https App Link。
+                 系统拿 one.yaonet.de5.net/.well-known/assetlinks.json 里的包名 + 签名指纹校验，
+                 通过后浏览器跳转会被直接交给本 App，不弹选择器、不经过中转页。 -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="chat.yaonet.de5.net" android:pathPrefix="/oauth/app" />
+                <data android:scheme="https"
+                      android:host="one.yaonet.de5.net"
+                      android:pathPrefix="/oauth/native/" />
             </intent-filter>
 
-            <!-- 兜底：App Links 校验没过的机器（旧系统 / 非 Play 安装）走自定义 scheme -->
+            <!-- 兜底：App Links 没校验通过时，ONE 的落地页会用这个自定义 scheme 唤起。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="yaonet-chat" android:host="oauth" />
+                <data android:scheme="yaonet-chat" android:host="oauth" android:pathPrefix="/callback" />
             </intent-filter>
+
         </activity>
     </application>
 </manifest>
