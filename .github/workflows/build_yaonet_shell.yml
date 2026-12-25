@@ -31,6 +31,28 @@ jobs:
           JAVA_HOME="$J17" "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-33" "build-tools;33.0.0" "ndk;21.4.7075529" "cmake;3.22.1"
           ls "$SDK/ndk" "$SDK/cmake"
+      - name: 缓存原生依赖产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            TMessagesProj/jni/ffmpeg/build
+            TMessagesProj/jni/libvpx/build
+            TMessagesProj/jni/boringssl/build
+          key: jni-arm64-${{ hashFiles('TMessagesProj/jni/build_ffmpeg_clang.sh','TMessagesProj/jni/build_libvpx_clang.sh','TMessagesProj/jni/build_boringssl.sh','TMessagesProj/jni/patch_ffmpeg.sh') }}-v1
+      - name: 编译原生依赖（libvpx / ffmpeg / boringssl，仅 arm64）
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          export NDK="$SDK/ndk/21.4.7075529"
+          export BUILD_PLATFORM=linux-x86_64
+          export LLVM_BIN="$NDK/toolchains/llvm/prebuilt/$BUILD_PLATFORM/bin"
+          export VERSION=4.9
+          export NINJA_PATH="$(ls "$SDK"/cmake/*/bin/ninja 2>/dev/null | head -1)"
+          echo "NINJA_PATH=$NINJA_PATH"
+          cd TMessagesProj/jni
+          if [ -f libvpx/build/arm64-v8a/lib/libvpx.a ]; then echo "libvpx 已缓存，跳过"; else ./build_libvpx_clang.sh arm64; fi
+          if [ -f ffmpeg/build/arm64-v8a/lib/libavcodec.a ]; then echo "ffmpeg 已缓存，跳过"; else ./patch_ffmpeg.sh; ./build_ffmpeg_clang.sh arm64; fi
+          if [ -f boringssl/build/arm64-v8a/crypto/libcrypto.a ]; then echo "boringssl 已缓存，跳过"; else ./build_boringssl.sh arm64; fi
+          ls -l ffmpeg/build/arm64-v8a/lib libvpx/build/arm64-v8a/lib boringssl/build/arm64-v8a/crypto
       - name: 写 API_KEYS 占位（M1 不连 Telegram，只为满足编译期常量）
         run: |
           printf 'APP_ID=0\nAPP_HASH=00000000000000000000000000000000\n' > API_KEYS
