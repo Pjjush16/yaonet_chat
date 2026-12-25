@@ -104,6 +104,11 @@ android {
         targetSdkVersion 33
         versionName "8.9.0"
 
+        // YAONET：先只做 arm64，原生依赖（ffmpeg/libvpx/boringssl）也只编译这一个 ABI
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
         //obtain your own keys at https://core.telegram.org/api/obtaining_api_id
         buildConfigField 'int', 'APP_ID', getAppId()
