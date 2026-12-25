@@ -68,9 +68,9 @@ public final class OneAuth {
                 + "&client_id=" + enc(CLIENT_ID)
                 + "&code_verifier=" + enc(verifier);
         Object[] res = postFormRaw(ONE_BASE + "/oauth/token", form, null);
-        int code = (Integer) res[0];
+        int status = (Integer) res[0];
         JSONObject o = new JSONObject((String) res[1]);
-        if (code >= 400 || o.has("error")) {
+        if (status >= 400 || o.has("error")) {
             throw new IllegalStateException("换 token 失败：" + o.optString("error_description", o.optString("error")));
         }
         String token = o.optString("access_token", "");
