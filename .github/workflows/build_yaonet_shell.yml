@@ -30,8 +30,9 @@ jobs:
           ls "$SDK/ndk" "$SDK/cmake"
       - name: 写 API_KEYS 占位（M1 不连 Telegram，只为满足编译期常量）
         run: |
-          printf 'APP_ID=0\nAPP_HASH=00000000000000000000000000000000\n' > TMessagesProj/API_KEYS
-          cat TMessagesProj/API_KEYS
+          printf 'APP_ID=0\nAPP_HASH=00000000000000000000000000000000\n' > API_KEYS
+          cp API_KEYS TMessagesProj/API_KEYS
+          cat API_KEYS
       - name: 编译壳（arm64 debug）
         run: |
           chmod +x gradlew
