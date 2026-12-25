@@ -50,15 +50,19 @@ dependencies {
 def isWindows = String.valueOf(DefaultNativePlatform.currentOperatingSystem.toFamilyName() == OperatingSystemFamily.WINDOWS)
 
 //return an api key from a properties file.
-def getAppId(){
+//YAONET: 统一从仓库根目录读 API_KEYS，且文件缺失时给占位值，避免配置阶段直接炸构建。
+def apiKeysFile = new File(rootProject.projectDir, "API_KEYS")
+def apiKeyValue = { String key, String fallback ->
+    if (!apiKeysFile.exists()) return fallback
     Properties properties = new Properties()
-    properties.load(new FileInputStream("./API_KEYS"))
-    return properties.get("APP_ID")
+    apiKeysFile.withInputStream { properties.load(it) }
+    return properties.getProperty(key, fallback)
+}
+def getAppId(){
+    return apiKeyValue("APP_ID", "0")
 }
 def getAppHash(){
-    Properties properties = new Properties()
-    properties.load(new FileInputStream("./API_KEYS"))
-    return "\"" + properties.get("APP_HASH") + "\""
+    return "\"" + apiKeyValue("APP_HASH", "00000000000000000000000000000000") + "\""
 }
 
 android {
