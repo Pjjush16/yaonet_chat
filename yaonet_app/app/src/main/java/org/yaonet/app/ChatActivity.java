@@ -183,10 +183,11 @@ public class ChatActivity extends Activity {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.BG);
 
-        // 顶栏：.chat-header（padding 14、返回 36 圆角 12、头像 38、标题 16/800、副标题 12）
-        LinearLayout bar = Ui.row(this);
+        // 顶栏：.chat-header。高度和其它页面一样是 68（网页 .chat-header 只是覆盖了
+        // --yn-header-padding，而沉浸式变体根本不读这个变量，所以仍然是 68 / 左右 18），
+        // 元素间距按 .header-inner 的 gap:16px。
+        LinearLayout bar = Ui.headerBar(this);
         bar.setBackgroundColor(Ui.CARD);
-        bar.setPadding(Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
 
         FrameLayout backBox = new FrameLayout(this);
         backBox.setBackground(Ui.pressable(Ui.ACCENT_SOFT, 0xFFD8E5DD, 12, this));
@@ -203,11 +204,11 @@ public class ChatActivity extends Activity {
         Ui.AvatarView avatarTop = new Ui.AvatarView(this, title, Ui.dp(this, 38));
         avatarTop.setAvatar(avatarUrl);
         LinearLayout.LayoutParams avlp = new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38));
-        avlp.leftMargin = Ui.dp(this, 10);
+        avlp.leftMargin = Ui.dp(this, 16);
         bar.addView(avatarTop, avlp);
 
         LinearLayout nameBox = Ui.column(this);
-        nameBox.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 6), 0);
+        nameBox.setPadding(0, 0, Ui.dp(this, 6), 0);
         nameView = Ui.text(this, title, 16, Ui.TEXT, Ui.W800);   // 网页 .chat-title：800
         nameView.setSingleLine(true);
         nameView.setEllipsize(TextUtils.TruncateAt.END);

@@ -117,6 +117,24 @@ final class Ui {
         return l;
     }
 
+    /**
+     * 顶栏。网页那边所有页面共用同一个 .yn-immersive .site-header：
+     * height 68px（index.html 把 --yn-immersive-height 设成 68px）、左右 18px、
+     * align-items:center、上下 padding 为 0。高度是**写死的**，所以不管是 36px 的按钮
+     * 还是 20.8px 的标题，顶栏都一样高。
+     *
+     * 之前四个页面各写各的 padding，结果是：列表页 16+36+14=66、聊天页 14+38+14=66、
+     * 联系人页和我页 16+文字高+14≈58 —— 一个 App 里三种顶栏高度，切换 tab 时整页会往上跳一下。
+     */
+    static LinearLayout headerBar(Context c) {
+        LinearLayout bar = row(c);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(c, 18), 0, dp(c, 18), 0);
+        bar.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(c, 68)));
+        return bar;
+    }
+
     static View hLine(Context c) {
         View v = new View(c);
         v.setBackgroundColor(LINE);

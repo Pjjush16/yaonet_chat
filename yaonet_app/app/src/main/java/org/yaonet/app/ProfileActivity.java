@@ -67,10 +67,8 @@ public class ProfileActivity extends Activity {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.CARD);
 
-        // 顶栏：返回 + 标题 + 保存
-        LinearLayout bar = Ui.row(this);
-        bar.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 10));
-        bar.setGravity(Gravity.CENTER_VERTICAL);
+        // 顶栏：返回 + 标题 + 保存。和其它页面同一套 68dp，别在这里另造一个高度。
+        LinearLayout bar = Ui.headerBar(this);
         TextView back = Ui.text(this, "‹", 26, Ui.TEXT, Typeface.NORMAL);
         back.setGravity(Gravity.CENTER);
         back.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 12, this));

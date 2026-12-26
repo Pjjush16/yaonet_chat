@@ -163,9 +163,8 @@ public class MainActivity extends Activity {
         pane.setBackgroundColor(Ui.CARD);
 
         // 顶栏：网页是沉浸式 68px，左品牌、右「+」
-        LinearLayout bar = Ui.row(this);
+        LinearLayout bar = Ui.headerBar(this);
         bar.setBackgroundColor(Ui.CARD);
-        bar.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 14));
         bar.addView(Ui.brand(this, 20.8f), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         FrameLayout add = new FrameLayout(this);
@@ -200,8 +199,7 @@ public class MainActivity extends Activity {
         LinearLayout pane = Ui.column(this);
         pane.setBackgroundColor(Ui.CARD);
 
-        LinearLayout bar = Ui.row(this);
-        bar.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 14));
+        LinearLayout bar = Ui.headerBar(this);
         TextView t = Ui.text(this, "联系人", 20.8f, Ui.TEXT, Typeface.BOLD);
         t.setLetterSpacing(-0.02f);
         bar.addView(t);
@@ -252,9 +250,8 @@ public class MainActivity extends Activity {
         LinearLayout pane = Ui.column(this);
         pane.setBackgroundColor(Ui.CARD);
 
-        LinearLayout bar = Ui.row(this);
+        LinearLayout bar = Ui.headerBar(this);
         bar.setBackgroundColor(Ui.CARD);
-        bar.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 14));
         TextView t = Ui.text(this, "我", 20.8f, Ui.TEXT, Typeface.BOLD);
         t.setLetterSpacing(-0.02f);
         bar.addView(t);
