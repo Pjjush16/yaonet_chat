@@ -1,5 +1,7 @@
 package org.yaonet.app;
 
+import org.yaonet.chat.R;
+
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;

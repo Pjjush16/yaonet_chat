@@ -1583,7 +1583,7 @@ public class ChatActivity extends Activity {
                                     add.setText("加入");
                                     add.setTextSize(12.5f);
                                     add.setTextColor(Ui.ACCENT);
-                                    add.setTypeface(Ui.face(this, Ui.W700));
+                                    add.setTypeface(Ui.face(ChatActivity.this, Ui.W700));
                                     add.setPadding(Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3),
                                             Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3));
                                     add.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 8,

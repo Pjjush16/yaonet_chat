@@ -1715,7 +1715,7 @@ public class MainActivity extends Activity {
 
         TextView list = Ui.text(this, AsrDownload.diag(this), 10.5f, Ui.SUB, Ui.W400);
         list.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
-        list.setLineSpacing(Ui.dp(this, 2.5), 1.08f);
+        list.setLineSpacing(Ui.dp(this, 2.5f), 1.08f);
         list.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
         list.setBackground(Ui.round(Ui.FIELD, 12, this));
         card.addView(list);
