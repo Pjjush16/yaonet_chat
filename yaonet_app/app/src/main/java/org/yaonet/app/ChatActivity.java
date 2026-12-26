@@ -116,6 +116,7 @@ public class ChatActivity extends Activity {
     private boolean recWillCancel = false;// 手指已经拖到垃圾桶上方
     private Runnable holdTask;
     private boolean lastTrashOn = false;
+    private android.animation.ObjectAnimator dotAnim;
     private Runnable tipTask;
 
     /** 解密前要的成员设备列表，取一次就够，别每条消息都打一次接口。 */
@@ -386,6 +387,8 @@ public class ChatActivity extends Activity {
         recBar.addView(recWave, new LinearLayout.LayoutParams(0, Ui.dp(this, 36), 1f));
         recTime = Ui.text(this, "0:00,0", 12.5f, Ui.SUB, Typeface.NORMAL);
         recTime.setSingleLine(true);
+        // 网页 .rec-time 带 font-variant-numeric:tabular-nums，数字等宽，秒数跳动时不会左右抖
+        recTime.setFontFeatureSettings("tnum");
         recTime.setPadding(Ui.dp(this, 10), 0, 0, 0);
         recBar.addView(recTime);
         recBar.setVisibility(View.GONE);
@@ -617,15 +620,31 @@ public class ChatActivity extends Activity {
         if (on && !wasOn) buzz(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
-    private void blinkDot() {
+    /**
+     * 网页的红点是一句 CSS：animation:recordBlink 1.4s infinite，
+     * 0% opacity 1 → 50% opacity .2 → 100% opacity 1，也就是「1.4 秒往返一次」。
+     * 以前这里用 animate().withEndAction 递归重排，每 700ms 靠 Handler 再发一次，
+     * 节奏会被消息队列拖，跟网页对不上；改成一条 REVERSE 的无限动画，
+     * 时长 700ms × 去回 = 1.4s，插值器也照 CSS 的 ease 选加速-减速。
+     */
+    private void startDot() {
         if (recDot == null) return;
-        recDot.animate().alpha(recDot.getAlpha() > 0.5f ? 0.2f : 1f).setDuration(700)
-                .withEndAction(new Runnable() {
-                    @Override
-                    public void run() {
-                        blinkDot();
-                    }
-                }).start();
+        if (dotAnim != null) dotAnim.cancel();
+        recDot.setAlpha(1f);
+        dotAnim = android.animation.ObjectAnimator.ofFloat(recDot, "alpha", 1f, 0.2f);
+        dotAnim.setDuration(700);
+        dotAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        dotAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        dotAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        dotAnim.start();
+    }
+
+    private void stopDot() {
+        if (dotAnim != null) {
+            dotAnim.cancel();
+            dotAnim = null;
+        }
+        if (recDot != null) recDot.setAlpha(1f);
     }
 
     private void tip(final String text, final int ms) {
@@ -680,11 +699,7 @@ public class ChatActivity extends Activity {
         }
         if (recDel != null) recDel.setVisibility(View.VISIBLE);
         if (recBar != null) recBar.setVisibility(View.VISIBLE);
-        if (recDot != null) {
-            recDot.animate().cancel();
-            recDot.setAlpha(1f);
-            blinkDot();
-        }
+        startDot();
         sendState();
         // 录音的同时把引擎拉起来，两边并行，省掉录完再等模型的那几秒
         if (asr == null) {
@@ -757,10 +772,7 @@ public class ChatActivity extends Activity {
         recHold = false;
         recWillCancel = false;
         markTrash(false);
-        if (recDot != null) {
-            recDot.animate().cancel();
-            recDot.setAlpha(1f);
-        }
+        stopDot();
         if (fieldBox != null) fieldBox.setVisibility(View.VISIBLE);
         if (recDel != null) recDel.setVisibility(View.GONE);
         if (recBar != null) recBar.setVisibility(View.GONE);

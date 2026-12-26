@@ -82,34 +82,40 @@ public final class AsrVoice {
         keep = false;
         t0 = System.currentTimeMillis();
 
-        final int cap = bufBytes / 2;
+        /*
+         * 每次只读 100ms 的数据，跟网页 setInterval(...,100) 的节奏对齐。
+         * 以前 read 的长度是整块缓冲区（1 秒），于是：
+         *   · 计时和波形大概一秒才跳一次，看着像卡住不动，跟网页的 100ms 差一截；
+         *   · 每根柱子的高度是「最近 1 秒」的平均值，波形不跟着说话的起伏走。
+         * 时间基准也改成按采集到的样本数算，不再看 System.currentTimeMillis()，
+         * 线程被调度拖延时计时不会突然蹦一下。
+         */
+        final int chunk = RATE / 10;      // 1600 samples = 100ms
         thread = new Thread(new Runnable() {
             @Override
             public void run() {
-                short[] s = new short[cap];
-                byte[] b = new byte[cap * 2];
+                short[] s = new short[chunk];
+                byte[] b = new byte[chunk * 2];
                 FileOutputStream fos = null;
-                long lastTick = 0;
+                long samples = 0;
+                long lastTick = -1;
                 try {
                     fos = new FileOutputStream(out);
                     fos.write(wavHeader(0));
                     while (running) {
                         int n = rec.read(s, 0, s.length);
                         if (n <= 0) continue;
-                        double sum = 0;
                         for (int i = 0; i < n; i++) {
                             short v = s[i];
                             b[i * 2] = (byte) (v & 0xff);
                             b[i * 2 + 1] = (byte) ((v >> 8) & 0xff);
-                            double f = v / 32768.0;
-                            sum += f * f;
                         }
                         fos.write(b, 0, n * 2);
-                        long ms = System.currentTimeMillis() - t0;
-                        if (ms - lastTick >= 90) {
+                        samples += n;
+                        long ms = samples * 1000L / RATE;
+                        if (lastTick < 0 || ms - lastTick >= 90) {
                             lastTick = ms;
-                            float rms = (float) Math.sqrt(sum / Math.max(1, n));
-                            cb.onTick(ms, Math.min(1f, rms * 3.4f));
+                            cb.onTick(ms, peakOf(s, n));
                         }
                     }
                 } catch (Exception e) {
@@ -129,7 +135,8 @@ public final class AsrVoice {
                     }
                     rec = null;
                     running = false;
-                    long ms = System.currentTimeMillis() - t0;
+                    long ms = samples * 1000L / RATE;
+                    if (ms <= 0) ms = System.currentTimeMillis() - t0;
                     patchHeader(out);
                     if (keep) cb.onDone(out, ms);
                     else cb.onDone(null, ms);
@@ -137,6 +144,27 @@ public final class AsrVoice {
             }
         });
         thread.start();
+    }
+
+    /**
+     * 网页那边的 peak = 一个 21ms 窗（AnalyserNode fftSize 1024 @48kHz）的 rms × 3.4。
+     * 这里把 100ms 的块切成 20ms 小窗，取其中最大的一个，幅度和"说话才鼓起来"的手感
+     * 才对得上；用整块平均会把气口抹平，柱子看起来一直在半高不动。
+     */
+    private static float peakOf(short[] s, int n) {
+        final int win = Math.max(64, RATE / 50);   // 20ms
+        double best = 0;
+        for (int st = 0; st < n; st += win) {
+            int end = Math.min(n, st + win);
+            double sum = 0;
+            for (int i = st; i < end; i++) {
+                double f = s[i] / 32768.0;
+                sum += f * f;
+            }
+            double r = Math.sqrt(sum / (end - st));
+            if (r > best) best = r;
+        }
+        return (float) Math.min(1.0, best * 3.4);
     }
 
     /** keep=false 就是网页的「已取消」。 */
