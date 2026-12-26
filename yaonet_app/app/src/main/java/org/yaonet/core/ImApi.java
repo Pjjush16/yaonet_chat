@@ -17,6 +17,7 @@ public final class ImApi {
 
     public final String token;
     public final Crypto.Identity dev;
+    private final Map<String, String> handoffTried = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, SecretKeySpec> convKeys = new LinkedHashMap<>();
     private final File keyFile;
 
@@ -119,8 +120,115 @@ public final class ImApi {
     // ---------- 会话密钥 ----------
 
     private List<Object> envelopes(String convId, long epoch) throws Exception {
+        // 服务端语义是 epoch >= ?，而且只返回「我这个账号」的信封（含我名下所有设备）。
+        // 传 1 就等于「一次拿回全部历史轮次里属于我的信封」——网页端 fetchAllEpochKeys 也是这么干的。
         Http.Resp r = get("/api/conversations/" + convId + "/keys?epoch=" + epoch);
         return r.ok() ? Json.arr(r.json().get("envelopes")) : java.util.Collections.emptyList();
+    }
+
+    /**
+     * 把这条会话里「所有历史轮次、属于我这台设备的信封」一次性解开并缓存。
+     * 纯读取：不接力、不新建轮次。换设备/重装后历史消息能因此解开，
+     * 前提是当初建轮次时这台设备已经在成员设备列表里（否则没人给它包信封）。
+     */
+    public void hydrateConvKeys(String convId) throws Exception {
+        for (Object o : envelopes(convId, 1)) {
+            Map<String, Object> e = asMap(o);
+            if (!dev.id.equals(Json.str(e.get("device_id"), ""))) continue;
+            long ep = Json.num(e.get("epoch"), 1);
+            if (convKey(convId, ep) != null) continue;
+            try {
+                SecretKeySpec wrap = Crypto.wrapKey(dev.priv,
+                        Crypto.pubFromJwk(Json.obj(Json.str(e.get("from_pub"), "{}"))), convId);
+                byte[] raw = Crypto.aesGcmDecrypt(wrap, Crypto.unb64(Json.str(e.get("iv"), "")),
+                        Crypto.unb64(Json.str(e.get("payload"), "")));
+                convKeys.put(key(convId, ep), new SecretKeySpec(raw, "AES"));
+            } catch (Exception ignored) {
+            }
+        }
+        saveKeys();
+    }
+
+    /**
+     * 网页端 serveOneHandoff 的等价物：别的设备来要某一轮密钥，我手上有就替它重新包一份。
+     * 这是「新设备补历史」的唯一通道——没有在线旧设备应答，新设备就永远解不开旧消息。
+     */
+    public boolean serveHandoff(Map<String, Object> r) {
+        if (r == null) return false;
+        try {
+            String convId = Json.str(r.get("conversation_id"), "");
+            String deviceId = Json.str(r.get("device_id"), "");
+            if (convId.isEmpty() || deviceId.isEmpty() || deviceId.equals(dev.id)) return false;
+            long ep = Json.num(r.get("epoch"), 1);
+            SecretKeySpec k = convKey(convId, ep);
+            if (k == null) return false; // 我也没这把，留给真正持有的设备
+            SecretKeySpec wrap = Crypto.wrapKey(dev.priv,
+                    Crypto.pubFromJwk(Json.obj(Json.str(r.get("pub"), "{}"))), convId);
+            byte[] iv = Crypto.random(12);
+            byte[] payload = Crypto.aesGcmEncrypt(wrap, iv, k.getEncoded());
+            Map<String, Object> env = new LinkedHashMap<>();
+            env.put("device_id", deviceId);
+            env.put("user_id", Json.str(r.get("user_id"), ""));
+            env.put("payload", Crypto.b64(payload));
+            env.put("iv", Crypto.b64(iv));
+            env.put("from_pub", dev.pubJwkJson);
+            List<Object> outs = new java.util.ArrayList<>();
+            outs.add(env);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("epoch", ep);
+            body.put("envelopes", outs);
+            Http.Resp wr = post("/api/conversations/" + convId + "/keys", Json.write(body));
+            return wr.ok();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 还没被应答的接力请求（重连后主动补答，和网页端 WS_USER.onopen 一样）。 */
+    public List<Object> pendingKeyRequests() throws Exception {
+        Http.Resp r = get("/api/keys/requests?device=" + java.net.URLEncoder.encode(dev.id, "UTF-8"));
+        return r.ok() ? Json.arr(r.json().get("requests")) : java.util.Collections.<Object>emptyList();
+    }
+
+    /** 只读取密钥：绝不新建轮次、也不长时间等接力。列表预览这种场景用这个。 */
+    public SecretKeySpec ensureConvKeyRo(String convId, long epoch) throws Exception {
+        if (epoch <= 0) epoch = 1;
+        SecretKeySpec have = convKey(convId, epoch);
+        if (have != null) return have;
+        hydrateConvKeys(convId);
+        have = convKey(convId, epoch);
+        if (have != null) return have;
+        // 还缺：最多问一次接力，等 1.2 秒，失败就返回 null 让界面降级
+        String last = handoffTried.get(convId + ":" + epoch);
+        long now = System.currentTimeMillis();
+        if (last != null && now - Long.parseLong(last) < 60000) return null;
+        handoffTried.put(convId + ":" + epoch, String.valueOf(now));
+        try {
+            post("/api/conversations/" + convId + "/keys/request",
+                    "{\"device_id\":\"" + dev.id + "\",\"epoch\":" + epoch + "}");
+        } catch (Exception ignored) {
+        }
+        long deadline = now + 1200;
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(400);
+            for (Object o : envelopes(convId, epoch)) {
+                Map<String, Object> e = asMap(o);
+                if (!dev.id.equals(Json.str(e.get("device_id"), ""))) continue;
+                if (Json.num(e.get("epoch"), 1) != epoch) continue;
+                try {
+                    SecretKeySpec wrap = Crypto.wrapKey(dev.priv,
+                            Crypto.pubFromJwk(Json.obj(Json.str(e.get("from_pub"), "{}"))), convId);
+                    byte[] raw = Crypto.aesGcmDecrypt(wrap, Crypto.unb64(Json.str(e.get("iv"), "")),
+                            Crypto.unb64(Json.str(e.get("payload"), "")));
+                    SecretKeySpec k = new SecretKeySpec(raw, "AES");
+                    convKeys.put(key(convId, epoch), k);
+                    saveKeys();
+                    return k;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return null;
     }
 
     /**

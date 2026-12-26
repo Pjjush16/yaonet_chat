@@ -121,6 +121,14 @@ public class MainActivity extends Activity {
 
     // ---------------- WebSocket：用户级，任何动静都刷新列表 ----------------
 
+    /** 补答连上之前积压的接力请求：不补的话，掉线期间别人的新设备永远拿不到旧密钥。 */
+    private void servePendingKeyRequests() {
+        try {
+            for (Object o : api.pendingKeyRequests()) api.serveHandoff(ImApi.asMap(o));
+        } catch (Exception ignored) {
+        }
+    }
+
     private void connectHub() {
         if (hubWs != null || session == null) return;
         try {
@@ -129,10 +137,28 @@ public class MainActivity extends Activity {
             hubWs = new Ws(url, session.accessToken, new Ws.Listener() {
                 @Override
                 public void onOpen() {
+                    Ui.io.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            servePendingKeyRequests();
+                        }
+                    });
                 }
 
                 @Override
                 public void onText(String text) {
+                    if (text != null && text.contains("keyreq")) {
+                        Ui.io.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    api.serveHandoff(ImApi.asMap(Json.parse(text)));
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        });
+                        return;
+                    }
                     long now = System.currentTimeMillis();
                     if (now - lastReloadAt < 2000) return;
                     lastReloadAt = now;
@@ -297,7 +323,7 @@ public class MainActivity extends Activity {
                         List<Object> members = api.members(convId);
                         if (realHead.isEmpty()) realHead = "会话";
                         if (body != null && iv != null && epoch > 0) {
-                            if (api.ensureConvKey(convId, epoch, members) != null) {
+                            if (api.ensureConvKeyRo(convId, epoch) != null) {
                                 preview = api.decryptText(convId, epoch, body, iv);
                             }
                         }
