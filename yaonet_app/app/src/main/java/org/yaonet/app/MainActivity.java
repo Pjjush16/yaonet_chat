@@ -730,6 +730,128 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private EditText backupField(String hint, boolean first) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(Ui.SUB);
+        e.setTextColor(Ui.TEXT);
+        e.setTextSize(15);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        e.setBackground(Ui.round(Ui.FIELD, 12, this));
+        e.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        e.setLayoutParams(fieldLp(first ? 10 : 8));
+        return e;
+    }
+
+    private void runBackupSave(final String secret) {
+        toast("正在拉伸密钥并上传…");
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                int n = 0;
+                try {
+                    ensureApi();
+                    n = KeyBackup.save(api, session.userId, identity, secret);
+                    MASTER_SECRET = secret;
+                    LAST_BACKUP_AT = System.currentTimeMillis();
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                final int n2 = n;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 == null) {
+                            toast("已上传，含 " + n2 + " 组会话密钥");
+                            loadMe();
+                        } else {
+                            toast("失败：" + e2);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void confirmRestore(final String secret) {
+        LinearLayout card = Ui.column(this);
+        card.addView(sheetTitle("会覆盖本机身份"));
+        card.addView(sheetNote("恢复后本机的设备身份和密钥表都会被备份里那份替换。\n\n"
+                + "如果这台手机上有网页端还不知道的新密钥，它们会丢掉。"));
+        card.addView(primaryButton("继续恢复", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+                runRestore(secret);
+            }
+        }));
+        card.addView(ghostButton("取消", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+            }
+        }));
+        showSheet(card);
+    }
+
+    private void runRestore(final String secret) {
+        toast("正在取回并解密…");
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                int n = 0;
+                try {
+                    ensureApi();
+                    n = KeyBackup.restore(api, session.userId, secret);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                final int n2 = n;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            toast("失败：" + e2);
+                            return;
+                        }
+                        MASTER_SECRET = secret;
+                        LAST_BACKUP_AT = System.currentTimeMillis();
+                        api = null;
+                        identity = null;
+                        toast("已恢复 " + n2 + " 组会话密钥，正在重载");
+                        Intent i = new Intent(MainActivity.this, MainActivity.class);
+                        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                        finish();
+                    }
+                });
+            }
+        });
+    }
+
+    /** 主密码只在进程内：这次输过，就顺手把备份续上一份（5 分钟节流）。 */
+    private void autoRefreshBackup() {
+        final String secret = MASTER_SECRET;
+        if (secret == null) return;
+        if (System.currentTimeMillis() - LAST_BACKUP_AT < 300000) return;
+        LAST_BACKUP_AT = System.currentTimeMillis();
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ensureApi();
+                    KeyBackup.save(api, session.userId, identity, secret);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
     private String shortId(String id) {
         if (id == null || id.isEmpty()) return "未知";
         return id.length() > 6 ? "#" + id.substring(id.length() - 6) : id;
