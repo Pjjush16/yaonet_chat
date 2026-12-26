@@ -1026,11 +1026,11 @@ public class ChatActivity extends Activity {
         card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
         card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
 
-        TextView title = Ui.text(this, title, 17.5f, Ui.TEXT, Typeface.BOLD);
-        title.setLetterSpacing(-0.01f);
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        card.addView(title);
+        TextView h = Ui.text(this, title == null ? "群详情" : title.getText().toString(), 17.5f, Ui.TEXT, Typeface.BOLD);
+        h.setLetterSpacing(-0.01f);
+        h.setSingleLine(true);
+        h.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(h);
 
         final TextView meta = Ui.text(this, "第 " + (epoch > 0 ? epoch : 1) + " 轮密钥 · " + members.size() + " 人",
                 12, Ui.SUB, Typeface.NORMAL);
