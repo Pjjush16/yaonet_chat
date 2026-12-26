@@ -239,6 +239,80 @@ final class Ui {
         }
     }
 
+    /**
+     * 统一弹层：自绘圆角卡片，替代系统 AlertDialog。
+     * 系统弹层既不是这套视觉，message 与 items 并存时还会把操作项整段吞掉。
+     * okText 为 null 时不显示主按钮；ghostText 为 null 时默认「关闭」。
+     */
+    static android.app.Dialog sheet(final Context c, String title, String body,
+                                   final String okText, String ghostText, final Runnable onOk) {
+        LinearLayout card = column(c);
+        card.setBackground(round(0xFFFFFFFF, 20, c));
+        card.setPadding(dp(c, 18), dp(c, 18), dp(c, 18), dp(c, 16));
+
+        TextView t = text(c, title, 17.5f, TEXT, Typeface.BOLD);
+        t.setLetterSpacing(-0.01f);
+        t.setPadding(0, 0, 0, dp(c, 8));
+        card.addView(t, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (body != null && !body.isEmpty()) {
+            TextView b = text(c, body, 12.5f, SUB, Typeface.NORMAL);
+            b.setLineSpacing(dp(c, 3), 1.12f);
+            card.addView(b, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        final android.app.Dialog d = new android.app.Dialog(c);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        if (okText != null) {
+            TextView ok = text(c, okText, 15, 0xFFFFFFFF, Typeface.BOLD);
+            ok.setGravity(Gravity.CENTER);
+            ok.setBackground(pressable(ACCENT, 0xFF24493C, 16, c));
+            ok.setPadding(0, dp(c, 13), 0, dp(c, 13));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(c, 14);
+            ok.setLayoutParams(lp);
+            ok.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    d.dismiss();
+                    if (onOk != null) onOk.run();
+                }
+            });
+            card.addView(ok);
+        }
+
+        TextView g = text(c, ghostText == null ? "关闭" : ghostText, 14.5f, TEXT, Typeface.NORMAL);
+        g.setGravity(Gravity.CENTER);
+        g.setBackground(pressable(FIELD, 0xFFE7E4DE, 16, c));
+        g.setPadding(0, dp(c, 12), 0, dp(c, 12));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = dp(c, 8);
+        g.setLayoutParams(glp);
+        g.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(g);
+
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.92f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+        return d;
+    }
+
     /** 简易圆点（未读徽章用不到，聊天里当“在线”指示）。 */
     static View dot(Context c, int color, int sizeDp) {
         View v = new View(c);

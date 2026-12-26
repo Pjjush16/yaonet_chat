@@ -1,7 +1,6 @@
 package org.yaonet.app;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Editable;
@@ -156,12 +155,10 @@ public class ChatActivity extends Activity {
         lock.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new AlertDialog.Builder(ChatActivity.this)
-                        .setTitle("端到端加密")
-                        .setMessage("这条会话的消息在设备上加密，服务器只存密文。\n"
-                                + "参与者的设备各持一份本轮的会话密钥，换轮次后旧密钥仍可解历史。")
-                        .setPositiveButton("知道了", null)
-                        .show();
+                Ui.sheet(ChatActivity.this, "端到端加密",
+                        "这条会话的消息在设备上加密，服务器只存密文。\n\n"
+                                + "参与者的设备各持一份本轮的会话密钥，换轮次后旧密钥仍可解历史。",
+                        null, "知道了", null);
             }
         });
         bar.addView(lock);

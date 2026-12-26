@@ -11,8 +11,8 @@ android {
         applicationId 'org.yaonet.chat'
         minSdk 24
         targetSdk 33
-        versionCode 4936
-        versionName '0.7.1-yaonet'
+        versionCode 4937
+        versionName '0.7.2-yaonet'
     }
 
     // 和 ONE 里登记的那把一致：CI 把 keystore 从 secrets 还原成文件再走环境变量。

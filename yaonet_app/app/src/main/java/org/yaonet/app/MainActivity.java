@@ -1,7 +1,6 @@
 package org.yaonet.app;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Typeface;
@@ -410,11 +409,10 @@ public class MainActivity extends Activity {
         g4.addView(meRow2("配对新设备", null, "网页端", Ui.TEXT, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("配对新设备")
-                        .setMessage("配对码由网页端生成：chat.yaonet.de5.net → 我 → 配对新设备。")
-                        .setPositiveButton("知道了", null)
-                        .show();
+                Ui.sheet(MainActivity.this, "配对新设备",
+                        "配对码由网页端生成：chat.yaonet.de5.net → 我 → 配对新设备。\n\n"
+                                + "手机端这一侧还没做生成端，所以现在只能从网页把身份「推」过来。",
+                        null, "知道了", null);
             }
         }));
         meBody.addView(g4);
@@ -427,19 +425,16 @@ public class MainActivity extends Activity {
         out.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("退出登录")
-                        .setMessage("退出后需要重新用 YAONET 账号登录。本机密钥保留，重新登录可继续解历史消息。")
-                        .setPositiveButton("退出", new DialogInterface.OnClickListener() {
+                Ui.sheet(MainActivity.this, "退出登录",
+                        "退出后需要重新用 YAONET 账号登录。本机密钥保留，重新登录可继续解历史消息。",
+                        "退出", "取消", new Runnable() {
                             @Override
-                            public void onClick(DialogInterface d, int w) {
+                            public void run() {
                                 Session.clear();
                                 startActivity(new Intent(MainActivity.this, LoginActivity.class));
                                 finish();
                             }
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
+                        });
             }
         });
         LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
@@ -449,7 +444,7 @@ public class MainActivity extends Activity {
         olp.topMargin = Ui.dp(this, 22);
         meBody.addView(out, olp);
 
-        TextView ver = Ui.text(this, "YAONET Chat 0.7.1 · 端到端加密", 12, Ui.SUB, Typeface.NORMAL);
+        TextView ver = Ui.text(this, "YAONET Chat 0.7.2 · 端到端加密", 12, Ui.SUB, Typeface.NORMAL);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
         meBody.addView(ver);
@@ -862,12 +857,11 @@ public class MainActivity extends Activity {
     }
 
     private void confirmKick(final String id, String name) {
-        new AlertDialog.Builder(this)
-                .setTitle("退出这台设备？")
-                .setMessage(name + " 会立刻收不到新消息，也解不开之后的内容。")
-                .setPositiveButton("退出", new DialogInterface.OnClickListener() {
+        Ui.sheet(this, "退出这台设备？",
+                name + " 会立刻收不到新消息，也解不开之后的内容。",
+                "退出", "取消", new Runnable() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void run() {
                         Ui.io.execute(new Runnable() {
                             @Override
                             public void run() {
@@ -885,9 +879,7 @@ public class MainActivity extends Activity {
                             }
                         });
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     /** 带右侧值的行（网页 .me-row：左右两端对齐，右侧灰字）。 */
