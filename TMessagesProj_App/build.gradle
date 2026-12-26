@@ -25,6 +25,20 @@ android {
 
     defaultConfig.applicationId = APP_PACKAGE
 
+    // YAONET 签名：CI 里把 keystore 从 secrets 还原成文件，再通过环境变量传进来。
+    // 本地没有这些变量时这个 signingConfig 是空的，debug 仍然用自动生成的调试签名。
+    signingConfigs {
+        yaonet {
+            def ks = System.getenv("YAONET_KEYSTORE_FILE")
+            if (ks != null && !ks.isEmpty()) {
+                storeFile file(ks)
+                storePassword System.getenv("YAONET_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("YAONET_KEY_ALIAS") ?: "yaonet"
+                keyPassword(System.getenv("YAONET_KEY_PASSWORD") ?: System.getenv("YAONET_KEYSTORE_PASSWORD"))
+            }
+        }
+    }
+
     sourceSets.main.jniLibs.srcDirs = ['../TMessagesProj/jni/']
 
     lintOptions {
@@ -69,9 +83,11 @@ android {
         release {
             debuggable false
             jniDebuggable false
-            minifyEnabled true
+            // 先关混淆：壳只用到自己这几个类 + 反射少的组件，关掉能省十几分钟且少一类风险
+            minifyEnabled false
             shrinkResources false
             multiDexEnabled true
+            signingConfig signingConfigs.yaonet
             proguardFiles getDefaultProguardFile('proguard-android.txt'), '../TMessagesProj/proguard-rules.pro'
             ndk.debugSymbolLevel = 'FULL'
         }
