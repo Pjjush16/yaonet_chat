@@ -30,6 +30,9 @@ jobs:
           printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/yaonet.jks"
           ls -l "$RUNNER_TEMP/yaonet.jks"
 
+      - name: 校验图标产物与 SVG 源一致
+        run: python3 yaonet_app/tools/svg2vd.py --check
+
       - name: 编译（release，正式签名）
         working-directory: yaonet_app
         env:
