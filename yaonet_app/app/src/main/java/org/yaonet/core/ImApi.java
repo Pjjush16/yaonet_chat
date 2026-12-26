@@ -460,7 +460,14 @@ public final class ImApi {
 
     /** 按用户名/昵称搜人（网页端「联系人」tab 用的就是这一个接口）。 */
     public List<Object> searchUsers(String q) throws Exception {
-        Http.Resp r = get("/api/users?q=" + java.net.URLEncoder.encode(q == null ? "" : q, "UTF-8"));
+        return searchUsers(q, false);
+    }
+
+    /** all=true 时连「还没和自己聊过的人」也一起返回 —— 网页「联系人」tab 空查询就是 this。 */
+    public List<Object> searchUsers(String q, boolean all) throws Exception {
+        String path = "/api/users?all=" + (all ? "1" : "0") + "&q="
+                + java.net.URLEncoder.encode(q == null ? "" : q, "UTF-8");
+        Http.Resp r = get(path);
         return r.ok() ? Json.arr(r.json().get("users")) : java.util.Collections.<Object>emptyList();
     }
 
@@ -501,6 +508,39 @@ public final class ImApi {
             throw new IllegalStateException("发送失败：" + r);
         }
         throw new IllegalStateException("发送失败：轮次反复变化");
+    }
+
+    /** 会话级安全码素材：所有成员的所有设备公钥（网页 computeSecurityCode 用同一份数据）。 */
+    public List<Object> security(String convId) throws Exception {
+        Http.Resp r = get("/api/conversations/" + convId + "/security");
+        return r.ok() ? Json.arr(r.json().get("devices")) : java.util.Collections.<Object>emptyList();
+    }
+
+    /** 当前会话里谁在线（网页 openConv 里那次 /presence）。 */
+    public List<Object> presence(String convId) throws Exception {
+        Http.Resp r = get("/api/conversations/" + convId + "/presence");
+        return r.ok() ? Json.arr(r.json().get("online")) : java.util.Collections.<Object>emptyList();
+    }
+
+    /** 配对：把加密后的密钥包传上去，新设备凭 id + 链接里的密钥领一次。 */
+    public void createTransfer(String id, String blob, String iv) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", id);
+        body.put("blob", blob);
+        body.put("iv", iv);
+        Http.Resp r = post("/api/transfers", Json.write(body));
+        if (!r.ok()) throw new IllegalStateException("生成配对码失败：" + r);
+    }
+
+    /** 建群聊：标题 + 成员 id 列表。 */
+    public String openGroup(String title, List<String> members) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kind", "group");
+        body.put("title", title == null || title.isEmpty() ? "新群聊" : title);
+        body.put("members", members);
+        Http.Resp r = post("/api/conversations", Json.write(body));
+        if (!r.ok()) throw new IllegalStateException("建群失败：" + r);
+        return Json.str(r.json().get("id"), "");
     }
 
     @SuppressWarnings("unchecked")

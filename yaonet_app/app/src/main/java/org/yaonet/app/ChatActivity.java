@@ -1,6 +1,9 @@
 package org.yaonet.app;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Editable;
@@ -25,49 +28,97 @@ import org.yaonet.core.ImApi;
 import org.yaonet.core.Json;
 import org.yaonet.core.Session;
 
+import java.math.BigInteger;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** 单聊页：WebSocket 实时收消息 + 已读回执 + 在线/正在输入，轮询只做兜底。 */
+/**
+ * 单聊页。视觉与交互逐项照 web/index.html：
+ * 顶栏（返回/头像/标题/在线副标题/E2EE）、日期分隔、同人分组、解不开的消息收成一条提示、
+ * 长按菜单、回到最新、安全码 sheet。
+ */
 public class ChatActivity extends Activity {
 
     private Session session;
     private ImApi api;
     private String convId;
     private String title;
+    private String avatarUrl;
 
     private LinearLayout feed;
     private ScrollView scroll;
+    private FrameLayout downBtn;
     private EditText input;
-    private TextView send;
+    private FrameLayout sendBox;
     private TextView statusLabel;
-    private Ui.AvatarView avatarTop;
+    private View statusDot;
+    private TextView typingRow;
+    private TextView nameView;
 
     private final Set<Long> seen = new HashSet<>();
     private final Map<Long, TextView> mineBubbles = new LinkedHashMap<>();
     private final Map<Long, String> mineText = new LinkedHashMap<>();
+    private final Map<Long, Long> mineAt = new LinkedHashMap<>();
+    private final Set<Long> readSeqs = new HashSet<>();
 
     private long lastSeq = 0;
-    private long lastDay = -1;
+    private String lastDay = "";
+    private String prevSender = "";
+    private long prevAt = 0;
+    /** 连续「解不开」的消息收成一条提示，避免整屏错误墙（网页 insertLockNote）。 */
+    private LinearLayout lockNote;
+    private int lockCount = 0;
+    private boolean emptyShown = false;
+
     private long lastTypingSent = 0;
     private long typingUntil = 0;
     private boolean polling = true;
     private boolean loading = false;
     private boolean online = false;
+    private int memberCount = 0;
 
     private Ws ws;
     private String deviceId = "";
+    private List<Object> cachedMembers = new ArrayList<>();
+    private long lastReadSent = 0;
+
+    /** 解密前要的成员设备列表，取一次就够，别每条消息都打一次接口。 */
+    private List<Object> membersForKeys() {
+        if (cachedMembers.isEmpty()) {
+            try {
+                cachedMembers = api.members(convId);
+            } catch (Exception ignored) {
+            }
+        }
+        return cachedMembers;
+    }
+
+    private void markReadSoft() {
+        if (api == null || lastSeq <= 0) return;
+        long now = System.currentTimeMillis();
+        if (now - lastReadSent < 1500) return;
+        lastReadSent = now;
+        api.markRead(convId, lastSeq);
+    }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        Ui.statusBar(this, 0xFFFFFFFF, true);
+        Ui.statusBar(this, Ui.CARD, true);
         session = Session.load();
+        if (session == null) {
+            finish();
+            return;
+        }
         convId = getIntent().getStringExtra("conv");
         title = getIntent().getStringExtra("title");
+        avatarUrl = getIntent().getStringExtra("avatar");
         if (title == null || title.isEmpty()) title = "会话";
         buildUi();
         Ui.io.execute(new Runnable() {
@@ -81,6 +132,7 @@ public class ChatActivity extends Activity {
                         api.registerDevice();
                     } catch (Exception ignored) {
                     }
+                    askPresence();
                     fetch(true);
                 } catch (Exception e) {
                     toast("打开会话失败：" + e.getMessage());
@@ -104,11 +156,13 @@ public class ChatActivity extends Activity {
         closeWs();
     }
 
+    // ---------------- 骨架 ----------------
+
     private void buildUi() {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.BG);
 
-        // 顶栏照 web 的 .chat-header：返回(36 圆角 12) + 头像 38 + 标题 16/800 + 副标题 12 + 右侧 E2EE
+        // 顶栏：.chat-header（padding 14、返回 36 圆角 12、头像 38、标题 16/800、副标题 12）
         LinearLayout bar = Ui.row(this);
         bar.setBackgroundColor(Ui.CARD);
         bar.setPadding(Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
@@ -125,55 +179,103 @@ public class ChatActivity extends Activity {
         });
         bar.addView(backBox, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
 
-        avatarTop = new Ui.AvatarView(this, title, Ui.dp(this, 38));
-        avatarTop.setAvatar(getIntent().getStringExtra("avatar"));
+        Ui.AvatarView avatarTop = new Ui.AvatarView(this, title, Ui.dp(this, 38));
+        avatarTop.setAvatar(avatarUrl);
         LinearLayout.LayoutParams avlp = new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38));
         avlp.leftMargin = Ui.dp(this, 10);
         bar.addView(avatarTop, avlp);
 
         LinearLayout nameBox = Ui.column(this);
-        nameBox.setPadding(Ui.dp(this, 10), 0, 0, 0);
-        TextView name = Ui.text(this, title, 16, Ui.TEXT, Typeface.BOLD);
-        name.setSingleLine(true);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        nameBox.addView(name);
+        nameBox.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 6), 0);
+        nameView = Ui.text(this, title, 16, Ui.TEXT, Typeface.BOLD);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(TextUtils.TruncateAt.END);
+        nameBox.addView(nameView);
+        // 副标题：在线/离线小圆点 + 文字（网页 .chat-sub .ondot/.offdot）
+        LinearLayout subRow = Ui.row(this);
+        subRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusDot = Ui.dot(this, Ui.OFFLINE, 7);
+        statusDot.setVisibility(View.GONE);
+        subRow.addView(statusDot);
         statusLabel = Ui.text(this, "端到端加密", 12, Ui.SUB, Typeface.NORMAL);
         statusLabel.setSingleLine(true);
         statusLabel.setEllipsize(TextUtils.TruncateAt.END);
-        nameBox.addView(statusLabel);
+        LinearLayout.LayoutParams slp0 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp0.leftMargin = Ui.dp(this, 5);
+        subRow.addView(statusLabel, slp0);
+        nameBox.addView(subRow);
         bar.addView(nameBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 右侧 E2EE pill（网页 .lock：小锁 + 文字）
+        // 右侧 E2EE（网页 .lock 是个按钮，点开是安全码，不是说明文字）
         LinearLayout lock = Ui.row(this);
-        lock.setBackground(Ui.round(Ui.ACCENT_SOFT, 11, this));
-        lock.setPadding(Ui.dp(this, 8), Ui.dp(this, 5), Ui.dp(this, 9), Ui.dp(this, 5));
-        lock.addView(Ui.icon(this, Ui.IC_LOCK, 12, Ui.ACCENT));
-        TextView lockT = Ui.text(this, "E2EE", 11, Ui.ACCENT, Typeface.BOLD);
-        lockT.setPadding(Ui.dp(this, 5), 0, 0, 0);
-        lockT.setLetterSpacing(0.04f);
+        lock.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 8, this));
+        lock.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 7), Ui.dp(this, 4));
+        lock.addView(Ui.icon(this, Ui.IC_LOCK, 13, Ui.SUB));
+        TextView lockT = Ui.text(this, "E2EE", 11, Ui.SUB, Typeface.BOLD);
+        lockT.setPadding(Ui.dp(this, 4), 0, 0, 0);
         lock.addView(lockT);
         lock.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Ui.sheet(ChatActivity.this, "端到端加密",
-                        "这条会话的消息在设备上加密，服务器只存密文。\n\n"
-                                + "参与者的设备各持一份本轮的会话密钥，换轮次后旧密钥仍可解历史。",
-                        null, "知道了", null);
+                openSecuritySheet();
             }
         });
         bar.addView(lock);
         root.addView(bar);
         root.addView(Ui.hLine(this));
 
+        // 消息区：滚动区 + 右下「回到最新」
+        FrameLayout area = new FrameLayout(this);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
         feed = Ui.column(this);
-        feed.setPadding(Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 8));
+        feed.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
         scroll.addView(feed);
-        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        area.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        downBtn = new FrameLayout(this);
+        android.graphics.drawable.GradientDrawable circle = Ui.round(Ui.CARD, 20, this);
+        circle.setStroke(Math.max(1, Ui.dp(this, 0.7f)), Ui.LINE);
+        downBtn.setBackground(circle);
+        downBtn.setElevation(Ui.dp(this, 4));
+        downBtn.addView(Ui.icon(this, Ui.IC_DOWN, 18, Ui.TEXT),
+                new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER));
+        downBtn.setVisibility(View.GONE);
+        downBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                scroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40),
+                Gravity.END | Gravity.BOTTOM);
+        dlp.rightMargin = Ui.dp(this, 18);
+        dlp.bottomMargin = Ui.dp(this, 14);
+        area.addView(downBtn, dlp);
+        root.addView(area, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        scroll.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View v, int sx, int sy, int osx, int osy) {
+                if (downBtn == null) return;
+                downBtn.setVisibility(nearBottom() ? View.GONE : View.VISIBLE);
+            }
+        });
+
+        // 正在输入：网页是 comser 上方独立一行（.typing，高 18px）
+        typingRow = Ui.text(this, "", 12.5f, Ui.SUB, Typeface.NORMAL);
+        typingRow.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+        typingRow.setSingleLine(true);
+        root.addView(typingRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 18)));
+
+        root.addView(Ui.hLine(this));
         LinearLayout barBottom = Ui.row(this);
         barBottom.setBackgroundColor(Ui.CARD);
+        barBottom.setGravity(Gravity.BOTTOM);
         barBottom.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 12));
 
         FrameLayout field = new FrameLayout(this);
@@ -186,6 +288,8 @@ public class ChatActivity extends Activity {
         input.setBackgroundColor(0x00000000);
         input.setPadding(Ui.dp(this, 14), Ui.dp(this, 9), Ui.dp(this, 14), Ui.dp(this, 9));
         input.setMaxLines(4);
+        input.setMinHeight(Ui.dp(this, 42));
+        input.setIncludeFontPadding(false);
         input.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int st, int c, int a) {
@@ -198,7 +302,7 @@ public class ChatActivity extends Activity {
             @Override
             public void afterTextChanged(Editable s) {
                 long now = System.currentTimeMillis();
-                if (s.length() > 0 && now - lastTypingSent > 2500) {
+                if (s.length() > 0 && now - lastTypingSent > 1500) {
                     lastTypingSent = now;
                     if (ws != null) ws.send("{\"type\":\"typing\"}");
                 }
@@ -208,18 +312,20 @@ public class ChatActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         barBottom.addView(field, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        send = Ui.text(this, "↑", 20, 0xFFFFFFFF, Typeface.BOLD);
-        send.setGravity(Gravity.CENTER);
-        send.setBackground(Ui.round(Ui.ACCENT, 15, this));
-        send.setOnClickListener(new View.OnClickListener() {
+        // 发送键：42×42 圆角 15 品牌绿，图标是网页 .ic-arrow 那个上箭头
+        sendBox = new FrameLayout(this);
+        sendBox.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 15, this));
+        sendBox.addView(Ui.icon(this, Ui.IC_SEND, 20, 0xFFFFFFFF),
+                new FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
+        sendBox.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 doSend();
             }
         });
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
-        slp.leftMargin = Ui.dp(this, 8);
-        barBottom.addView(send, slp);
+        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
+        sendLp.leftMargin = Ui.dp(this, 8);
+        barBottom.addView(sendBox, sendLp);
         root.addView(barBottom);
 
         setContentView(root);
@@ -236,12 +342,6 @@ public class ChatActivity extends Activity {
             Ws.Listener l = new Ws.Listener() {
                 @Override
                 public void onOpen() {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            statusLabel.setText(online ? "在线" : "已连接");
-                        }
-                    });
                     Ui.io.execute(new Runnable() {
                         @Override
                         public void run() {
@@ -257,12 +357,6 @@ public class ChatActivity extends Activity {
 
                 @Override
                 public void onClosed(final String reason) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (statusLabel != null) statusLabel.setText("连接断开，重连中…");
-                        }
-                    });
                     if (!polling) return;
                     Ui.ui.postDelayed(new Runnable() {
                         @Override
@@ -307,25 +401,22 @@ public class ChatActivity extends Activity {
             });
         } else if ("presence".equals(type)) {
             List<Object> list = Json.arr(ev.get("online"));
-            boolean me = false;
             boolean other = false;
             for (Object o : list) {
-                if (String.valueOf(o).equals(session.userId)) me = true;
-                else other = true;
+                if (!String.valueOf(o).equals(session.userId)) other = true;
             }
             online = other;
-            final boolean o2 = other;
-            runOnUiThread(new Runnable() {
+            Ui.ui.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (typeLabelIdle()) statusLabel.setText(o2 ? "在线" : "端到端加密");
+                    paintSub();
                 }
             });
         } else if ("read".equals(type)) {
             final String who = Json.str(ev.get("user_id"), "");
             final long seq = Json.num(ev.get("seq"), 0);
             if (!who.equals(session.userId)) {
-                runOnUiThread(new Runnable() {
+                Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
                         markReadUpTo(seq);
@@ -335,46 +426,209 @@ public class ChatActivity extends Activity {
         } else if ("typing".equals(type)) {
             final String who = Json.str(ev.get("user_id"), "");
             if (!who.equals(session.userId)) {
-                typingUntil = System.currentTimeMillis() + 3500;
-                runOnUiThread(new Runnable() {
+                typingUntil = System.currentTimeMillis() + 2500;
+                Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        statusLabel.setText("正在输入…");
-                        statusLabel.setTextColor(Ui.ACCENT);
-                        Ui.ui.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (System.currentTimeMillis() > typingUntil && typingLabelActive()) {
-                                    statusLabel.setTextColor(Ui.SUB);
-                                    statusLabel.setText(online ? "在线" : "端到端加密");
-                                }
-                            }
-                        }, 3600);
+                        showTyping();
                     }
                 });
             }
         }
     }
 
-    private boolean typeLabelIdle() {
-        return System.currentTimeMillis() > typingUntil;
+    private void showTyping() {
+        if (typingRow == null) return;
+        typingRow.setText("正在输入…");
+        Ui.ui.removeCallbacks(hideTypingTask);
+        Ui.ui.postDelayed(hideTypingTask, 2600);
     }
 
-    private boolean typingLabelActive() {
-        return statusLabel != null && "正在输入…".contentEquals(statusLabel.getText());
+    private final Runnable hideTypingTask = new Runnable() {
+        @Override
+        public void run() {
+            if (typingRow != null && System.currentTimeMillis() >= typingUntil) typingRow.setText("");
+        }
+    };
+
+    private void askPresence() {
+        try {
+            List<Object> on = api.presence(convId);
+            boolean other = false;
+            for (Object o : on) {
+                if (!String.valueOf(o).equals(session.userId)) other = true;
+            }
+            online = other;
+            if (api != null) {
+                try {
+                    memberCount = api.members(convId).size();
+                } catch (Exception ignored) {
+                }
+            }
+            Ui.ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    paintSub();
+                }
+            });
+        } catch (Exception ignored) {
+        }
     }
 
-    private void markReadUpTo(long seq) {
-        for (Map.Entry<Long, TextView> e : mineBubbles.entrySet()) {
-            if (e.getKey() <= seq) {
-                String base = mineText.get(e.getKey());
-                if (base == null) continue;
-                TextView tv = e.getValue();
-                if (String.valueOf(tv.getTag()).endsWith("✓✓")) continue;
-                tv.setTag(base + "✓✓");
-                tv.setText(withMeta(base, 0, "✓✓"));
+    /** 副标题：单聊「在线/离线 · 端到端加密」，群聊「N 人 · X 人在线 · 端到端加密」。 */
+    private void paintSub() {
+        if (statusLabel == null) return;
+        if (memberCount > 2) {
+            statusDot.setVisibility(online ? View.VISIBLE : View.GONE);
+            statusLabel.setText(memberCount + " 人 · " + (online ? "有人在线" : "无人在线") + " · 端到端加密");
+        } else {
+            statusDot.setVisibility(View.VISIBLE);
+            statusDot.setBackground(dotDrawable(online ? Ui.ONLINE : Ui.OFFLINE));
+            statusLabel.setText(online ? "在线 · 端到端加密" : "离线 · 端到端加密");
+        }
+        statusLabel.setTextColor(Ui.SUB);
+    }
+
+    private android.graphics.drawable.GradientDrawable dotDrawable(int color) {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        d.setColor(color);
+        return d;
+    }
+
+    // ---------------- 安全码（网页 computeSecurityCode） ----------------
+
+    private void openSecuritySheet() {
+        if (api == null || convId == null) return;
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                List<Object> devices = new ArrayList<>();
+                String err = null;
+                try {
+                    devices = api.security(convId);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final List<Object> got = devices;
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            Ui.sheet(ChatActivity.this, "安全码", "取不到设备列表：" + e2, null, "关闭", null);
+                            return;
+                        }
+                        showSecurity(got);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showSecurity(List<Object> devices) {
+        List<String> lines = new ArrayList<>();
+        for (Object o : devices) {
+            Map<String, Object> d = ImApi.asMap(o);
+            lines.add(Json.str(d.get("user_id"), "") + "|" + Json.str(d.get("id"), "")
+                    + "|" + Json.str(d.get("pub"), ""));
+        }
+        Collections.sort(lines);
+        String joined = TextUtils.join("\n", lines);
+        String code;
+        try {
+            byte[] h = MessageDigest.getInstance("SHA-256").digest(joined.getBytes("UTF-8"));
+            String dec = new BigInteger(1, h).toString();
+            while (dec.length() < 60) dec = "0" + dec;
+            code = dec.substring(dec.length() - 60);
+        } catch (Exception e) {
+            code = null;
+        }
+
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 16));
+        TextView t = Ui.text(this, "安全码", 17.5f, Ui.TEXT, Typeface.BOLD);
+        t.setLetterSpacing(-0.01f);
+        card.addView(t);
+        TextView note = Ui.text(this, "和对方当面核对这串数字。两边完全一致，说明中间没有人替换过公钥。",
+                12.5f, Ui.SUB, Typeface.NORMAL);
+        note.setLineSpacing(Ui.dp(this, 3), 1.12f);
+        note.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 12));
+        card.addView(note);
+
+        // 60 位 → 12 组 × 5 位，排成 4 列（网页 .sec-code 是 4 列 grid）
+        final String finalCode = code == null ? "" : code;
+        LinearLayout grid = Ui.column(this);
+        grid.setBackground(Ui.round(Ui.ACCENT_SOFT, 14, this));
+        grid.setPadding(Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16));
+        if (finalCode.isEmpty()) {
+            grid.addView(Ui.text(this, "算不出安全码", 14, Ui.TEXT, Typeface.NORMAL));
+        } else {
+            for (int r0 = 0; r0 < 3; r0++) {
+                LinearLayout line = Ui.row(this);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                if (r0 > 0) {
+                    LinearLayout.LayoutParams lp0 = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp0.topMargin = Ui.dp(this, 10);
+                    line.setLayoutParams(lp0);
+                }
+                for (int c0 = 0; c0 < 4; c0++) {
+                    int idx = (r0 * 4 + c0) * 5;
+                    String g = finalCode.substring(idx, idx + 5);
+                    TextView cell = Ui.text(this, g, 14, Ui.TEXT, Typeface.NORMAL);
+                    cell.setGravity(Gravity.CENTER);
+                    cell.setTypeface(Typeface.MONOSPACE);
+                    cell.setLetterSpacing(0.04f);
+                    cell.setSingleLine(true);
+                    line.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                }
+                grid.addView(line);
             }
         }
+        card.addView(grid);
+
+        final SharedPreferences sp = getSharedPreferences("sec", MODE_PRIVATE);
+        final String saved = sp.getString(convId, "");
+        final boolean marked = !finalCode.isEmpty() && saved.equals(finalCode);
+        TextView state = Ui.text(this, "覆盖双方共 " + devices.size() + " 台设备，"
+                        + (marked ? "已核对过" : "尚未核对"),
+                12, marked ? Ui.ACCENT : Ui.SUB, Typeface.NORMAL);
+        state.setPadding(0, Ui.dp(this, 12), 0, 0);
+        card.addView(state);
+
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        TextView primary = Ui.text(this, marked ? "取消核对标记" : "我核对过了", 15,
+                0xFFFFFFFF, Typeface.BOLD);
+        primary.setGravity(Gravity.CENTER);
+        primary.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+        primary.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = Ui.dp(this, 14);
+        primary.setLayoutParams(plp);
+        primary.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sp.edit().putString(convId, marked ? "" : finalCode).apply();
+                d.dismiss();
+                toast(marked ? "已取消核对标记" : "已记下：核对通过");
+            }
+        });
+        card.addView(primary);
+
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.92f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.setCanceledOnTouchOutside(true);
+        d.show();
     }
 
     // ---------------- 收发 ----------------
@@ -383,8 +637,8 @@ public class ChatActivity extends Activity {
         final String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
         input.setText("");
-        send.setAlpha(0.5f);
-        send.setEnabled(false);
+        sendBox.setAlpha(0.55f);
+        sendBox.setEnabled(false);
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
@@ -392,13 +646,19 @@ public class ChatActivity extends Activity {
                     api.sendText(convId, 0, text);
                     if (ws == null || !ws.isOpen()) fetch(false);
                 } catch (final Exception e) {
-                    toast("发送失败：" + e.getMessage());
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (input.getText().toString().trim().isEmpty()) input.setText(text);
+                            toast("发送失败：" + e.getMessage());
+                        }
+                    });
                 } finally {
                     Ui.ui.post(new Runnable() {
                         @Override
                         public void run() {
-                            send.setAlpha(1f);
-                            send.setEnabled(true);
+                            sendBox.setAlpha(1f);
+                            sendBox.setEnabled(true);
                         }
                     });
                 }
@@ -419,15 +679,22 @@ public class ChatActivity extends Activity {
         String text = null;
         if ("text".equals(kind) && body != null && iv != null) {
             try {
-                api.ensureConvKey(convId, epoch, api.members(convId));
+                api.ensureConvKey(convId, epoch, membersForKeys());
                 text = api.decryptText(convId, epoch, body, iv);
             } catch (Exception ignored) {
             }
         }
-        if (text == null) text = "（无法解密的消息）";
         if (seq > lastSeq) lastSeq = seq;
-        addBubble(text, sender.equals(session.userId), at, seq);
-        api.markRead(convId, lastSeq);
+        addBubble(text, sender.equals(session.userId), at, seq, sender);
+        if (text != null) markReadSoft();
+        if (!sender.equals(session.userId)) {
+            Ui.ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (typingRow != null) typingRow.setText("");
+                }
+            });
+        }
     }
 
     private void fetch(boolean initial) {
@@ -435,43 +702,42 @@ public class ChatActivity extends Activity {
         loading = true;
         try {
             List<Object> msgs = api.messages(convId, initial ? 0 : lastSeq);
-            if (!msgs.isEmpty()) {
-                List<Object> members = api.members(convId);
-                for (Object o : msgs) {
-                    Map<String, Object> m = ImApi.asMap(o);
-                    long seq = Json.num(m.get("seq"), 0);
-                    if (seq > 0 && seen.contains(seq)) {
-                        if (seq > lastSeq) lastSeq = seq;
-                        continue;
-                    }
-                    if (seq > 0) seen.add(seq);
-                    long epoch = Json.num(m.get("epoch"), 0);
-                    String body = Json.str(m.get("body"), null);
-                    String iv = Json.str(m.get("iv"), null);
-                    String sender = Json.str(m.get("sender_id"), "");
-                    long at = Json.num(m.get("created_at"), 0);
-                    String kind = Json.str(m.get("kind"), "text");
-                    String text = null;
-                    if ("text".equals(kind) && body != null && iv != null) {
-                        try {
-                            api.ensureConvKey(convId, epoch, members);
-                            text = api.decryptText(convId, epoch, body, iv);
-                        } catch (Exception ignored) {
-                        }
-                    }
-                    if (text == null) text = "（无法解密的消息）";
+            List<Object> members = api.members(convId);
+            cachedMembers = members;
+            memberCount = members.size();
+            for (Object o : msgs) {
+                Map<String, Object> m = ImApi.asMap(o);
+                long seq = Json.num(m.get("seq"), 0);
+                if (seq > 0 && seen.contains(seq)) {
                     if (seq > lastSeq) lastSeq = seq;
-                    addBubble(text, sender.equals(session.userId), at, seq);
+                    continue;
                 }
-                api.markRead(convId, lastSeq);
-            } else if (initial) {
+                if (seq > 0) seen.add(seq);
+                long epoch = Json.num(m.get("epoch"), 0);
+                String body = Json.str(m.get("body"), null);
+                String iv = Json.str(m.get("iv"), null);
+                String sender = Json.str(m.get("sender_id"), "");
+                long at = Json.num(m.get("created_at"), 0);
+                String kind = Json.str(m.get("kind"), "text");
+                String text = null;
+                if ("text".equals(kind) && body != null && iv != null) {
+                    try {
+                        api.ensureConvKey(convId, epoch, members);
+                        text = api.decryptText(convId, epoch, body, iv);
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (seq > lastSeq) lastSeq = seq;
+                addBubble(text, sender.equals(session.userId), at, seq, sender);
+            }
+            api.markRead(convId, lastSeq);
+            if (initial) {
+                final boolean none = msgs.isEmpty();
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        TextView empty = Ui.text(ChatActivity.this, "还没有消息，打个招呼吧", 13, Ui.SUB, Typeface.NORMAL);
-                        empty.setGravity(Gravity.CENTER);
-                        empty.setPadding(0, Ui.dp(ChatActivity.this, 30), 0, 0);
-                        feed.addView(empty);
+                        paintSub();
+                        if (none) showEmptyChat();
                     }
                 });
             }
@@ -481,78 +747,212 @@ public class ChatActivity extends Activity {
         }
     }
 
-    private SpannableStringBuilder withMeta(String text, long at, String suffix) {
-        return withMeta(text, at, suffix, false);
+    /** 网页 renderEmptyChat：大色块 + 名字 + 两句说明。 */
+    private void showEmptyChat() {
+        if (emptyShown || feed.getChildCount() > 0) return;
+        emptyShown = true;
+        LinearLayout box = Ui.column(this);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(0, Ui.dp(this, 60), 0, 0);
+        Ui.AvatarView big = new Ui.AvatarView(this, title, Ui.dp(this, 64));
+        box.addView(big);
+        TextView n = Ui.text(this, title, 15, Ui.TEXT, Typeface.BOLD);
+        n.setGravity(Gravity.CENTER);
+        n.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        box.addView(n);
+        TextView s = Ui.text(this, "还没有消息，说句话开个头吧。\n内容在发送前就加密好了。", 13.5f, Ui.SUB, Typeface.NORMAL);
+        s.setGravity(Gravity.CENTER);
+        s.setLineSpacing(Ui.dp(this, 4), 1.12f);
+        box.addView(s);
+        feed.addView(box);
     }
 
-    private SpannableStringBuilder withMeta(String text, long at, String suffix, boolean mine) {
+    private void markReadUpTo(long seq) {
+        for (Map.Entry<Long, TextView> e : mineBubbles.entrySet()) {
+            if (e.getKey() <= seq && !readSeqs.contains(e.getKey())) {
+                readSeqs.add(e.getKey());
+                String base = mineText.get(e.getKey());
+                Long at = mineAt.get(e.getKey());
+                if (base == null) continue;
+                e.getValue().setText(metaText(base, at == null ? 0 : at, true, true));
+            }
+        }
+    }
+
+    /** 气泡内文字 + 右下时间（+自己的勾）。网页 meta 是 11px、透明度 .62。 */
+    private SpannableStringBuilder metaText(String text, long at, boolean mine, boolean read) {
         SpannableStringBuilder sb = new SpannableStringBuilder(text);
         int start = sb.length();
-        sb.append("  ").append(Ui.hhmm(at));
-        sb.setSpan(new ForegroundColorSpan(mine ? 0xFFE9F4EE : 0xFFA8A49D), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        sb.setSpan(new RelativeSizeSpan(0.78f), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        if (suffix != null) {
-            int s2 = sb.length();
-            sb.append(" ").append(suffix);
-            sb.setSpan(new ForegroundColorSpan(Ui.ACCENT), s2, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            sb.setSpan(new RelativeSizeSpan(0.78f), s2, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.append("   ");
+        int tickStart = sb.length();
+        if (mine) sb.append(read ? "✓✓" : "✓");
+        int tickEnd = sb.length();
+        sb.append(" ").append(Ui.stamp(at));
+        sb.setSpan(new ForegroundColorSpan(mine ? 0x99E9F4EE : 0xFFA8A49D), start, sb.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new RelativeSizeSpan(0.74f), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (mine && tickEnd > tickStart) {
+            // 已读用网页 .ticks.read 那种淡绿，未读保持气泡内的浅色
+            sb.setSpan(new ForegroundColorSpan(read ? 0xFFA7E8C4 : 0x99E9F4EE),
+                    tickStart, tickEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;
     }
 
-    private void addBubble(final String text, final boolean mine, final long at, final long seq) {
+    private boolean nearBottom() {
+        View child = scroll.getChildAt(0);
+        if (child == null) return true;
+        return child.getBottom() - (scroll.getHeight() + scroll.getScrollY()) < Ui.dp(this, 120);
+    }
+
+    private void addBubble(final String text, final boolean mine, final long at, final long seq,
+                           final String sender) {
         Ui.ui.post(new Runnable() {
             @Override
             public void run() {
-                long day = at / 86400;
-                if (day != lastDay) {
+                String day = Ui.dateCn(at);
+                boolean newDay = !day.equals(lastDay);
+                if (newDay) {
                     lastDay = day;
-                    TextView chip = Ui.text(ChatActivity.this, Ui.hhmm(at), 11.5f, Ui.SUB, Typeface.NORMAL);
-                    chip.setGravity(Gravity.CENTER);
-                    chip.setBackground(Ui.round(Ui.FIELD, 99, ChatActivity.this));
-                    chip.setPadding(Ui.dp(ChatActivity.this, 10), Ui.dp(ChatActivity.this, 3),
-                            Ui.dp(ChatActivity.this, 10), Ui.dp(ChatActivity.this, 3));
-                    LinearLayout wrap = Ui.row(ChatActivity.this);
-                    wrap.setGravity(Gravity.CENTER);
-                    wrap.setPadding(0, Ui.dp(ChatActivity.this, 10), 0, Ui.dp(ChatActivity.this, 8));
-                    wrap.addView(chip);
-                    feed.addView(wrap);
+                    feed.addView(Ui.daySep(ChatActivity.this, day),
+                            new LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 }
+                boolean grouped = !newDay && !prevSender.isEmpty() && prevSender.equals(sender)
+                        && prevAt > 0 && at - prevAt < 180 && at >= prevAt;
+                prevSender = sender;
+                prevAt = at;
+
+                if (text == null) {
+                    // 解不开：不摆正经气泡，连续几条收成一句提示（网页 insertLockNote）
+                    lockCount++;
+                    String msg = lockCount + " 条旧消息只有原设备能解开";
+                    if (lockNote == null) {
+                        LinearLayout wrap = Ui.row(ChatActivity.this);
+                        wrap.setGravity(Gravity.CENTER);
+                        wrap.setPadding(0, Ui.dp(ChatActivity.this, 6), 0, Ui.dp(ChatActivity.this, 6));
+                        TextView chip = Ui.text(ChatActivity.this, msg, 12, Ui.SUB, Typeface.NORMAL);
+                        chip.setPadding(Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 5),
+                                Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 5));
+                        chip.setBackground(Ui.dashed(Ui.LINE, 99, ChatActivity.this));
+                        chip.setTag("locknote");
+                        wrap.addView(chip);
+                        feed.addView(wrap);
+                        lockNote = wrap;
+                        lockNote.setTag("locknote");
+                    } else {
+                        View chip = lockNote.getChildAt(0);
+                        if (chip instanceof TextView) ((TextView) chip).setText(msg);
+                    }
+                    scrollToBottom();
+                    return;
+                }
+                lockNote = null;
+                lockCount = 0;
 
                 TextView bubble = new TextView(ChatActivity.this);
-                bubble.setText(withMeta(text, at, null, mine));
+                bubble.setText(metaText(text, at, mine, mine && (seq <= 0 || readSeqs.contains(seq))));
                 bubble.setTextSize(15);
                 bubble.setTextColor(mine ? Ui.BUBBLE_ME_INK : Ui.TEXT);
                 bubble.setLineSpacing(Ui.dp(ChatActivity.this, 2), 1f);
                 bubble.setPadding(Ui.dp(ChatActivity.this, 13), Ui.dp(ChatActivity.this, 9),
                         Ui.dp(ChatActivity.this, 13), Ui.dp(ChatActivity.this, 9));
-                bubble.setBackground(mine
-                        ? Ui.round(Ui.BUBBLE_ME, 16, ChatActivity.this)
-                        : Ui.roundStroke(Ui.BUBBLE_YOU, 0x08000000, 16, ChatActivity.this));
+                bubble.setBackground(Ui.bubble(mine ? Ui.BUBBLE_ME : Ui.BUBBLE_YOU,
+                        mine ? 0 : 0x08000000, grouped, mine, ChatActivity.this));
+                bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
                 bubble.setTag(text);
+                final String plain = text;
+                bubble.setOnLongClickListener(new View.OnLongClickListener() {
+                    @Override
+                    public boolean onLongClick(View v) {
+                        openMsgMenu(plain, seq, at);
+                        return true;
+                    }
+                });
 
                 LinearLayout rowWrap = Ui.row(ChatActivity.this);
                 rowWrap.setGravity(mine ? Gravity.END : Gravity.START);
-                bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
                 LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                blp.topMargin = Ui.dp(ChatActivity.this, 2);
+                // 网页 .msg.grouped 是 margin-top:-4px —— 同人连发时把间距收紧
+                blp.topMargin = Ui.dp(ChatActivity.this, grouped ? -2 : 3);
                 rowWrap.addView(bubble, blp);
                 feed.addView(rowWrap);
 
-                if (mine) {
+                if (mine && seq > 0) {
                     mineBubbles.put(seq, bubble);
                     mineText.put(seq, text);
+                    mineAt.put(seq, at);
                 }
-
-                scroll.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        scroll.fullScroll(View.FOCUS_DOWN);
-                    }
-                });
+                scrollToBottom();
             }
         });
+    }
+
+    private void scrollToBottom() {
+        scroll.post(new Runnable() {
+            @Override
+            public void run() {
+                scroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
+    }
+
+    /** 长按菜单：复制文字 / 这条的时间与序号 / 取消（网页 .msg-menu）。 */
+    private void openMsgMenu(final String text, final long seq, final long at) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 14, this));
+        card.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+
+        TextView copy = menuItem("复制文字", Ui.TEXT, false);
+        copy.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("YAONET", text));
+                d.dismiss();
+                toast("已复制");
+            }
+        });
+        card.addView(copy);
+        TextView tip = menuItem(seq > 0 ? "第 " + seq + " 条 · " + Ui.fullStamp(at) : Ui.fullStamp(at),
+                Ui.SUB, false);
+        tip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(tip);
+        TextView cancel = menuItem("取消", 0xFFB4453C, true);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(cancel);
+
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.46f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+    }
+
+    private TextView menuItem(String label, int color, boolean bold) {
+        TextView t = Ui.text(this, label, 14, color, bold ? Typeface.BOLD : Typeface.NORMAL);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        t.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 10, this));
+        t.setSingleLine(true);
+        return t;
     }
 
     private void scheduleFallback() {

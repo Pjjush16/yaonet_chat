@@ -1,6 +1,8 @@
 package org.yaonet.app;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Typeface;
@@ -25,8 +27,13 @@ import org.yaonet.core.Json;
 import org.yaonet.core.Session;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * 会话列表页：结构照 web/index.html 复刻 ——
@@ -47,6 +54,7 @@ public class MainActivity extends Activity {
     private EditText query;
     private LinearLayout dock;
     private LinearLayout meBody;
+    private TextView dockBadge;
     private String myAvatar = "";
     /** 只在进程内保存：主密码绝不落盘。有它才能自动续备份。 */
     private static String MASTER_SECRET = null;
@@ -127,8 +135,7 @@ public class MainActivity extends Activity {
         add.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                selectTab(TAB_PEOPLE);
-                if (query != null) query.requestFocus();
+                openNewSheet();
             }
         });
         bar.addView(add, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
@@ -278,7 +285,7 @@ public class MainActivity extends Activity {
         who.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 6), 0);
         LinearLayout nameRow = Ui.row(this);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView nm = Ui.text(this, display, 17, Ui.TEXT, Typeface.BOLD);
+        TextView nm = Ui.text(this, display, 18, Ui.TEXT, Typeface.BOLD);
         nm.setLetterSpacing(-0.01f);
         nm.setSingleLine(true);
         nm.setEllipsize(TextUtils.TruncateAt.END);
@@ -323,7 +330,7 @@ public class MainActivity extends Activity {
         // ---- 账号 ----
         meBody.addView(sectionLabel("账号"));
         LinearLayout g1 = groupBox();
-        g1.addView(meRow2("账号 ID", null, session.userId, Ui.TEXT, new View.OnClickListener() {
+        g1.addView(meRow3(Ui.IC_USER, "账号 ID", null, session.userId, Ui.TEXT, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 android.content.ClipboardManager cm =
@@ -333,11 +340,15 @@ public class MainActivity extends Activity {
             }
         }));
         g1.addView(Ui.hLine(this));
-        g1.addView(meRow2("统一账号", null, "OIDC · 已登录", Ui.TEXT, null));
+        g1.addView(meRow3(Ui.IC_LOCK, "统一账号", null, "OIDC · 已登录", Ui.TEXT, null));
         g1.addView(Ui.hLine(this));
         String dev = deviceId();
-        g1.addView(meRow2("本机设备", null, dev.length() > 12 ? "#" + dev.substring(dev.length() - 6) : dev,
-                Ui.TEXT, null));
+        g1.addView(meRow3(Ui.IC_PHONE, "本机设备", null, dev, Ui.TEXT, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toast("私钥只在本机，丢了就解不开旧消息");
+            }
+        }));
         meBody.addView(g1);
 
         // ---- 安全与备份 ----
@@ -350,19 +361,21 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         final int nk = nKeys;
-        LinearLayout rkRow = meRow2("恢复与备份", null, "检查中…", Ui.TEXT, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openBackupSheet();
-            }
-        });
+        LinearLayout rkRow = meRow3(Ui.IC_KEY, "恢复与备份", null, "检查中…", Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openBackupSheet();
+                    }
+                });
         final TextView rkVal = rightOf(rkRow);
         g2.addView(rkRow);
         g2.addView(Ui.hLine(this));
-        g2.addView(meRow2("备份覆盖密钥", null, nk + " 组会话密钥", Ui.TEXT, null));
+        g2.addView(meRow3(Ui.IC_SAVE, "备份覆盖密钥", null, nk + " 组会话密钥", Ui.TEXT, null));
         g2.addView(Ui.hLine(this));
-        g2.addView(meRow2("备份更新方式", null, MASTER_SECRET != null ? "本次运行自动续" : "手动",
-                Ui.TEXT, new View.OnClickListener() {
+        g2.addView(meRow3(Ui.IC_REFRESH, "备份更新方式", null,
+                MASTER_SECRET != null ? "已解锁 · 自动续" : "未解锁 · 手动", Ui.TEXT,
+                new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         toast(MASTER_SECRET != null
@@ -370,33 +383,70 @@ public class MainActivity extends Activity {
                                 : "设置或恢复时输过主密码，之后才会自动续备份。主密码不落盘，关掉 App 就忘掉。");
                     }
                 }));
-        g2.addView(Ui.hLine(this));
-        g2.addView(meRow2("加密方式", null, "端到端 · 每会话一把", Ui.TEXT, null));
         meBody.addView(g2);
         loadBackupState(rkVal);
+
+        // ---- 下载中心 ----
+        meBody.addView(sectionLabel("下载中心"));
+        LinearLayout gDl = groupBox();
+        LinearLayout dlRow = meRow3(Ui.IC_CLOUD, "语音识别资源",
+                "网页端能提前把 whisper 模型存到浏览器里", "本机不支持", Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Ui.sheet(MainActivity.this, "语音识别资源",
+                                "网页端可以把 whisper 模型下到浏览器里做离线转写，安卓这一版还没接"
+                                        + "（模型有 66 MB，得单独做一套下载与校验）。\n\n"
+                                        + "要用的话去 chat.yaonet.de5.net → 我 → 下载中心。",
+                                null, "知道了", null);
+                    }
+                });
+        gDl.addView(dlRow);
+        meBody.addView(gDl);
 
         // ---- 登录设备 ----
         meBody.addView(sectionLabel("登录设备"));
         LinearLayout g3 = groupBox();
         List<Object> devices = me == null ? new ArrayList<Object>() : Json.arr(me.get("devices"));
         if (devices.isEmpty()) {
-            g3.addView(meRow2("还没有登录记录", null, null, Ui.SUB, null));
+            g3.addView(meRow3(Ui.IC_PHONE, "还没有登录记录", null, null, Ui.SUB, null));
         } else {
             for (int i = 0; i < devices.size(); i++) {
                 final Map<String, Object> d = ImApi.asMap(devices.get(i));
                 final String did = Json.str(d.get("id"), "");
-                boolean self = did.equals(dev);
-                String dname = Json.str(d.get("name"), "设备");
+                final boolean self = did.equals(dev);
+                final String dname = Json.str(d.get("name"), "设备");
                 String tag = did.length() > 6 ? "#" + did.substring(did.length() - 6) : did;
                 String when = Ui.date(Json.num(d.get("created_at"), 0));
                 if (i > 0) g3.addView(Ui.hLine(this));
-                g3.addView(meRow2(dname + " " + tag, null, self ? "本机 · " + when : when + " · 退出",
-                        Ui.TEXT, self ? null : new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                confirmKick(did, dname);
-                            }
-                        }));
+                LinearLayout row = meRow3(Ui.IC_PHONE, dname + " " + tag, null, null, Ui.TEXT, null);
+                TextView val = Ui.text(this, self ? "本机 · " + when : when, 12.5f, Ui.SUB, Typeface.NORMAL);
+                val.setSingleLine(true);
+                val.setGravity(Gravity.END);
+                if (self) {
+                    row.addView(val);
+                } else {
+                    // 网页这一行右侧是个红色小「退出」，只有它可点，不是整行
+                    LinearLayout tail = Ui.row(this);
+                    tail.setGravity(Gravity.CENTER_VERTICAL);
+                    tail.addView(val);
+                    TextView kick = Ui.text(this, "退出", 12.5f, 0xFFB4453C, Typeface.BOLD);
+                    kick.setPadding(Ui.dp(this, 9), Ui.dp(this, 3), Ui.dp(this, 9), Ui.dp(this, 3));
+                    kick.setBackground(Ui.pressable(0x00000000, 0xFFF6E3DF, 8, this));
+                    LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    klp.leftMargin = Ui.dp(this, 8);
+                    kick.setLayoutParams(klp);
+                    kick.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            confirmKick(did, dname);
+                        }
+                    });
+                    tail.addView(kick);
+                    row.addView(tail);
+                }
+                g3.addView(row);
             }
         }
         meBody.addView(g3);
@@ -404,17 +454,21 @@ public class MainActivity extends Activity {
         // ---- 连接 ----
         meBody.addView(sectionLabel("连接"));
         LinearLayout g4 = groupBox();
-        g4.addView(meRow2("服务器", null, "chat.yaonet.de5.net", Ui.TEXT, null));
+        LinearLayout pairRow = meRow3(Ui.IC_QR, "配对新设备",
+                "把这台的会话密钥打包成一条链接", "生成配对码", Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openPairSheet();
+                    }
+                });
+        TextView pairVal = rightOf(pairRow);
+        if (pairVal != null) pairVal.setTextColor(Ui.ACCENT);
+        g4.addView(pairRow);
         g4.addView(Ui.hLine(this));
-        g4.addView(meRow2("配对新设备", null, "网页端", Ui.TEXT, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Ui.sheet(MainActivity.this, "配对新设备",
-                        "配对码由网页端生成：chat.yaonet.de5.net → 我 → 配对新设备。\n\n"
-                                + "手机端这一侧还没做生成端，所以现在只能从网页把身份「推」过来。",
-                        null, "知道了", null);
-            }
-        }));
+        g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把", Ui.TEXT, null));
+        g4.addView(Ui.hLine(this));
+        g4.addView(meRow3(Ui.IC_CLOUD, "服务器", null, "chat.yaonet.de5.net", Ui.TEXT, null));
         meBody.addView(g4);
 
         // ---- 退出登录 ----
@@ -911,6 +965,481 @@ public class MainActivity extends Activity {
         return r;
     }
 
+    /** 网页 .me-row 左边那枚 26dp 圆角 8 的浅绿图标块 + 标签 + 右侧值。 */
+    private LinearLayout meRow3(int icon, String label, String sub, String right, int color,
+                                View.OnClickListener click) {
+        LinearLayout r = Ui.row(this);
+        r.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        r.setMinimumHeight(Ui.dp(this, 50));
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.addView(Ui.meIco(this, icon),
+                new LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)));
+        LinearLayout col = Ui.column(this);
+        col.setPadding(Ui.dp(this, 11), 0, 0, 0);
+        col.addView(Ui.text(this, label, 14, color, Typeface.BOLD));
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = Ui.text(this, sub, 12, Ui.SUB, Typeface.NORMAL);
+            s.setPadding(0, Ui.dp(this, 2), 0, 0);
+            col.addView(s);
+        }
+        r.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (right != null && !right.isEmpty()) {
+            TextView v = Ui.text(this, right, 12.5f, Ui.SUB, Typeface.NORMAL);
+            v.setSingleLine(true);
+            v.setEllipsize(TextUtils.TruncateAt.END);
+            v.setGravity(Gravity.END);
+            v.setMaxWidth(Ui.dp(this, 190));
+            r.addView(v);
+        }
+        if (click != null) {
+            r.setClickable(true);
+            r.setOnClickListener(click);
+        }
+        return r;
+    }
+
+    // ---------------- 新建会话（网页 #sheetNew：单聊 / 群聊 两个 tab） ----------------
+
+    private LinearLayout newResults;
+    private TextView newCreate, tabDmView, tabGroupView;
+    private EditText newQuery, newGroupTitle;
+    private LinearLayout newTitleWrap;
+    private final Set<String> picked = new LinkedHashSet<>();
+    private String newKind = "dm";
+    private List<Object> newPeople = new ArrayList<>();
+    private android.app.Dialog newDlg;
+
+    private void openNewSheet() {
+        picked.clear();
+        newKind = "dm";
+        newPeople = new ArrayList<>();
+        android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        newDlg = d;
+
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 14));
+
+        TextView title = Ui.text(this, "新建会话", 17.5f, Ui.TEXT, Typeface.BOLD);
+        title.setLetterSpacing(-0.01f);
+        card.addView(title);
+
+        LinearLayout tabs = Ui.row(this);
+        tabs.setBackground(Ui.round(Ui.FIELD, 12, this));
+        tabs.setPadding(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+        tabDmView = tabChip("单聊");
+        tabGroupView = tabChip("群聊");
+        tabs.addView(tabDmView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabs.addView(tabGroupView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Ui.dp(this, 12);
+        card.addView(tabs, tlp);
+        tabDmView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setKind("dm");
+            }
+        });
+        tabGroupView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setKind("group");
+            }
+        });
+
+        newTitleWrap = Ui.column(this);
+        newGroupTitle = makeField("群名（不填就叫「新群聊」）");
+        newTitleWrap.addView(newGroupTitle);
+        newTitleWrap.setVisibility(View.GONE);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = Ui.dp(this, 10);
+        card.addView(newTitleWrap, glp);
+
+        newQuery = makeField("搜用户名或昵称");
+        newQuery.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int st, int c, int a) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int st, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                loadPeople(s.toString().trim());
+            }
+        });
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qlp.topMargin = Ui.dp(this, 10);
+        card.addView(newQuery, qlp);
+
+        ScrollView sc = new ScrollView(this);
+        newResults = Ui.column(this);
+        newResults.setPadding(0, Ui.dp(this, 6), 0, 0);
+        sc.addView(newResults);
+        card.addView(sc, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        newCreate = Ui.text(this, "创建单聊", 15, 0xFFFFFFFF, Typeface.BOLD);
+        newCreate.setGravity(Gravity.CENTER);
+        newCreate.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+        newCreate.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = Ui.dp(this, 8);
+        newCreate.setLayoutParams(clp);
+        newCreate.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                doCreate();
+            }
+        });
+        card.addView(newCreate);
+
+        TextView hint = Ui.text(this, "只能搜到登录过 IM 的账号。", 11.5f, Ui.SUB, Typeface.NORMAL);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, Ui.dp(this, 8), 0, 0);
+        card.addView(hint);
+
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.92f), (int) (m.heightPixels * 0.74f));
+        }
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+        setKind("dm");
+        loadPeople("");
+    }
+
+    private TextView tabChip(String label) {
+        TextView t = Ui.text(this, label, 13.5f, Ui.SUB, Typeface.BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        return t;
+    }
+
+    private void setKind(String kind) {
+        newKind = kind;
+        boolean dm = "dm".equals(kind);
+        tabDmView.setTextColor(dm ? Ui.TEXT : Ui.SUB);
+        tabDmView.setBackground(dm ? Ui.round(0xFFFFFFFF, 9, this) : null);
+        tabGroupView.setTextColor(dm ? Ui.SUB : Ui.TEXT);
+        tabGroupView.setBackground(dm ? null : Ui.round(0xFFFFFFFF, 9, this));
+        if (newTitleWrap != null) newTitleWrap.setVisibility(dm ? View.GONE : View.VISIBLE);
+        if (!dm) {
+            // 群聊可以多选，单聊只能选一个
+        } else if (picked.size() > 1) {
+            String keep = picked.iterator().next();
+            picked.clear();
+            picked.add(keep);
+        }
+        if (newResults != null) renderPeople(newPeople);
+        refreshCreate();
+    }
+
+    private void refreshCreate() {
+        if (newCreate == null) return;
+        boolean dm = "dm".equals(newKind);
+        boolean can = dm ? picked.size() == 1 : picked.size() >= 1;
+        newCreate.setText(dm ? "创建单聊" : "创建群聊（" + picked.size() + " 人）");
+        newCreate.setAlpha(can ? 1f : 0.45f);
+    }
+
+    private void loadPeople(final String q) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                final List<Object> got = new ArrayList<>();
+                try {
+                    ensureApi();
+                    got.addAll(api.searchUsers(q, q.isEmpty()));
+                } catch (Exception ignored) {
+                }
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        newPeople = got;
+                        renderPeople(got);
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderPeople(List<Object> people) {
+        if (newResults == null) return;
+        newResults.removeAllViews();
+        List<Object> real = new ArrayList<>();
+        for (Object o : people) {
+            Map<String, Object> u = ImApi.asMap(o);
+            String id = Json.str(u.get("id"), "");
+            if (id.isEmpty() || id.equals(session.userId)) continue;
+            real.add(o);
+        }
+        if (real.isEmpty()) {
+            TextView t = Ui.text(this, "没找到人", 13.5f, Ui.SUB, Typeface.NORMAL);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, Ui.dp(this, 28), 0, 0);
+            newResults.addView(t);
+            return;
+        }
+        for (Object o : real) {
+            final Map<String, Object> u = ImApi.asMap(o);
+            final String id = Json.str(u.get("id"), "");
+            final String un = Json.str(u.get("username"), "");
+            String nick = Json.str(u.get("nickname"), "");
+            final String show = nick.isEmpty() ? un : nick;
+            final boolean on = picked.contains(id);
+
+            LinearLayout row = Ui.row(this);
+            row.setBackground(Ui.pressable(on ? Ui.ACCENT_SOFT : 0x00000000, 0xFFF1EFE9, 12, this));
+            row.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            Ui.AvatarView av = new Ui.AvatarView(this, show, Ui.dp(this, 32));
+            av.setAvatar(Json.str(u.get("avatar"), ""));
+            row.addView(av);
+            LinearLayout col = Ui.column(this);
+            col.setPadding(Ui.dp(this, 10), 0, 0, 0);
+            col.addView(Ui.text(this, show, 14, Ui.TEXT, Typeface.BOLD));
+            TextView sub = Ui.text(this, "@" + un, 11.5f, Ui.SUB, Typeface.NORMAL);
+            sub.setPadding(0, Ui.dp(this, 1), 0, 0);
+            col.addView(sub);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            FrameLayout mark = new FrameLayout(this);
+            if (on) {
+                mark.setBackground(Ui.round(Ui.ACCENT, 99, this));
+                mark.addView(Ui.icon(this, Ui.IC_CHECK, 12, 0xFFFFFFFF),
+                        new FrameLayout.LayoutParams(Ui.dp(this, 12), Ui.dp(this, 12), Gravity.CENTER));
+            } else {
+                mark.setBackground(Ui.roundStroke(0xFFFFFFFF, 0xFFCFCCC4, 99, this));
+            }
+            row.addView(mark, new LinearLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20)));
+
+            row.setClickable(true);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    togglePick(id);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Ui.dp(this, 4);
+            newResults.addView(row, lp);
+        }
+    }
+
+    private void togglePick(String id) {
+        if ("dm".equals(newKind)) {
+            picked.clear();
+            picked.add(id);
+        } else if (picked.contains(id)) {
+            picked.remove(id);
+        } else {
+            picked.add(id);
+        }
+        renderPeople(newPeople);
+        refreshCreate();
+    }
+
+    private void doCreate() {
+        final boolean dm = "dm".equals(newKind);
+        if (dm && picked.size() != 1) return;
+        if (!dm && picked.isEmpty()) return;
+        final List<String> ids = new ArrayList<>(picked);
+        final String gtitle = newGroupTitle.getText().toString().trim();
+        // 先记下对方名字/头像，建完会话要带给聊天页
+        String peerName = "", peerAvatar = "";
+        for (Object o : newPeople) {
+            Map<String, Object> u = ImApi.asMap(o);
+            if (ids.size() == 1 && ids.get(0).equals(Json.str(u.get("id"), ""))) {
+                String nick = Json.str(u.get("nickname"), "");
+                peerName = nick.isEmpty() ? Json.str(u.get("username"), "") : nick;
+                peerAvatar = Json.str(u.get("avatar"), "");
+            }
+        }
+        final String pname = peerName, pavatar = peerAvatar;
+        newCreate.setEnabled(false);
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String convId = null, err = null;
+                try {
+                    ensureApi();
+                    convId = dm ? api.openDm(ids.get(0)) : api.openGroup(gtitle, ids);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String cid = convId;
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        newCreate.setEnabled(true);
+                        if (e2 != null || cid == null || cid.isEmpty()) {
+                            toast("建会话失败：" + e2);
+                            return;
+                        }
+                        if (newDlg != null) newDlg.dismiss();
+                        reload();
+                        openConv(cid, dm ? pname : (gtitle.isEmpty() ? "新群聊" : gtitle),
+                                dm ? pavatar : "");
+                    }
+                });
+            }
+        });
+    }
+
+    private void openConv(String convId, String title, String avatar) {
+        Intent it = new Intent(this, ChatActivity.class);
+        it.putExtra("conv", convId);
+        it.putExtra("title", title);
+        it.putExtra("avatar", avatar);
+        startActivity(it);
+    }
+
+    private EditText makeField(String hint) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(Ui.SUB);
+        e.setTextColor(Ui.TEXT);
+        e.setTextSize(14.5f);
+        e.setSingleLine(true);
+        e.setBackground(Ui.roundStroke(0xFFFFFFFF, Ui.LINE, 14, this));
+        e.setPadding(Ui.dp(this, 13), Ui.dp(this, 10), Ui.dp(this, 13), Ui.dp(this, 10));
+        e.setIncludeFontPadding(false);
+        return e;
+    }
+
+    // ---------------- 配对新设备（网页 #sheetPair） ----------------
+
+    private void openPairSheet() {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String link = null, err = null;
+                int count = 0;
+                try {
+                    ensureApi();
+                    Map<String, String> keys = api.snapshotKeys();
+                    if (keys.isEmpty()) throw new IllegalStateException("这台手机还没有会话密钥，先聊两句再来");
+                    List<Object> bundle = new ArrayList<>();
+                    for (Map.Entry<String, String> e : keys.entrySet()) {
+                        int p = e.getKey().indexOf(':');
+                        if (p <= 0) continue;
+                        Map<String, Object> it = new LinkedHashMap<>();
+                        it.put("c", e.getKey().substring(0, p));
+                        try {
+                            it.put("e", Long.parseLong(e.getKey().substring(p + 1)));
+                        } catch (Exception bad) {
+                            continue;
+                        }
+                        it.put("k", e.getValue());
+                        bundle.add(it);
+                    }
+                    byte[] K = Crypto.random(32);
+                    String id = Crypto.b64url(Crypto.random(12));
+                    byte[] iv = Crypto.random(12);
+                    byte[] blob = Crypto.aesGcmEncrypt(new SecretKeySpec(K, "AES"), iv,
+                            Json.write(bundle).getBytes("UTF-8"));
+                    api.createTransfer(id, Crypto.b64(blob), Crypto.b64(iv));
+                    link = ImApi.IM_BASE + "/#pair=" + id + "." + Crypto.b64url(K);
+                    count = bundle.size();
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String l = link;
+                final String e2 = err;
+                final int n = count;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        showPair(l, n, e2);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showPair(String link, int count, String err) {
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 14));
+        TextView t = Ui.text(this, "配对新设备", 17.5f, Ui.TEXT, Typeface.BOLD);
+        t.setLetterSpacing(-0.01f);
+        card.addView(t);
+        TextView note = Ui.text(this,
+                err != null ? err
+                        : "在新设备上打开这条链接，那边的网页会把密钥接过去。链接只能用一次，用过就作废。",
+                12.5f, Ui.SUB, Typeface.NORMAL);
+        note.setLineSpacing(Ui.dp(this, 3), 1.12f);
+        note.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 12));
+        card.addView(note);
+
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        if (err == null && link != null) {
+            TextView box = Ui.text(this, link, 11, Ui.ACCENT, Typeface.NORMAL);
+            box.setTextIsSelectable(true);
+            box.setTypeface(Typeface.MONOSPACE);
+            box.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+            box.setBackground(Ui.round(Ui.ACCENT_SOFT, 12, this));
+            card.addView(box);
+            TextView meta = Ui.text(this, "含 " + count + " 组会话密钥", 11.5f, Ui.SUB, Typeface.NORMAL);
+            meta.setPadding(0, Ui.dp(this, 8), 0, 0);
+            card.addView(meta);
+
+            TextView copy = Ui.text(this, "复制配对链接", 15, 0xFFFFFFFF, Typeface.BOLD);
+            copy.setGravity(Gravity.CENTER);
+            copy.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+            copy.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.topMargin = Ui.dp(this, 14);
+            copy.setLayoutParams(clp);
+            final String linkFinal = link;
+            copy.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("YAONET pair", linkFinal));
+                    toast("配对链接已复制，去新设备打开");
+                    d.dismiss();
+                }
+            });
+            card.addView(copy);
+        }
+
+        TextView close = Ui.text(this, err == null ? "关闭" : "知道了", 14.5f, Ui.SUB, Typeface.BOLD);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 8));
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(close);
+
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.92f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+    }
+
     private TextView sectionLabel(String s) {
         TextView t = Ui.text(this, s, 12, Ui.SUB, Typeface.BOLD);
         t.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), 0, Ui.dp(this, 6));
@@ -959,8 +1488,26 @@ public class MainActivity extends Activity {
             item.setGravity(Gravity.CENTER_HORIZONTAL);
             item.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
             Ui.Icon ic = Ui.icon(this, icons[i], 22, Ui.SUB);
-            ic.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)));
-            item.addView(ic);
+            ic.setLayoutParams(new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
+            // 图标外面套一层，是为了放网页 .dock-badge 那个未读总数小徽章
+            FrameLayout icoBox = new FrameLayout(this);
+            icoBox.addView(ic, new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
+            if (i == 0) {
+                dockBadge = Ui.text(this, "", 10.5f, 0xFFFFFFFF, Typeface.BOLD);
+                dockBadge.setGravity(Gravity.CENTER);
+                dockBadge.setBackground(Ui.round(Ui.ACCENT, 9, this));
+                dockBadge.setPadding(Ui.dp(this, 5), 0, Ui.dp(this, 5), 0);
+                dockBadge.setMinWidth(Ui.dp(this, 17));
+                dockBadge.setVisibility(View.GONE);
+                FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 17), Gravity.TOP | Gravity.END);
+                blp.topMargin = -Ui.dp(this, 6);
+                blp.rightMargin = -Ui.dp(this, 10);
+                icoBox.addView(dockBadge, blp);
+            }
+            icoBox.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 22)));
+            item.addView(icoBox);
             TextView lb = Ui.text(this, labels[i], 11.5f, Ui.SUB, Typeface.NORMAL);
             lb.setPadding(0, Ui.dp(this, 3), 0, 0);
             lb.setGravity(Gravity.CENTER);
@@ -989,7 +1536,9 @@ public class MainActivity extends Activity {
             LinearLayout item = (LinearLayout) dockViews[i];
             boolean on = i == t;
             // 选中态：图标与文字转品牌色，文字加粗（对应 .dock-btn.active）
-            Ui.Icon ic = (Ui.Icon) item.getChildAt(0);
+            View first = item.getChildAt(0);
+            Ui.Icon ic = first instanceof Ui.Icon ? (Ui.Icon) first
+                    : (Ui.Icon) ((FrameLayout) first).getChildAt(0);
             ((TextView) item.getChildAt(1)).setTextColor(on ? Ui.ACCENT : Ui.SUB);
             ((TextView) item.getChildAt(1)).setTypeface(Typeface.DEFAULT, on ? Typeface.BOLD : Typeface.NORMAL);
             item.setAlpha(on ? 1f : 0.92f);
@@ -1116,10 +1665,12 @@ public class MainActivity extends Activity {
     private void render(List<Object> convs) {
         listBox.removeAllViews();
         stateText = null;
+        long totalUnread = 0;
         if (convs.isEmpty()) {
-            TextView empty = Ui.text(this, "还没有会话\n去「联系人」里搜个用户名，直接开聊", 14, Ui.SUB, Typeface.NORMAL);
+            setDockBadge(0);
+            TextView empty = Ui.text(this, "这里还很安静。\n点右上角 + 找个人说说话。", 14, Ui.SUB, Typeface.NORMAL);
             empty.setGravity(Gravity.CENTER);
-            empty.setLineSpacing(Ui.dp(this, 4), 1f);
+            empty.setLineSpacing(Ui.dp(this, 4), 1.1f);
             empty.setPadding(0, Ui.dp(this, 48), 0, 0);
             listBox.addView(empty);
             return;
@@ -1131,10 +1682,13 @@ public class MainActivity extends Activity {
             long lastSeq = Json.num(c.get("last_seq"), 0);
             long readSeq = Json.num(c.get("last_read_seq"), 0);
             long unread = Math.max(0, lastSeq - readSeq);
+            totalUnread += unread;
 
             String title = Json.str(c.get("title"), "");
             String peer = peerName(c);
             final String head = !title.isEmpty() ? title : (peer.isEmpty() ? "会话" : peer);
+            final boolean isGroup = "group".equals(Json.str(c.get("kind"), "dm"));
+            final int memberN = Json.arr(c.get("members")).size();
 
             // 行：padding 11/10、圆角 14、按压变 --accent-soft（.conv）
             LinearLayout card = Ui.row(this);
@@ -1153,7 +1707,10 @@ public class MainActivity extends Activity {
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             mid.addView(titleView);
 
-            final TextView previewView = Ui.text(this, "端到端加密消息", 13, Ui.SUB, Typeface.NORMAL);
+            // 网页 convSub()：有明文预览就给预览，只有密文给「🔒 加密消息」，群给人数，空会话给「还没有消息」
+            String sub0 = Json.str(c.get("last_body"), null) != null ? "🔒 加密消息"
+                    : (isGroup ? memberN + " 人" : "还没有消息");
+            final TextView previewView = Ui.text(this, sub0, 13, Ui.SUB, Typeface.NORMAL);
             previewView.setSingleLine(true);
             previewView.setEllipsize(TextUtils.TruncateAt.END);
             previewView.setPadding(0, Ui.dp(this, 2), 0, 0);
@@ -1163,7 +1720,7 @@ public class MainActivity extends Activity {
             LinearLayout right = Ui.column(this);
             right.setGravity(Gravity.END);
             long at = Json.num(c.get("last_at"), Json.num(c.get("created_at"), 0));
-            TextView time = Ui.text(this, Ui.hhmm(at), 11, Ui.SUB, Typeface.NORMAL);
+            TextView time = Ui.text(this, Ui.listTime(at), 11, Ui.SUB, Typeface.NORMAL);
             right.addView(time);
             if (unread > 0) {
                 TextView badge = Ui.text(this, unread > 99 ? "99+" : String.valueOf(unread), 11,
@@ -1228,35 +1785,44 @@ public class MainActivity extends Activity {
                 }
             });
         }
+        setDockBadge(totalUnread);
+    }
+
+    /** 网页 .dock-badge：dock 上「聊天」那一格右上角的未读总数，超过 99 显示 99+。 */
+    private void setDockBadge(long n) {
+        if (dockBadge == null) return;
+        if (n <= 0) {
+            dockBadge.setVisibility(View.GONE);
+            return;
+        }
+        dockBadge.setText(n > 99 ? "99+" : String.valueOf(n));
+        dockBadge.setVisibility(View.VISIBLE);
     }
 
     // ---------------- 联系人 ----------------
 
     private void search(final String q) {
-        if (q.isEmpty()) {
-            resultBox.removeAllViews();
-            return;
-        }
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
                 final List<Object> users = new ArrayList<>();
                 try {
                     ensureApi();
-                    users.addAll(api.searchUsers(q));
+                    // 网页 loadContacts 走的是 all=1：空查询时把所有人都列出来，而不是空屏
+                    users.addAll(api.searchUsers(q, true));
                 } catch (Exception ignored) {
                 }
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        renderUsers(users);
+                        renderUsers(users, q);
                     }
                 });
             }
         });
     }
 
-    private void renderUsers(List<Object> users) {
+    private void renderUsers(List<Object> users, String q) {
         resultBox.removeAllViews();
         List<Object> real = new ArrayList<>();
         for (Object o : users) {
@@ -1266,9 +1832,13 @@ public class MainActivity extends Activity {
             real.add(o);
         }
         if (real.isEmpty()) {
-            TextView t = Ui.text(this, "没找到人", 14, Ui.SUB, Typeface.NORMAL);
+            TextView t = Ui.text(this, q.isEmpty()
+                            ? "还没有别人来过。\n把地址发给朋友，登录一次就会出现。"
+                            : "没找到这个人。",
+                    14, Ui.SUB, Typeface.NORMAL);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(0, Ui.dp(this, 36), 0, 0);
+            t.setLineSpacing(Ui.dp(this, 4), 1.15f);
+            t.setPadding(Ui.dp(this, 24), Ui.dp(this, 40), Ui.dp(this, 24), 0);
             resultBox.addView(t);
             return;
         }
@@ -1284,12 +1854,12 @@ public class MainActivity extends Activity {
             row.setBackground(Ui.pressable(0x00000000, 0xFFF4F3EF, 12, this));
             row.setPadding(Ui.dp(this, 8), Ui.dp(this, 9), Ui.dp(this, 8), Ui.dp(this, 9));
             Ui.AvatarView uav = new Ui.AvatarView(this, show, Ui.dp(this, 38));
-            uav.setAvatar(Json.str(u.get("avatar"), ""));
+            uav.setAvatar(uavUrl);
             row.addView(uav);
             LinearLayout col = Ui.column(this);
             col.setPadding(Ui.dp(this, 10), 0, 0, 0);
             col.addView(Ui.text(this, show, 15, Ui.TEXT, Typeface.BOLD));
-            TextView sub = Ui.text(this, "@" + un, 12, Ui.SUB, Typeface.NORMAL);
+            TextView sub = Ui.text(this, "点击开始私聊", 12, Ui.SUB, Typeface.NORMAL);
             sub.setPadding(0, Ui.dp(this, 2), 0, 0);
             col.addView(sub);
             row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1297,7 +1867,7 @@ public class MainActivity extends Activity {
             row.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    openWith(id, show, uavUrl.isEmpty() ? "" : uavUrl);
+                    openWith(id, show, uavUrl);
                 }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

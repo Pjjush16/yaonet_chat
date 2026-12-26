@@ -327,7 +327,10 @@ final class Ui {
 
     // ---------------- 以下为对齐网页端补的基础件 ----------------
 
+    // 与网页 ico() 那 8 个路径一一对应（user/phone/key/save/refresh/qr/lock/cloud），外加发送、回到底部
     static final int IC_ADD = 1, IC_CHAT = 2, IC_PEOPLE = 3, IC_ME = 4, IC_BACK = 5, IC_LOCK = 6;
+    static final int IC_USER = 7, IC_PHONE = 8, IC_KEY = 9, IC_SAVE = 10, IC_REFRESH = 11;
+    static final int IC_QR = 12, IC_CLOUD = 13, IC_SEND = 14, IC_DOWN = 15, IC_CHECK = 16;
 
     /** 线性图标（对应网页里的 24×24 stroke=1.9~2.2 那批 svg），纯 Path 手绘，不引资源。 */
     static final class Icon extends View {
@@ -397,6 +400,108 @@ final class Ui {
                 canvas.drawArc(r, 180, 180, false, p);
                 return;
             }
+            if (type == IC_USER) {                    // web ico('user')
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawCircle(12 * w, 8 * w, 3.6f * w, p);
+                r.set(4.5f * w, 14.9f * w, 19.5f * w, 20.5f * w);
+                canvas.drawArc(r, 180, 180, false, p);
+                return;
+            }
+            if (type == IC_PHONE) {                   // web ico('phone')
+                p.setStyle(Paint.Style.STROKE);
+                r.set(7 * w, 3 * w, 17 * w, 21 * w);
+                canvas.drawRoundRect(r, 2.4f * w, 2.4f * w, p);
+                canvas.drawLine(10.5f * w, 18.2f * w, 13.5f * w, 18.2f * w, p);
+                return;
+            }
+            if (type == IC_KEY) {                     // web ico('key')
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawCircle(9.6f * w, 9.6f * w, 3.7f * w, p);
+                canvas.drawLine(12.2f * w, 12.2f * w, 20.4f * w, 20.4f * w, p);
+                canvas.drawLine(16 * w, 16 * w, 14 * w, 18f * w, p);
+                canvas.drawLine(18.4f * w, 18.4f * w, 16.4f * w, 20.4f * w, p);
+                return;
+            }
+            if (type == IC_SAVE) {                    // web ico('save')
+                p.setStyle(Paint.Style.STROKE);
+                r.set(5 * w, 4.5f * w, 19 * w, 20.5f * w);
+                canvas.drawRoundRect(r, 1.6f * w, 1.6f * w, p);
+                canvas.drawLine(8f * w, 4.5f * w, 8f * w, 9.5f * w, p);
+                canvas.drawLine(15f * w, 4.5f * w, 15f * w, 9.5f * w, p);
+                canvas.drawLine(8f * w, 9.5f * w, 15f * w, 9.5f * w, p);
+                r.set(8.5f * w, 14f * w, 15.5f * w, 20.5f * w);
+                canvas.drawRect(r, p);
+                return;
+            }
+            if (type == IC_REFRESH) {                 // web ico('refresh')
+                p.setStyle(Paint.Style.STROKE);
+                r.set(4 * w, 4f * w, 20f * w, 20f * w);
+                canvas.drawArc(r, -55, 305, false, p);
+                p.setStyle(Paint.Style.FILL);
+                path.reset();
+                path.moveTo(19.4f * w, 3.4f * w);
+                path.lineTo(20.6f * w, 8.6f * w);
+                path.lineTo(15.4f * w, 7.4f * w);
+                path.close();
+                canvas.drawPath(path, p);
+                p.setStyle(Paint.Style.STROKE);
+                return;
+            }
+            if (type == IC_QR) {                      // web ico('qr')
+                p.setStyle(Paint.Style.STROKE);
+                float s3 = 6 * w;
+                r.set(4 * w, 4f * w, 4 * w + s3, 4 * w + s3);
+                canvas.drawRoundRect(r, 1.2f * w, 1.2f * w, p);
+                r.set(14 * w, 4f * w, 14 * w + s3, 4 * w + s3);
+                canvas.drawRoundRect(r, 1.2f * w, 1.2f * w, p);
+                r.set(4 * w, 14f * w, 4 * w + s3, 14 * w + s3);
+                canvas.drawRoundRect(r, 1.2f * w, 1.2f * w, p);
+                p.setStyle(Paint.Style.FILL);
+                canvas.drawRect(14 * w, 14 * w, 16 * w, 16 * w, p);
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(18 * w, 14 * w, 20 * w, 14 * w, p);
+                canvas.drawLine(20 * w, 14 * w, 20 * w, 20 * w, p);
+                canvas.drawLine(14 * w, 20 * w, 20 * w, 20 * w, p);
+                canvas.drawLine(14 * w, 18 * w, 16 * w, 18 * w, p);
+                return;
+            }
+            if (type == IC_CLOUD) {                   // web ico('cloud')
+                p.setStyle(Paint.Style.STROKE);
+                path.reset();
+                path.moveTo(7 * w, 18.5f * w);
+                path.lineTo(17 * w, 18.5f * w);
+                path.cubicTo(19.6f * w, 18.5f * w, 20.6f * w, 16.2f * w, 19.3f * w, 14.2f * w);
+                path.cubicTo(20.4f * w, 10.6f * w, 16.4f * w, 8.4f * w, 13.4f * w, 9.6f * w);
+                path.cubicTo(11 * w, 6.4f * w, 5.8f * w, 7.8f * w, 5.6f * w, 11.2f * w);
+                path.cubicTo(3.4f * w, 11.8f * w, 3.6f * w, 15.4f * w, 5.4f * w, 16.2f * w);
+                path.cubicTo(5.6f * w, 17.8f * w, 6.2f * w, 18.4f * w, 7 * w, 18.5f * w);
+                canvas.drawPath(path, p);
+                return;
+            }
+            if (type == IC_SEND) {                    // web .ic-arrow（纸飞机）
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(w * 2.4f);
+                canvas.drawLine(12 * w, 19.5f * w, 12 * w, 5.2f * w, p);
+                canvas.drawLine(5.4f * w, 11.6f * w, 12 * w, 5f * w, p);
+                canvas.drawLine(18.6f * w, 11.6f * w, 12 * w, 5f * w, p);
+                p.setStrokeWidth(w * 2f);
+                return;
+            }
+            if (type == IC_DOWN) {                    // web #btnDown
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(12 * w, 5 * w, 12 * w, 19 * w, p);
+                canvas.drawLine(6 * w, 13 * w, 12 * w, 19 * w, p);
+                canvas.drawLine(18 * w, 13 * w, 12 * w, 19 * w, p);
+                return;
+            }
+            if (type == IC_CHECK) {                   // 选中标记
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(w * 2.6f);
+                canvas.drawLine(5 * w, 12.5f * w, 9.8f * w, 17.2f * w, p);
+                canvas.drawLine(9.8f * w, 17.2f * w, 19 * w, 7.4f * w, p);
+                p.setStrokeWidth(w * 2f);
+                return;
+            }
         }
     }
 
@@ -434,6 +539,113 @@ final class Ui {
         sl.addState(new int[]{android.R.attr.state_pressed}, round(pressed, radiusDp, c));
         sl.addState(new int[]{}, round(normal, radiusDp, c));
         return sl;
+    }
+
+    /** 网页 dayLabel()：今天 / 昨天 / M月D日 —— 日期分隔条用的就是这个，不是时刻。 */
+    static String dateCn(long sec) {
+        if (sec <= 0) return "";
+        java.util.Calendar d = java.util.Calendar.getInstance();
+        d.setTimeInMillis(sec * 1000);
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        long a = dayStart(d), b = dayStart(now);
+        long diff = Math.round((b - a) / 86400000.0);
+        if (diff == 0) return "今天";
+        if (diff == 1) return "昨天";
+        return (d.get(java.util.Calendar.MONTH) + 1) + "月" + d.get(java.util.Calendar.DAY_OF_MONTH) + "日";
+    }
+
+    private static long dayStart(java.util.Calendar c) {
+        java.util.Calendar x = (java.util.Calendar) c.clone();
+        x.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        x.set(java.util.Calendar.MINUTE, 0);
+        x.set(java.util.Calendar.SECOND, 0);
+        x.set(java.util.Calendar.MILLISECOND, 0);
+        return x.getTimeInMillis();
+    }
+
+    /** 网页 fmtListTime()：今天给时刻，昨天给「昨天」，更早给 M/D。 */
+    static String listTime(long sec) {
+        if (sec <= 0) return "";
+        String cn = dateCn(sec);
+        if ("今天".equals(cn)) return new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(sec * 1000));
+        if ("昨天".equals(cn)) return "昨天";
+        java.util.Calendar d = java.util.Calendar.getInstance();
+        d.setTimeInMillis(sec * 1000);
+        return (d.get(java.util.Calendar.MONTH) + 1) + "/" + d.get(java.util.Calendar.DAY_OF_MONTH);
+    }
+
+    /** 网页 fmtTime()：今天 HH:mm，跨天 M/D HH:mm（气泡右下角那个时间）。 */
+    static String stamp(long sec) {
+        if (sec <= 0) return "";
+        if ("今天".equals(dateCn(sec))) return new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(sec * 1000));
+        return listTime(sec) + " " + new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(sec * 1000));
+    }
+
+    /** 长按菜单里那条「第 N 条 · 2026/12/26 17:20:31」。 */
+    static String fullStamp(long sec) {
+        if (sec <= 0) return "";
+        return new SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.CHINA).format(new Date(sec * 1000));
+    }
+
+    /**
+     * 网页 .daysep：两侧 1px 细线，中间一枚胶囊日期。
+     * 只画一条居中的「今天/昨天/M月D日」，不用实心胶囊顶替时刻。
+     */
+    static LinearLayout daySep(Context c, String label) {
+        LinearLayout row = row(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(c, 4), dp(c, 14), dp(c, 4), dp(c, 10));
+        View l1 = new View(c);
+        l1.setBackgroundColor(LINE);
+        row.addView(l1, new LinearLayout.LayoutParams(0, Math.max(1, dp(c, 0.8f)), 1f));
+        TextView chip = text(c, label, 11.5f, SUB, Typeface.NORMAL);
+        chip.setPadding(dp(c, 10), dp(c, 3), dp(c, 10), dp(c, 3));
+        chip.setBackground(round(CARD, 99, c));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.leftMargin = dp(c, 10);
+        clp.rightMargin = dp(c, 10);
+        row.addView(chip, clp);
+        View l2 = new View(c);
+        l2.setBackgroundColor(LINE);
+        row.addView(l2, new LinearLayout.LayoutParams(0, Math.max(1, dp(c, 0.8f)), 1f));
+        return row;
+    }
+
+    /** 网页 .msg.bare：解不开的消息不摆成正经气泡，用虚线框轻轻提示一下。 */
+    static GradientDrawable dashed(int stroke, float radiusDp, Context c) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(0x00000000);
+        d.setCornerRadius(dp(c, radiusDp));
+        d.setStroke(Math.max(1, dp(c, 1f)), stroke, dp(c, 3), dp(c, 2));
+        return d;
+    }
+
+    /** 同一条会话里连着发的消息：内侧上圆角收到 8（网页 .msg.grouped）。 */
+    static GradientDrawable bubble(int fill, int stroke, boolean grouped, boolean mine, Context c) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        float r = dp(c, 16), s = dp(c, 8);
+        if (stroke != 0) d.setStroke(Math.max(1, dp(c, 1f)), stroke);
+        if (grouped) {
+            // 上内侧角收小；外侧角保持 16
+            d.setCornerRadii(new float[]{
+                    mine ? r : s, mine ? r : s,
+                    mine ? s : r, mine ? s : r,
+                    r, r, r, r});
+        } else {
+            d.setCornerRadius(r);
+        }
+        return d;
+    }
+
+    /** 网页 .me-ico：26×26 圆角 8 的浅绿图标块，所有「我」页的行前面都有一枚。 */
+    static FrameLayout meIco(Context c, int type) {
+        FrameLayout box = new FrameLayout(c);
+        box.setBackground(round(ACCENT_SOFT, 8, c));
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(c, 15), dp(c, 15), Gravity.CENTER);
+        box.addView(new Icon(c, type, dp(c, 15), ACCENT), ilp);
+        return box;
     }
 
     static FrameLayout.LayoutParams lp(int w, int h) {
