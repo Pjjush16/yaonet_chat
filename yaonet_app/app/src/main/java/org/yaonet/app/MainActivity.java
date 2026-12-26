@@ -389,16 +389,16 @@ public class MainActivity extends Activity {
         // ---- 下载中心 ----
         meBody.addView(sectionLabel("下载中心"));
         LinearLayout gDl = groupBox();
+        final long dlLocal = AsrDownload.localBytes(this);
+        final long dlTotal = AsrDownload.total();
+        String dlRight = dlLocal >= dlTotal ? "已下载 " + AsrDownload.human(dlLocal)
+                : (dlLocal > 0 ? AsrDownload.human(dlLocal) + " / " + AsrDownload.human(dlTotal) : "未下载");
         LinearLayout dlRow = meRow3(Ui.IC_CLOUD, "语音识别资源",
-                "网页端能提前把 whisper 模型存到浏览器里", "本机不支持", Ui.TEXT,
+                "whisper-tiny · 约 " + AsrDownload.human(dlTotal), dlRight, Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        Ui.sheet(MainActivity.this, "语音识别资源",
-                                "网页端可以把 whisper 模型下到浏览器里做离线转写，安卓这一版还没接"
-                                        + "（模型有 66 MB，得单独做一套下载与校验）。\n\n"
-                                        + "要用的话去 chat.yaonet.de5.net → 我 → 下载中心。",
-                                null, "知道了", null);
+                        openDownloadSheet();
                     }
                 });
         gDl.addView(dlRow);
@@ -1321,6 +1321,151 @@ public class MainActivity extends Activity {
 
     // ---------------- 配对新设备（网页 #sheetPair） ----------------
 
+    // ---------------- 下载中心（网页 dlInfo / renderDlState 的安卓等价物） ----------------
+
+    private boolean dlBusy = false;
+    private android.widget.ProgressBar dlPb;
+    private TextView dlSt, dlBtn;
+
+    private void openDownloadSheet() {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
+
+        TextView t = Ui.text(this, "语音识别资源", 17.5f, Ui.TEXT, Typeface.BOLD);
+        t.setLetterSpacing(-0.01f);
+        card.addView(t);
+        TextView note = Ui.text(this,
+                "whisper-tiny 那 7 个文件，共 " + AsrDownload.human(AsrDownload.total())
+                        + "。下完存在本机，不占流量也能校验。转写引擎这一版还没接进来。",
+                12.5f, Ui.SUB, Typeface.NORMAL);
+        note.setLineSpacing(Ui.dp(this, 3), 1.12f);
+        note.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 14));
+        card.addView(note);
+
+        dlPb = new android.widget.ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        dlPb.setMax(1000);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 6));
+        dlPb.setLayoutParams(plp);
+        card.addView(dlPb);
+
+        dlSt = Ui.text(this, "", 12, Ui.SUB, Typeface.NORMAL);
+        dlSt.setPadding(0, Ui.dp(this, 8), 0, 0);
+        card.addView(dlSt);
+
+        dlBtn = Ui.text(this, "开始下载", 15, 0xFFFFFFFF, Typeface.BOLD);
+        dlBtn.setGravity(Gravity.CENTER);
+        dlBtn.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+        dlBtn.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Ui.dp(this, 14);
+        dlBtn.setLayoutParams(blp);
+        card.addView(dlBtn);
+
+        TextView close = Ui.text(this, "关闭", 14.5f, Ui.SUB, Typeface.BOLD);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(close);
+
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.92f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+        dlPaint();
+    }
+
+    /** 按本机已下字节刷新进度条、说明与按钮（下载中不覆盖按钮文案）。 */
+    private void dlPaint() {
+        if (dlPb == null || dlSt == null || dlBtn == null) return;
+        long total = AsrDownload.total();
+        long have = AsrDownload.localBytes(this);
+        int permille = total <= 0 ? 0 : (int) (have * 1000L / total);
+        dlPb.setProgress(permille);
+        boolean done = have >= total;
+        if (!dlBusy) {
+            dlSt.setText(done ? "已下载完成 · " + AsrDownload.human(have)
+                    : (have > 0 ? AsrDownload.human(have) + " / " + AsrDownload.human(total)
+                    : "还没下载 · 共 " + AsrDownload.human(total)));
+            dlBtn.setText(done ? "删除本机文件" : (have > 0 ? "继续下载" : "开始下载"));
+            dlBtn.setBackground(Ui.pressable(done ? Ui.FIELD : Ui.ACCENT,
+                    done ? 0xFFE7E4DE : 0xFF24493C, 16, this));
+            dlBtn.setTextColor(done ? 0xFFB4453C : 0xFFFFFFFF);
+            dlBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (AsrDownload.complete(MainActivity.this)) {
+                        AsrDownload.clear(MainActivity.this);
+                        dlPaint();
+                        loadMe();
+                    } else {
+                        startDl();
+                    }
+                }
+            });
+        }
+    }
+
+    private void startDl() {
+        if (dlBusy) return;
+        dlBusy = true;
+        dlBtn.setEnabled(false);
+        dlBtn.setAlpha(0.5f);
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    AsrDownload.download(MainActivity.this, new AsrDownload.Progress() {
+                        @Override
+                        public void onTick(final long done, final long all) {
+                            Ui.ui.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (dlPb == null || dlSt == null) return;
+                                    dlPb.setProgress(all <= 0 ? 0 : (int) (done * 1000L / all));
+                                    dlSt.setText(AsrDownload.human(done) + " / " + AsrDownload.human(all)
+                                            + " · " + (all <= 0 ? 0 : done * 100 / all) + "%");
+                                }
+                            });
+                        }
+                    });
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        dlBusy = false;
+                        if (dlBtn != null) {
+                            dlBtn.setEnabled(true);
+                            dlBtn.setAlpha(1f);
+                        }
+                        if (e2 != null && dlSt != null) dlSt.setText("失败：" + e2);
+                        dlPaint();
+                        loadMe();
+                    }
+                });
+            }
+        });
+    }
+
     private void openPairSheet() {
         Ui.io.execute(new Runnable() {
             @Override
@@ -1387,6 +1532,26 @@ public class MainActivity extends Activity {
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         if (err == null && link != null) {
+            // 二维码：用网页同一份 qrcode.min.js 在本地 WebView 里画，链接不过网
+            FrameLayout qrWrap = new FrameLayout(this);
+            qrWrap.setBackground(Ui.round(0xFFFFFFFF, 14, this));
+            android.graphics.drawable.GradientDrawable ring = Ui.round(0xFFFFFFFF, 14, this);
+            ring.setStroke(Math.max(1, Ui.dp(this, 1)), Ui.LINE);
+            qrWrap.setBackground(ring);
+            qrWrap.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
+            android.webkit.WebView wv = new android.webkit.WebView(this);
+            wv.setBackgroundColor(0x00000000);
+            wv.setVerticalScrollBarEnabled(false);
+            wv.setHorizontalScrollBarEnabled(false);
+            wv.getSettings().setJavaScriptEnabled(true);
+            wv.loadUrl("file:///android_asset/qr.html#" + android.net.Uri.encode(link));
+            qrWrap.addView(wv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(Ui.dp(this, 208), Ui.dp(this, 208));
+            qlp.gravity = Gravity.CENTER_HORIZONTAL;
+            qlp.bottomMargin = Ui.dp(this, 12);
+            card.addView(qrWrap, qlp);
+
             TextView box = Ui.text(this, link, 11, Ui.ACCENT, Typeface.NORMAL);
             box.setTextIsSelectable(true);
             box.setTypeface(Typeface.MONOSPACE);

@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>QR</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: transparent; }
+  #box { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+  svg { width: 100%; height: 100%; display: block; }
+</style>
+<div id="box"></div>
+<script src="qrcode.min.js"></script>
+<script>
+  // 链接放在 location.hash 里，跟网页端 #pair=... 一致；不经过任何网络
+  var raw = location.hash ? location.hash.slice(1) : '';
+  var data = decodeURIComponent(raw);
+  var box = document.getElementById('box');
+  if (!data) {
+    box.textContent = '';
+  } else {
+    // 纠错级别 M、自动挑最小版本，跟网页 openPairSheet 同一套参数
+    var qr = qrcode(0, 'M');
+    qr.addData(data);
+    qr.make();
+    box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 });
+    var svg = box.querySelector('svg');
+    if (svg) {
+      svg.removeAttribute('width');
+      svg.removeAttribute('height');
+      svg.setAttribute('shape-rendering', 'crispEdges');
+    }
+  }
+</script>

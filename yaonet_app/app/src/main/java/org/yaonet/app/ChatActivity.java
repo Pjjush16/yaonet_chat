@@ -206,6 +206,15 @@ public class ChatActivity extends Activity {
         subRow.addView(statusLabel, slp0);
         nameBox.addView(subRow);
         bar.addView(nameBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 网页点顶栏标题会打开群详情（成员 / 移出 / 加人），单聊点了没反应
+        View.OnClickListener openGroup = new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (memberCount > 2) openGroupSheet();
+            }
+        };
+        nameBox.setOnClickListener(openGroup);
+        avatarTop.setOnClickListener(openGroup);
 
         // 右侧 E2EE（网页 .lock 是个按钮，点开是安全码，不是说明文字）
         LinearLayout lock = Ui.row(this);
@@ -974,6 +983,269 @@ public class ChatActivity extends Activity {
                 scheduleFallback();
             }
         }, 15000);
+    }
+
+    // ---------------- 群详情（网页 #sheetGroup：成员 / 移出 / 加人） ----------------
+
+    private void openGroupSheet() {
+        if (api == null) return;
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                List<Object> ms = new ArrayList<>();
+                long epoch = 0;
+                String err = null;
+                try {
+                    ms = api.members(convId);
+                    epoch = api.serverEpochOf(convId);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final List<Object> members = ms;
+                final long ep = epoch;
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            Ui.sheet(ChatActivity.this, "群详情", "成员取不到：" + e2, null, "关闭", null);
+                            return;
+                        }
+                        showGroupSheet(members, ep);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showGroupSheet(final List<Object> members, long epoch) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
+
+        TextView title = Ui.text(this, title, 17.5f, Ui.TEXT, Typeface.BOLD);
+        title.setLetterSpacing(-0.01f);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(title);
+
+        final TextView meta = Ui.text(this, "第 " + (epoch > 0 ? epoch : 1) + " 轮密钥 · " + members.size() + " 人",
+                12, Ui.SUB, Typeface.NORMAL);
+        meta.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
+        card.addView(meta);
+
+        ScrollView sc = new ScrollView(this);
+        final LinearLayout body = Ui.column(this);
+        body.setPadding(0, 0, 0, Ui.dp(this, 6));
+        sc.addView(body);
+        card.addView(sc, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 成员
+        body.addView(groupHead("成员"));
+        for (Object o : members) {
+            Map<String, Object> m = ImApi.asMap(o);
+            final String uid = Json.str(m.get("id"), "");
+            String un = Json.str(m.get("username"), "");
+            String nick = Json.str(m.get("nickname"), "");
+            String show = nick.isEmpty() ? un : nick;
+            boolean me = uid.equals(session.userId);
+            boolean owner = "owner".equals(Json.str(m.get("role"), ""));
+            String tag = (me ? "我" : null);
+            if (owner) tag = tag == null ? "群主" : tag + " · 群主";
+
+            LinearLayout row = groupRow(show, tag);
+            if (!me) {
+                TextView kick = new TextView(this);
+                kick.setText("移出");
+                kick.setTextSize(12.5f);
+                kick.setTextColor(0xFFB4453C);
+                kick.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                kick.setPadding(Ui.dp(this, 9), Ui.dp(this, 3), Ui.dp(this, 9), Ui.dp(this, 3));
+                kick.setBackground(Ui.pressable(0x00000000, 0xFFF6E3DF, 8, this));
+                kick.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        d.dismiss();
+                        Ui.sheet(ChatActivity.this, "移出这个成员？",
+                                "系统会换到新一轮密钥，他以后的消息就解不开了。",
+                                "移出", "取消", new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        changeMember(false, uid, show);
+                                    }
+                                });
+                    }
+                });
+                row.addView(kick);
+            }
+            body.addView(row);
+        }
+
+        // 加人
+        body.addView(groupHead("加人"));
+        final EditText q = new EditText(this);
+        q.setHint("搜用户名或昵称");
+        q.setHintTextColor(Ui.SUB);
+        q.setTextColor(Ui.TEXT);
+        q.setTextSize(14);
+        q.setSingleLine(true);
+        q.setBackground(Ui.roundStroke(0xFFFFFFFF, Ui.LINE, 12, this));
+        q.setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 9));
+        body.addView(q);
+        final LinearLayout addBox = Ui.column(this);
+        body.addView(addBox);
+
+        final List<Object> memRef = members;
+        q.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int st, int c, int a) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int st, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                final String kw = s.toString().trim();
+                Ui.io.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        final List<Object> got = new ArrayList<>();
+                        try {
+                            got.addAll(api.searchUsers(kw, true));
+                        } catch (Exception ignored) {
+                        }
+                        Ui.ui.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                addBox.removeAllViews();
+                                java.util.Set<String> have = new HashSet<>();
+                                for (Object o : memRef) have.add(Json.str(ImApi.asMap(o).get("id"), ""));
+                                int n = 0;
+                                for (Object o : got) {
+                                    Map<String, Object> u = ImApi.asMap(o);
+                                    final String uid = Json.str(u.get("id"), "");
+                                    if (have.contains(uid)) continue;
+                                    String un = Json.str(u.get("username"), "");
+                                    String nick = Json.str(u.get("nickname"), "");
+                                    final String show = nick.isEmpty() ? un : nick;
+                                    LinearLayout row = groupRow(show, null);
+                                    TextView add = new TextView(ChatActivity.this);
+                                    add.setText("加入");
+                                    add.setTextSize(12.5f);
+                                    add.setTextColor(Ui.ACCENT);
+                                    add.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                                    add.setPadding(Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3),
+                                            Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3));
+                                    add.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 8,
+                                            ChatActivity.this));
+                                    add.setOnClickListener(new View.OnClickListener() {
+                                        @Override
+                                        public void onClick(View v) {
+                                            d.dismiss();
+                                            changeMember(true, uid, show);
+                                        }
+                                    });
+                                    row.addView(add);
+                                    addBox.addView(row);
+                                    n++;
+                                }
+                                if (n == 0) {
+                                    TextView none = Ui.text(ChatActivity.this, "没有可加的人", 13, Ui.SUB,
+                                            Typeface.NORMAL);
+                                    none.setPadding(Ui.dp(ChatActivity.this, 4), Ui.dp(ChatActivity.this, 10), 0, 0);
+                                    addBox.addView(none);
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+
+        TextView close = Ui.text(this, "关闭", 14.5f, Ui.SUB, Typeface.BOLD);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(close);
+
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.92f), (int) (m.heightPixels * 0.8f));
+        }
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+    }
+
+    private TextView groupHead(String s) {
+        TextView t = Ui.text(this, s, 12, Ui.SUB, Typeface.BOLD);
+        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 10), 0, Ui.dp(this, 4));
+        t.setLetterSpacing(0.05f);
+        return t;
+    }
+
+    private LinearLayout groupRow(String name, String tag) {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10));
+        TextView n = Ui.text(this, name, 14.5f, Ui.TEXT, Typeface.BOLD);
+        n.setSingleLine(true);
+        n.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(n, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (tag != null && !tag.isEmpty()) {
+            TextView t = Ui.text(this, tag, 11.5f, Ui.SUB, Typeface.NORMAL);
+            t.setPadding(Ui.dp(this, 8), 0, 0, 0);
+            row.addView(t);
+        }
+        return row;
+    }
+
+    /** 改成员后服务端会换密钥：回到列表再进来，让新一轮密钥重新协商。 */
+    private void changeMember(final boolean add, final String uid, final String name) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    if (add) api.addMember(convId, uid);
+                    else api.removeMember(convId, uid);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            toast("失败：" + e2);
+                            return;
+                        }
+                        toast((add ? "已加入 " : "已移出 ") + name + "，密钥已换新一轮");
+                        // 回来后重新拉成员与密钥，别拿旧轮次继续发
+                        Ui.io.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                cachedMembers = new ArrayList<>();
+                                askPresence();
+                                fetch(false);
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 
     private void toast(final String s) {

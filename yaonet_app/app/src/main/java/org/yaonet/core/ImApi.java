@@ -543,6 +543,29 @@ public final class ImApi {
         return Json.str(r.json().get("id"), "");
     }
 
+    /** 群加人：服务端会换到新一轮密钥，新成员此后才解得开。 */
+    public void addMember(String convId, String userId) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("user_id", userId);
+        Http.Resp r = post("/api/conversations/" + convId + "/members", Json.write(body));
+        if (!r.ok()) throw new IllegalStateException("加人失败：" + r);
+    }
+
+    /** 群移出成员：同样会换一轮密钥，被移出的人以后的消息解不开。 */
+    public void removeMember(String convId, String userId) throws Exception {
+        Http.Resp r = Http.delete(IM_BASE + "/api/conversations/" + convId + "/members/" + userId, token);
+        if (!r.ok()) throw new IllegalStateException("移出失败：" + r);
+    }
+
+    /** 服务端当前这一轮的序号（网页 serverEpoch）。 */
+    public long serverEpochOf(String convId) {
+        try {
+            return serverEpoch(convId);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public static Map<String, Object> asMap(Object o) {
         return o instanceof Map ? (Map<String, Object>) o : new LinkedHashMap<>();

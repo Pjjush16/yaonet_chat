@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -107,7 +108,7 @@ public class ProfileActivity extends Activity {
                 pickImage();
             }
         });
-        TextView change = Ui.text(this, "点头像换一张", 12.5f, Ui.ACCENT, Typeface.BOLD);
+        TextView change = Ui.text(this, "点头像换一张 · 在本机压到 10KB 以内才上传", 12.5f, Ui.ACCENT, Typeface.BOLD);
         change.setGravity(Gravity.CENTER);
         change.setPadding(0, Ui.dp(this, 10), 0, 0);
         change.setOnClickListener(new View.OnClickListener() {
@@ -234,13 +235,17 @@ public class ProfileActivity extends Activity {
             @Override
             public void run() {
                 String url = null;
+                String note = null;
                 String err = null;
                 try {
-                    url = toDataUrl(uri);
+                    String[] got = toDataUrl(uri);
+                    url = got[0];
+                    note = got[1];
                 } catch (Throwable t) {
                     err = t.getMessage();
                 }
                 final String u = url;
+                final String n = note;
                 final String e = err;
                 Ui.ui.post(new Runnable() {
                     @Override
@@ -251,15 +256,21 @@ public class ProfileActivity extends Activity {
                         }
                         avatar = u;
                         av.setAvatar(u);
-                        tip.setText("头像已就绪，点右上角保存生效。");
+                        tip.setText(n + " · 点右上角保存生效");
                     }
                 });
             }
         });
     }
 
-    /** 读图 → 居中裁方形 → 256px → JPEG → data URL（服务端限 400 000 字符）。 */
-    private String toDataUrl(Uri uri) throws Exception {
+    /** 网页 AV_MAX_BYTES：头像在本机压到 10KB 以内才上传。 */
+    private static final int AV_MAX_BYTES = 10 * 1024;
+
+    /**
+     * 照网页 compressAvatar()：居中裁方 → 尺寸从 256 逐档降到 96、质量 82→42，
+     * 一旦 ≤10KB 立刻收手；WebP 优先，编不了才退 JPEG。返回 {dataUrl, 给界面显示的说明}。
+     */
+    private String[] toDataUrl(Uri uri) throws Exception {
         BitmapFactory.Options probe = new BitmapFactory.Options();
         probe.inJustDecodeBounds = true;
         InputStream in = getContentResolver().openInputStream(uri);
@@ -280,18 +291,57 @@ public class ProfileActivity extends Activity {
         int x = (src.getWidth() - side) / 2;
         int y = (src.getHeight() - side) / 2;
         Bitmap square = Bitmap.createBitmap(src, x, y, side, side);
-        Bitmap small = Bitmap.createScaledBitmap(square, 256, 256, true);
 
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        int q = 92;
-        small.compress(Bitmap.CompressFormat.JPEG, q, bos);
-        while (bos.size() > 150000 && q > 40) {
-            bos.reset();
-            q -= 12;
-            small.compress(Bitmap.CompressFormat.JPEG, q, bos);
+        Bitmap.CompressFormat webp = Build.VERSION.SDK_INT >= 30
+                ? Bitmap.CompressFormat.WEBP_LOSSY : Bitmap.CompressFormat.WEBP;
+
+        byte[] best = null;
+        int bestSize = 0;
+        String bestMime = "image/webp";
+        int[] sizes = {256, 224, 192, 160, 128, 96};
+        int[] quals = {82, 70, 60, 50, 42};
+        outer:
+        for (int size : sizes) {
+            Bitmap scaled = Bitmap.createScaledBitmap(square, size, size, true);
+            for (int q : quals) {
+                byte[] bytes = null;
+                String mime = "image/webp";
+                try {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    scaled.compress(webp, q, bos);
+                    bytes = bos.toByteArray();
+                } catch (Throwable ignored) {
+                    bytes = null;
+                }
+                if (bytes == null || bytes.length == 0) {
+                    // 个别机型编不了 WebP，退回 JPEG（网页也是这个顺序）
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    scaled.compress(Bitmap.CompressFormat.JPEG, q, bos);
+                    bytes = bos.toByteArray();
+                    mime = "image/jpeg";
+                }
+                if (best == null || bytes.length < best.length) {
+                    best = bytes;
+                    bestSize = size;
+                    bestMime = mime;
+                }
+                if (bytes.length <= AV_MAX_BYTES) {
+                    best = bytes;
+                    bestSize = size;
+                    bestMime = mime;
+                    if (scaled != square) scaled.recycle();
+                    break outer;
+                }
+            }
+            if (scaled != square) scaled.recycle();
         }
         if (src != square) src.recycle();
-        return "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+        if (best == null) throw new IllegalStateException("压不出可用的图");
+        String url = "data:" + bestMime + ";base64,"
+                + Base64.encodeToString(best, Base64.NO_WRAP);
+        String note = String.format(java.util.Locale.CHINA, "已压到 %.1f KB（%d×%d · %s）",
+                best.length / 1024f, bestSize, bestSize, "image/webp".equals(bestMime) ? "WebP" : "JPEG");
+        return new String[]{url, note};
     }
 
     private void doSave() {
