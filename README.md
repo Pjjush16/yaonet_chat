@@ -1,137 +1,34 @@
-[![Releases](https://img.shields.io/github/release/Telegram-FOSS-Team/Telegram-FOSS.svg)](https://github.com/Telegram-FOSS-Team/Telegram-FOSS/releases/latest)
-[![Discussions](https://img.shields.io/badge/Offtopics-Telegram-blue.svg)](https://t.me/tfossofftopics)
+# YAONET Chat
 
-[![Donate](https://liberapay.com/assets/widgets/donate.svg)](https://liberapay.com/Telegram-FOSS/) or <img src="https://en.bitcoin.it/w/images/en/c/cb/BC_Logotype.png" alt="Bitcoin" height="25px" /> `1P8kNcifVAkBWtWmjKY4RvVLy5QwruE2LQ`
+自建端到端加密即时通讯：自己的后端（Cloudflare Workers + D1）＋ 自己的安卓客户端，登录走 YAONET ONE（OAuth 2.0 + PKCE）。
 
-# Telegram-FOSS
+## 目录
 
-[Telegram](https://telegram.org) is a messaging app with a focus on speed and security. It’s superfast, simple and free.
+| 目录 | 说明 |
+|---|---|
+| `yaonet_app/` | 安卓客户端（纯 Android framework，无第三方依赖、无 NDK，构建约 1 分钟） |
+| `desktop_client/` | 桌面客户端（JDK 17 + Swing，共用同一套 `org.yaonet.core`） |
+| `docs/` | 截图与设计稿 |
 
-This is an unofficial, FOSS-friendly fork of the original [Telegram App for Android](https://github.com/DrKLO/Telegram).
+## 架构
 
-This version of Telegram is available on FDroid:
+- **身份**：`one.yaonet.de5.net` 标准 OAuth 2.0 授权码 + PKCE（S256），公开客户端不带 secret，回跳 `yaonet-shell://oauth/callback`。包名 `org.yaonet.chat` 与签名指纹在 ONE 里登记。
+- **消息**：`chat.yaonet.de5.net` Worker + D1 `yaonet_im`；每会话每轮次一把 AES-GCM 密钥，密钥以设备信封形式分发，服务端只存密文。
+- **客户端**：`org.yaonet/core`（Json/Http/Crypto/OneAuth/ImApi/Session）桌面与安卓共用；安卓 UI 是自绘 View，无 AppCompat、无 RecyclerView。
 
-[<img src="https://f-droid.org/badge/get-it-on.png"
-      alt="Get it on F-Droid"
-      height="80">](https://f-droid.org/app/org.telegram.messenger)
+## 构建
 
-## Current Maintainers
+推送到 `yaonet` 分支后由 `.github/workflows/build_app.yml` 自动编译 release 包并用 YAONET 正式证书签名，产物在该次 Action 的 artifact 与对应 Release 里。
 
-- [thermatk](https://github.com/thermatk)
-- you? :)
+本地：
 
-## Contributors
+```bash
+cd yaonet_app
+./gradlew :app:assembleRelease
+```
 
-- [slp](https://github.com/slp)
-- [Bubu](https://github.com/Bubu)
-- [Sudokamikaze](https://github.com/Sudokamikaze)
-- [l2dy](https://github.com/l2dy)
-- [maximgrafin](https://github.com/maximgrafin)
-- [vn971](https://github.com/vn971)
-- [theel0ja](https://github.com/theel0ja)
-- [AnXh3L0](https://github.com/AnXh3L0)
-- [noplanman](https://github.com/noplanman)
-- [vk496](https://github.com/vk496)
-- [verdulo](https://github.com/verdulo)
-- [anupritaisno1](https://github.com/anupritaisno1)
-- [nekohasekai](https://github.com/nekohasekai)
-- [kdrag0n](https://github.com/kdrag0n)
-- [terachad](https://github.com/terachad)
-- [ppnplus](https://github.com/ppnplus)
-- [luvletter2333](https://github.com/luvletter2333)
-- [23rd](https://github.com/23rd)
-- [proletarius101](https://github.com/proletarius101)
-- [CWJamieson](https://github.com/CWJamieson)
-- [verdulo](https://github.com/verdulo)
-- [tehcneko](https://github.com/tehcneko)
+需要环境变量 `YAONET_KEYSTORE_FILE`、`YAONET_KEYSTORE_PASSWORD`、`YAONET_KEY_ALIAS`（`YAONET_KEY_PASSWORD` 缺省复用 store 口令）。
 
-## Discussion
+## 历史
 
-Join the [Telegram-FOSS Offtopics group](https://t.me/tfossofftopics)
-
-You can also join `#telegram-foss:matrix.org` via [matrix](https://matrix.to/#/#telegram-foss:matrix.org) or `#telegram-foss` on freenode.
-
-## Changes:
-
-*Replacement of non-FOSS, untrustworthy or suspicious binaries or source code:*
-- Do location sharing with OpenStreetMap(osmdroid) instead of Google Maps
-- Use Noto emoji set instead of Apple's emoji
-- Google Play Services GCM replaced with Telegram's push service
-- [Has to show a notification on Oreo+, ask Google](Notifications.md)
-- **SECURITY:** BoringSSL prebuilts are replaced with recent upstream source code built at compile time
-- **SECURITY:** FFmpeg prebuilts are replaced with recent upstream source code built at compile time
-- **SECURITY:** libvpx prebuilts are replaced with recent upstream source code built at compile time
-- **SECURITY:** Bundled libWebP is updated
-
-*Removal of non-FOSS, untrustworthy or suspicious binaries or source code and their functionality:*
-- Google Vision face detection and barcode scanning (Passport)
-- Google Wallet and Android Pay integration
-- Google Voice integration
-- HockeyApp crash reporting and self-updates
-- Google SMS retrieval
-- Google ML Kit
-
-*Other:*
-- Added the ability to parse locations from intents containing a `geo:<lat>,<lon>,<zoom>` string
-- Force static map previews from Telegram
-- No content restrictions
-
-## Versioning
-
-This repository contains tags to make tracking versions easier.
-
-Versions are in form "v$UPSTREAM$RELEASE" where:
-
-* $UPSTREAM is the public, visible version of upstream.
-* $RELEASE is a letter ([a-z]) indicating minor releases between official versions (sometimes, upstream is updated without relating the changes to an specific version).
-
-## API, Protocol documentation
-
-Telegram API manuals: https://core.telegram.org/api
-
-MTproto protocol manuals: https://core.telegram.org/mtproto
-
-## Building
-
-**NOTE: Building on Windows is, unfortunately, not supported.
-Consider using a Linux VM or dual booting.**
-![WindowsSupport](/tgfoss-build-under-win.gif?raw=true)
-
-**Important:**
-
-1. You need the Android NDK, Go(Golang) and [Ninja](https://ninja-build.org/) to build the apk.
-
-2. Don't forget to include the submodules when you clone:
-      - `git clone --recursive https://github.com/Telegram-FOSS-Team/Telegram-FOSS.git`
-
-3. Build native FFmpeg and BoringSSL dependencies:
-      - Go to the `TMessagesProj/jni` folder and execute the following (define the paths to your NDK and Ninja):
-
-      ```
-      export NDK=[PATH_TO_NDK]
-      export NINJA_PATH=[PATH_TO_NINJA]
-      ./build_libvpx_clang.sh
-      ./build_ffmpeg_clang.sh
-      ./patch_ffmpeg.sh
-      ./patch_boringssl.sh
-      ./build_boringssl.sh
-      ```
-
-4. If you want to publish a modified version of Telegram:
-      - You should get **your own API key** here: https://core.telegram.org/api/obtaining_api_id and create a file called `API_KEYS` in the source root directory.
-        The contents should look like this:
-        ```
-        APP_ID = 12345
-        APP_HASH = aaaaaaaabbbbbbccccccfffffff001122
-        ```
-      - Do not use the name Telegram and the standard logo (white paper plane in a blue circle) for your app — or make sure your users understand that it is unofficial
-      - Take good care of your users' data and privacy
-      - **Please remember to publish your code too in order to comply with the licenses**
-
-The project can be built with Android Studio or from the command line with gradle:
-
-`./gradlew assembleAfatRelease`
-
-# DIGITAL RESISTANCE
-
-![DIGITALRESISTANCE](/DigitalResistance.jpg?raw=true "DIGITALRESISTANCE")
+早期曾基于 Telegram for Android 的工程做壳（编译约 20 分钟、包 55 MB），2026-12-26 起改为自写客户端（编译 50 秒、包 85 KB）。旧的 Telegram fork 代码留在 git 标签 `telegram-fork-last` 与历史提交里，不再参与构建。

@@ -1,7 +1,0 @@
-// YAONET Chat：网页壳（YaonetApp）+ Telegram 界面壳（TMessagesProj / TMessagesProj_App）
-// 设计文档见 docs/yaonet_shell_roadmap.md
-// 注意：壳的 applicationId 先用 org.yaonet.chat.shell，避免顶掉已经能用的网页版；
-// 等壳打磨到可以替代时，再改成 org.yaonet.chat。
-include ':YaonetApp'
-include ':TMessagesProj'
-include ':TMessagesProj_App'
