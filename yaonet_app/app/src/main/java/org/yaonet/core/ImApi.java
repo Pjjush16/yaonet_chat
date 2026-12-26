@@ -99,6 +99,31 @@ public final class ImApi {
         if (!r.ok()) throw new IllegalStateException("退出设备失败：" + r);
     }
 
+    /** 本机全部会话密钥（"convId:epoch" → base64 原始 AES key），备份用。 */
+    public Map<String, String> snapshotKeys() {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (Map.Entry<String, SecretKeySpec> e : convKeys.entrySet()) {
+            m.put(e.getKey(), Crypto.b64(e.getValue().getEncoded()));
+        }
+        return m;
+    }
+
+    /** 用备份里的密钥整体替换本机的密钥表，并落盘。 */
+    public void replaceKeys(Map<String, String> keys) {
+        convKeys.clear();
+        for (Map.Entry<String, String> e : keys.entrySet()) {
+            byte[] raw;
+            try {
+                raw = Crypto.unb64(e.getValue());
+            } catch (Exception ex) {
+                continue;
+            }
+            if (raw == null || raw.length != 32) continue;
+            convKeys.put(e.getKey(), new SecretKeySpec(raw, "AES"));
+        }
+        saveKeys();
+    }
+
     /** 本机已经拿到多少组会话密钥（对应网页「备份覆盖密钥」那一行）。 */
     public int convKeyCount() {
         return convKeys.size();

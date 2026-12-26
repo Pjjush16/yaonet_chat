@@ -20,6 +20,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.yaonet.core.Crypto;
+import org.yaonet.core.KeyBackup;
 import org.yaonet.core.ImApi;
 import org.yaonet.core.Json;
 import org.yaonet.core.Session;
@@ -48,6 +49,9 @@ public class MainActivity extends Activity {
     private LinearLayout dock;
     private LinearLayout meBody;
     private String myAvatar = "";
+    /** 只在进程内保存：主密码绝不落盘。有它才能自动续备份。 */
+    private static String MASTER_SECRET = null;
+    private static long LAST_BACKUP_AT = 0;
     private View[] dockViews = new View[3];
     private Ws hubWs;
     private long lastReloadAt = 0;
@@ -72,6 +76,7 @@ public class MainActivity extends Activity {
         reload();
         loadMe();
         connectHub();
+        autoRefreshBackup();
     }
 
     @Override
@@ -346,22 +351,30 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         final int nk = nKeys;
-        g2.addView(meRow2("恢复与备份", null, "本机暂不支持", Ui.TEXT, new View.OnClickListener() {
+        LinearLayout rkRow = meRow2("恢复与备份", null, "检查中…", Ui.TEXT, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("恢复与备份")
-                        .setMessage("主密码备份目前只能在网页端设置：chat.yaonet.de5.net → 我 → 恢复与备份。\n\n"
-                                + "App 这一侧的备份/恢复还没做，所以换机时请先用网页版导一份，再回来登录。")
-                        .setPositiveButton("知道了", null)
-                        .show();
+                openBackupSheet();
             }
-        }));
+        });
+        final TextView rkVal = rightOf(rkRow);
+        g2.addView(rkRow);
         g2.addView(Ui.hLine(this));
         g2.addView(meRow2("备份覆盖密钥", null, nk + " 组会话密钥", Ui.TEXT, null));
         g2.addView(Ui.hLine(this));
+        g2.addView(meRow2("备份更新方式", null, MASTER_SECRET != null ? "本次运行自动续" : "手动",
+                Ui.TEXT, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        toast(MASTER_SECRET != null
+                                ? "这次打开 App 后输过主密码，密钥有变动时会自动续一份"
+                                : "设置或恢复时输过主密码，之后才会自动续备份。主密码不落盘，关掉 App 就忘掉。");
+                    }
+                }));
+        g2.addView(Ui.hLine(this));
         g2.addView(meRow2("加密方式", null, "端到端 · 每会话一把", Ui.TEXT, null));
         meBody.addView(g2);
+        loadBackupState(rkVal);
 
         // ---- 登录设备 ----
         meBody.addView(sectionLabel("登录设备"));
@@ -436,10 +449,241 @@ public class MainActivity extends Activity {
         olp.topMargin = Ui.dp(this, 22);
         meBody.addView(out, olp);
 
-        TextView ver = Ui.text(this, "YAONET Chat 0.6.0 · 端到端加密", 12, Ui.SUB, Typeface.NORMAL);
+        TextView ver = Ui.text(this, "YAONET Chat 0.7.0 · 端到端加密", 12, Ui.SUB, Typeface.NORMAL);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
         meBody.addView(ver);
+    }
+
+    private TextView rightOf(LinearLayout row) {
+        if (row.getChildCount() < 2) return null;
+        View v = row.getChildAt(row.getChildCount() - 1);
+        return v instanceof TextView ? (TextView) v : null;
+    }
+
+    private void loadBackupState(final TextView v) {
+        if (v == null) return;
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                Map<String, Object> info = null;
+                String err = null;
+                try {
+                    ensureApi();
+                    info = KeyBackup.status(api);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final Map<String, Object> i2 = info;
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (v == null) return;
+                        if (i2 != null) {
+                            v.setText("已设置 · " + Ui.date(Json.num(i2.get("updated_at"), 0)));
+                        } else if (e2 != null) {
+                            v.setText("读取失败");
+                        } else {
+                            v.setText("未设置 · 点此设置");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void openBackupSheet() {
+        new AlertDialog.Builder(this)
+                .setTitle("恢复与备份")
+                .setMessage("主密码把你的设备私钥和全部会话密钥一起加密后传到服务器，服务器只见密文。\n\n"
+                        + "网页端和手机端共用同一份备份：哪边设的，另一边用同一个主密码就能解开。")
+                .setItems(new String[]{"设置或更新主密码备份", "用主密码恢复（覆盖本机身份）"},
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int which) {
+                                if (which == 0) askSetMaster();
+                                else askRestoreMaster();
+                            }
+                        })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private EditText backupField(String hint, boolean first) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(Ui.SUB);
+        e.setTextColor(Ui.TEXT);
+        e.setTextSize(15);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        e.setBackground(Ui.round(Ui.FIELD, 12, this));
+        e.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (!first) lp.topMargin = Ui.dp(this, 8);
+        e.setLayoutParams(lp);
+        return e;
+    }
+
+    private LinearLayout backupBox(String note, EditText... fields) {
+        LinearLayout box = Ui.column(this);
+        box.setPadding(Ui.dp(this, 18), Ui.dp(this, 6), Ui.dp(this, 18), 0);
+        TextView t = Ui.text(this, note, 12, Ui.SUB, Typeface.NORMAL);
+        t.setLineSpacing(Ui.dp(this, 3), 1.05f);
+        t.setPadding(0, 0, 0, Ui.dp(this, 10));
+        box.addView(t);
+        for (EditText f : fields) box.addView(f);
+        return box;
+    }
+
+    private void askSetMaster() {
+        final EditText p1 = backupField("主密码，至少 12 位", true);
+        final EditText p2 = backupField("再输一次", false);
+        new AlertDialog.Builder(this)
+                .setTitle("设置主密码备份")
+                .setView(backupBox("它只用来加密你的密钥，不是登录密码，服务器拿不到。忘了就再也解不开旧消息。", p1, p2))
+                .setPositiveButton("加密并上传", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        String a = p1.getText().toString();
+                        String b = p2.getText().toString();
+                        if (a.length() < 12) {
+                            toast("主密码至少 12 位，现在 " + a.length() + " 位");
+                            return;
+                        }
+                        if (!a.equals(b)) {
+                            toast("两次输入不一样");
+                            return;
+                        }
+                        runBackupSave(a);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void runBackupSave(final String secret) {
+        toast("正在拉伸密钥并上传…");
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                int n = 0;
+                try {
+                    ensureApi();
+                    n = KeyBackup.save(api, session.userId, identity, secret);
+                    MASTER_SECRET = secret;
+                    LAST_BACKUP_AT = System.currentTimeMillis();
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                final int n2 = n;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 == null) {
+                            toast("已上传，含 " + n2 + " 组会话密钥");
+                            loadMe();
+                        } else {
+                            toast("失败：" + e2);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void askRestoreMaster() {
+        final EditText p1 = backupField("主密码（不是登录密码）", true);
+        new AlertDialog.Builder(this)
+                .setTitle("用主密码恢复")
+                .setView(backupBox("从服务器取回那份备份，用它把身份和会话密钥装回这台手机。", p1))
+                .setPositiveButton("解开", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        String a = p1.getText().toString().trim();
+                        if (a.length() < 12) {
+                            toast("主密码至少 12 位");
+                            return;
+                        }
+                        confirmRestore(a);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmRestore(final String secret) {
+        new AlertDialog.Builder(this)
+                .setTitle("会覆盖本机身份")
+                .setMessage("恢复后本机的设备身份和密钥表都会被备份里那份替换。\n\n"
+                        + "如果这台手机上有网页端还不知道的新密钥，它们会丢掉。确定继续？")
+                .setPositiveButton("继续恢复", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        runRestore(secret);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void runRestore(final String secret) {
+        toast("正在取回并解密…");
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                int n = 0;
+                try {
+                    ensureApi();
+                    n = KeyBackup.restore(api, session.userId, secret);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                final int n2 = n;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            toast("失败：" + e2);
+                            return;
+                        }
+                        MASTER_SECRET = secret;
+                        LAST_BACKUP_AT = System.currentTimeMillis();
+                        api = null;
+                        identity = null;
+                        toast("已恢复 " + n2 + " 组会话密钥，正在重载");
+                        Intent i = new Intent(MainActivity.this, MainActivity.class);
+                        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                        finish();
+                    }
+                });
+            }
+        });
+    }
+
+    /** 主密码只在进程内：这次输过，就顺手把备份续上一份（5 分钟节流）。 */
+    private void autoRefreshBackup() {
+        final String secret = MASTER_SECRET;
+        if (secret == null) return;
+        if (System.currentTimeMillis() - LAST_BACKUP_AT < 300000) return;
+        LAST_BACKUP_AT = System.currentTimeMillis();
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ensureApi();
+                    KeyBackup.save(api, session.userId, identity, secret);
+                } catch (Exception ignored) {
+                }
+            }
+        });
     }
 
     private void toast(String s) {

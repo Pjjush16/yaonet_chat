@@ -204,6 +204,47 @@ public final class Crypto {
         return id;
     }
 
+    /** 把本机私钥导回 JWK（备份用；网页端就是靠它把身份装回来的）。 */
+    public static Map<String, Object> privJwkOf(Identity id) throws Exception {
+        java.security.interfaces.ECPrivateKey pk = (java.security.interfaces.ECPrivateKey) id.priv;
+        Map<String, Object> pub = Json.obj(id.pubJwkJson == null ? "{}" : id.pubJwkJson);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("crv", "P-256");
+        m.put("kty", "EC");
+        m.put("x", Json.str(pub.get("x"), ""));
+        m.put("y", Json.str(pub.get("y"), ""));
+        m.put("d", b64url(fixed(pk.getS(), 32)));
+        return m;
+    }
+
+    /** 用备份里的私钥覆盖本机身份（device.json），返回重新载入的 Identity。 */
+    public static Identity writeIdentity(String id, String name, Map<String, Object> privJwk, String pubJwkJson)
+            throws Exception {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", id);
+        out.put("name", name == null || name.isEmpty() ? "YAONET Chat 桌面端" : name);
+        out.put("pub", pubJwkJson);
+        out.put("priv", Json.write(privJwk));
+        File f = idFile();
+        try (FileOutputStream o = new FileOutputStream(f)) {
+            o.write(Json.write(out).getBytes(StandardCharsets.UTF_8));
+        }
+        try {
+            f.setReadable(false, false);
+            f.setReadable(true, true);
+        } catch (Exception ignored) {
+        }
+        return loadOrCreateIdentity();
+    }
+
+    /** PBKDF2-HMAC-SHA256，和网页 deriveKek 完全同参（密码里拌进 uid，防跨账号搬 blob）。 */
+    public static byte[] pbkdf2(String secret, byte[] salt, int iters, int len) throws Exception {
+        javax.crypto.SecretKeyFactory f = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+        javax.crypto.spec.PBEKeySpec spec =
+                new javax.crypto.spec.PBEKeySpec(secret.toCharArray(), salt, iters, len * 8);
+        return f.generateSecret(spec).getEncoded();
+    }
+
     private static PrivateKey privFromJwk(Map<String, Object> jwk) throws Exception {
         BigInteger d = new BigInteger(1, unb64url(Json.str(jwk.get("d"), "")));
         java.security.spec.ECPrivateKeySpec spec = new java.security.spec.ECPrivateKeySpec(d, p256());
