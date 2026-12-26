@@ -324,7 +324,7 @@ public class MainActivity extends Activity {
         // ---- 账号 ----
         meBody.addView(sectionLabel("账号"));
         LinearLayout g1 = groupBox();
-        g1.addView(meRow2("账号 ID", session.userId, null, Ui.TEXT, new View.OnClickListener() {
+        g1.addView(meRow2("账号 ID", null, session.userId, Ui.TEXT, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 android.content.ClipboardManager cm =
@@ -449,7 +449,7 @@ public class MainActivity extends Activity {
         olp.topMargin = Ui.dp(this, 22);
         meBody.addView(out, olp);
 
-        TextView ver = Ui.text(this, "YAONET Chat 0.7.0 · 端到端加密", 12, Ui.SUB, Typeface.NORMAL);
+        TextView ver = Ui.text(this, "YAONET Chat 0.7.1 · 端到端加密", 12, Ui.SUB, Typeface.NORMAL);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
         meBody.addView(ver);
@@ -494,196 +494,245 @@ public class MainActivity extends Activity {
     }
 
     private void openBackupSheet() {
-        new AlertDialog.Builder(this)
-                .setTitle("恢复与备份")
-                .setMessage("主密码把你的设备私钥和全部会话密钥一起加密后传到服务器，服务器只见密文。\n\n"
-                        + "网页端和手机端共用同一份备份：哪边设的，另一边用同一个主密码就能解开。")
-                .setItems(new String[]{"设置或更新主密码备份", "用主密码恢复（覆盖本机身份）"},
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int which) {
-                                if (which == 0) askSetMaster();
-                                else askRestoreMaster();
-                            }
-                        })
-                .setNegativeButton("关闭", null)
-                .show();
-    }
+        LinearLayout card = Ui.column(this);
+        card.addView(sheetTitle("恢复与备份"));
+        card.addView(sheetNote("主密码把设备私钥和全部会话密钥一起加密后传到服务器，服务器只见密文。"
+                + "网页端和手机端共用同一份备份，哪边设的，另一边用同一个主密码就能解开。"));
 
-    private EditText backupField(String hint, boolean first) {
-        EditText e = new EditText(this);
-        e.setHint(hint);
-        e.setHintTextColor(Ui.SUB);
-        e.setTextColor(Ui.TEXT);
-        e.setTextSize(15);
-        e.setSingleLine(true);
-        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        e.setBackground(Ui.round(Ui.FIELD, 12, this));
-        e.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (!first) lp.topMargin = Ui.dp(this, 8);
-        e.setLayoutParams(lp);
-        return e;
-    }
+        final TextView state = Ui.text(this, "检查中…", 12.5f, Ui.SUB, Typeface.NORMAL);
+        state.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 12));
+        card.addView(state);
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                Map<String, Object> info = null;
+                String err = null;
+                try {
+                    ensureApi();
+                    info = KeyBackup.status(api);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final Map<String, Object> i2 = info;
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (i2 != null) {
+                            state.setText("已设置 · 最近更新 " + Ui.date(Json.num(i2.get("updated_at"), 0))
+                                    + " · 来自设备 "
+                                    + shortId(Json.str(i2.get("device_id"), "")));
+                            state.setTextColor(Ui.ACCENT);
+                        } else if (e2 != null) {
+                            state.setText("读取失败：" + e2);
+                        } else {
+                            state.setText("还没有备份。设一个主密码，换机时就不怕丢历史。");
+                        }
+                    }
+                });
+            }
+        });
 
-    private LinearLayout backupBox(String note, EditText... fields) {
-        LinearLayout box = Ui.column(this);
-        box.setPadding(Ui.dp(this, 18), Ui.dp(this, 6), Ui.dp(this, 18), 0);
-        TextView t = Ui.text(this, note, 12, Ui.SUB, Typeface.NORMAL);
-        t.setLineSpacing(Ui.dp(this, 3), 1.05f);
-        t.setPadding(0, 0, 0, Ui.dp(this, 10));
-        box.addView(t);
-        for (EditText f : fields) box.addView(f);
-        return box;
+        card.addView(actionRow(Ui.IC_LOCK, "设置或更新主密码备份",
+                "至少 12 位，本机 PBKDF2 60 万轮后上传", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        curSheet.dismiss();
+                        askSetMaster();
+                    }
+                }));
+        card.addView(Ui.space(this, Ui.dp(this, 8)));
+        card.addView(actionRow(Ui.IC_BACK, "用主密码恢复",
+                "从服务器取回，覆盖本机身份与密钥表", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        curSheet.dismiss();
+                        askRestoreMaster();
+                    }
+                }));
+
+        card.addView(sheetNote("主密码只在内存里：设置或恢复之后，这次运行内会自动续备份，关掉 App 就忘掉。"));
+        card.addView(ghostButton("关闭", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+            }
+        }));
+        showSheet(card);
     }
 
     private void askSetMaster() {
+        LinearLayout card = Ui.column(this);
+        card.addView(sheetTitle("设置主密码"));
+        card.addView(sheetNote("它只用来加密你的密钥，不是登录密码，服务器拿不到。忘了就再也解不开旧消息。"));
+
         final EditText p1 = backupField("主密码，至少 12 位", true);
         final EditText p2 = backupField("再输一次", false);
-        new AlertDialog.Builder(this)
-                .setTitle("设置主密码备份")
-                .setView(backupBox("它只用来加密你的密钥，不是登录密码，服务器拿不到。忘了就再也解不开旧消息。", p1, p2))
-                .setPositiveButton("加密并上传", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        String a = p1.getText().toString();
-                        String b = p2.getText().toString();
-                        if (a.length() < 12) {
-                            toast("主密码至少 12 位，现在 " + a.length() + " 位");
-                            return;
-                        }
-                        if (!a.equals(b)) {
-                            toast("两次输入不一样");
-                            return;
-                        }
-                        runBackupSave(a);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
+        p1.setLayoutParams(fieldLp(10));
+        p2.setLayoutParams(fieldLp(8));
+        card.addView(p1);
+        card.addView(p2);
 
-    private void runBackupSave(final String secret) {
-        toast("正在拉伸密钥并上传…");
-        Ui.io.execute(new Runnable() {
+        final TextView err = Ui.text(this, "", 12, 0xFFB4453C, Typeface.NORMAL);
+        err.setPadding(0, Ui.dp(this, 8), 0, 0);
+        card.addView(err);
+
+        card.addView(primaryButton("加密并上传", new View.OnClickListener() {
             @Override
-            public void run() {
-                String err = null;
-                int n = 0;
-                try {
-                    ensureApi();
-                    n = KeyBackup.save(api, session.userId, identity, secret);
-                    MASTER_SECRET = secret;
-                    LAST_BACKUP_AT = System.currentTimeMillis();
-                } catch (Exception e) {
-                    err = e.getMessage();
+            public void onClick(View v) {
+                String a = p1.getText().toString();
+                String b = p2.getText().toString();
+                if (a.length() < 12) {
+                    err.setText("至少 12 位，现在 " + a.length() + " 位");
+                    return;
                 }
-                final String e2 = err;
-                final int n2 = n;
-                Ui.ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (e2 == null) {
-                            toast("已上传，含 " + n2 + " 组会话密钥");
-                            loadMe();
-                        } else {
-                            toast("失败：" + e2);
-                        }
-                    }
-                });
+                if (!a.equals(b)) {
+                    err.setText("两次输入不一样");
+                    return;
+                }
+                curSheet.dismiss();
+                runBackupSave(a);
             }
-        });
+        }));
+        card.addView(ghostButton("取消", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+            }
+        }));
+        showSheet(card);
     }
 
     private void askRestoreMaster() {
+        LinearLayout card = Ui.column(this);
+        card.addView(sheetTitle("用主密码恢复"));
+        card.addView(sheetNote("从服务器取回那份备份，把设备身份和全部会话密钥装回这台手机。"));
+
         final EditText p1 = backupField("主密码（不是登录密码）", true);
-        new AlertDialog.Builder(this)
-                .setTitle("用主密码恢复")
-                .setView(backupBox("从服务器取回那份备份，用它把身份和会话密钥装回这台手机。", p1))
-                .setPositiveButton("解开", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        String a = p1.getText().toString().trim();
-                        if (a.length() < 12) {
-                            toast("主密码至少 12 位");
-                            return;
-                        }
-                        confirmRestore(a);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
+        p1.setLayoutParams(fieldLp(10));
+        card.addView(p1);
 
-    private void confirmRestore(final String secret) {
-        new AlertDialog.Builder(this)
-                .setTitle("会覆盖本机身份")
-                .setMessage("恢复后本机的设备身份和密钥表都会被备份里那份替换。\n\n"
-                        + "如果这台手机上有网页端还不知道的新密钥，它们会丢掉。确定继续？")
-                .setPositiveButton("继续恢复", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        runRestore(secret);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
+        final TextView err = Ui.text(this, "", 12, 0xFFB4453C, Typeface.NORMAL);
+        err.setPadding(0, Ui.dp(this, 8), 0, 0);
+        card.addView(err);
 
-    private void runRestore(final String secret) {
-        toast("正在取回并解密…");
-        Ui.io.execute(new Runnable() {
+        card.addView(primaryButton("解开", new View.OnClickListener() {
             @Override
-            public void run() {
-                String err = null;
-                int n = 0;
-                try {
-                    ensureApi();
-                    n = KeyBackup.restore(api, session.userId, secret);
-                } catch (Exception e) {
-                    err = e.getMessage();
+            public void onClick(View v) {
+                String a = p1.getText().toString().trim();
+                if (a.length() < 12) {
+                    err.setText("主密码至少 12 位");
+                    return;
                 }
-                final String e2 = err;
-                final int n2 = n;
-                Ui.ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (e2 != null) {
-                            toast("失败：" + e2);
-                            return;
-                        }
-                        MASTER_SECRET = secret;
-                        LAST_BACKUP_AT = System.currentTimeMillis();
-                        api = null;
-                        identity = null;
-                        toast("已恢复 " + n2 + " 组会话密钥，正在重载");
-                        Intent i = new Intent(MainActivity.this, MainActivity.class);
-                        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(i);
-                        finish();
-                    }
-                });
+                curSheet.dismiss();
+                confirmRestore(a);
             }
-        });
+        }));
+        card.addView(ghostButton("取消", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+            }
+        }));
+        showSheet(card);
     }
 
-    /** 主密码只在进程内：这次输过，就顺手把备份续上一份（5 分钟节流）。 */
-    private void autoRefreshBackup() {
-        final String secret = MASTER_SECRET;
-        if (secret == null) return;
-        if (System.currentTimeMillis() - LAST_BACKUP_AT < 300000) return;
-        LAST_BACKUP_AT = System.currentTimeMillis();
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    ensureApi();
-                    KeyBackup.save(api, session.userId, identity, secret);
-                } catch (Exception ignored) {
-                }
-            }
-        });
+    // ---------------- 自绘 sheet：系统 AlertDialog 撑不起这套视觉 ----------------
+
+    private android.app.Dialog curSheet;
+
+    private android.app.Dialog showSheet(LinearLayout card) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 16));
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.92f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.setCanceledOnTouchOutside(true);
+        curSheet = d;
+        d.show();
+        return d;
+    }
+
+    private TextView sheetTitle(String s) {
+        TextView t = Ui.text(this, s, 17.5f, Ui.TEXT, Typeface.BOLD);
+        t.setLetterSpacing(-0.01f);
+        t.setPadding(0, 0, 0, Ui.dp(this, 8));
+        return t;
+    }
+
+    private TextView sheetNote(String s) {
+        TextView t = Ui.text(this, s, 12.5f, Ui.SUB, Typeface.NORMAL);
+        t.setLineSpacing(Ui.dp(this, 3), 1.12f);
+        t.setPadding(0, 0, 0, Ui.dp(this, 4));
+        return t;
+    }
+
+    private LinearLayout.LayoutParams fieldLp(int topDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, topDp);
+        return lp;
+    }
+
+    private LinearLayout actionRow(int icon, String title, String sub, View.OnClickListener click) {
+        LinearLayout row = Ui.row(this);
+        row.setBackground(Ui.pressable(Ui.FIELD, Ui.ACCENT_SOFT, 14, this));
+        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
+
+        FrameLayout badge = new FrameLayout(this);
+        badge.setBackground(Ui.round(Ui.ACCENT_SOFT, 11, this));
+        badge.addView(Ui.icon(this, icon, 16, Ui.ACCENT),
+                new FrameLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16), Gravity.CENTER));
+        row.addView(badge, new LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 32)));
+
+        LinearLayout col = Ui.column(this);
+        col.setPadding(Ui.dp(this, 11), 0, Ui.dp(this, 6), 0);
+        col.addView(Ui.text(this, title, 14.5f, Ui.TEXT, Typeface.BOLD));
+        TextView s2 = Ui.text(this, sub, 11.5f, Ui.SUB, Typeface.NORMAL);
+        s2.setPadding(0, Ui.dp(this, 2), 0, 0);
+        col.addView(s2);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(Ui.text(this, "›", 18, Ui.SUB, Typeface.NORMAL));
+        row.setClickable(true);
+        row.setOnClickListener(click);
+        return row;
+    }
+
+    private TextView primaryButton(String label, View.OnClickListener click) {
+        TextView b = Ui.text(this, label, 15, 0xFFFFFFFF, Typeface.BOLD);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+        b.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        b.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, 14);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private TextView ghostButton(String label, View.OnClickListener click) {
+        TextView b = Ui.text(this, label, 14.5f, Ui.TEXT, Typeface.NORMAL);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(Ui.pressable(Ui.FIELD, 0xFFE7E4DE, 16, this));
+        b.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+        b.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, 8);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private String shortId(String id) {
+        if (id == null || id.isEmpty()) return "未知";
+        return id.length() > 6 ? "#" + id.substring(id.length() - 6) : id;
     }
 
     private void toast(String s) {
@@ -800,7 +849,10 @@ public class MainActivity extends Activity {
             item.addView(ic);
             TextView lb = Ui.text(this, labels[i], 11.5f, Ui.SUB, Typeface.NORMAL);
             lb.setPadding(0, Ui.dp(this, 3), 0, 0);
-            item.addView(lb);
+            lb.setGravity(Gravity.CENTER);
+            // 竖向 LinearLayout 默认给子视图 MATCH_PARENT 宽度，文字会贴左和图标错位，这里必须显式 WRAP_CONTENT
+            item.addView(lb, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             item.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
