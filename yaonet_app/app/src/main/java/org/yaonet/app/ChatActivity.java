@@ -14,6 +14,7 @@ import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -114,6 +115,7 @@ public class ChatActivity extends Activity {
     private boolean recHold = false;      // 长按模式录音中：一松手就结束并发送
     private boolean recWillCancel = false;// 手指已经拖到垃圾桶上方
     private Runnable holdTask;
+    private boolean lastTrashOn = false;
     private Runnable tipTask;
 
     /** 解密前要的成员设备列表，取一次就够，别每条消息都打一次接口。 */
@@ -441,6 +443,7 @@ public class ChatActivity extends Activity {
                                 if (recording || asrBusy) return;
                                 if (startRec()) {
                                     recHold = true;
+                                    buzz(HapticFeedbackConstants.LONG_PRESS);
                                     tip("松手发送", 0);
                                 }
                             }
@@ -484,6 +487,7 @@ public class ChatActivity extends Activity {
                             doSend();
                         } else if (startRec()) {
                             recTap = true;
+                            buzz(HapticFeedbackConstants.VIRTUAL_KEY);
                             tip("再点一下结束", 1800);
                         }
                         return true;
@@ -521,6 +525,11 @@ public class ChatActivity extends Activity {
     }
 
     // ---------------- 语音输入（录音 → 本地 whisper 转写）----------------
+
+    private void buzz(int kind) {
+        if (sendBox == null) return;
+        sendBox.performHapticFeedback(kind, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+    }
 
     private boolean hasDraft() {
         return input != null && input.getText().toString().trim().length() > 0;
@@ -597,12 +606,15 @@ public class ChatActivity extends Activity {
     /** 拖到垃圾桶上方时把它点亮，给一个「松手就丢」的确认。 */
     private void markTrash(boolean on) {
         if (recDel == null) return;
+        boolean wasOn = lastTrashOn;
+        lastTrashOn = on;
         recDel.setBackground(on
                 ? Ui.pressable(0xFFF7CFC9, 0xFFEFB3AC, 15, this)
                 : Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this));
         recDel.animate().cancel();
         recDel.animate().scaleX(on ? 1.1f : 1f).scaleY(on ? 1.1f : 1f)
                 .setDuration(120).start();
+        if (on && !wasOn) buzz(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
     private void blinkDot() {
