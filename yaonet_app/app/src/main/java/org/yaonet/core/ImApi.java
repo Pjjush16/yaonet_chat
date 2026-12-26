@@ -411,6 +411,22 @@ public final class ImApi {
         }
     }
 
+    /** 按用户名/昵称搜人（网页端「联系人」tab 用的就是这一个接口）。 */
+    public List<Object> searchUsers(String q) throws Exception {
+        Http.Resp r = get("/api/users?q=" + java.net.URLEncoder.encode(q == null ? "" : q, "UTF-8"));
+        return r.ok() ? Json.arr(r.json().get("users")) : java.util.Collections.<Object>emptyList();
+    }
+
+    /** 和某个人开单聊：服务端已有就复用，返回会话 id。 */
+    public String openDm(String peerUserId) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kind", "dm");
+        body.put("peer", peerUserId);
+        Http.Resp r = post("/api/conversations", Json.write(body));
+        if (!r.ok()) throw new IllegalStateException("建会话失败：" + r);
+        return Json.str(r.json().get("id"), "");
+    }
+
     public Map<String, Object> sendText(String convId, long epoch, String text) throws Exception {
         // 服务端可能已经轮换过密钥，先按它现在的轮次来
         long ep = serverEpoch(convId);

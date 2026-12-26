@@ -26,15 +26,20 @@ import java.util.concurrent.Executors;
 /** 一套极小的自绘工具：颜色、圆角、头像、排版。不引任何第三方库。 */
 final class Ui {
 
-    // 品牌色与灰阶（与 YAONET 其它子站一致）
-    static final int BG = 0xFFF6F8F7;
-    static final int CARD = 0xFFFFFFFF;
-    static final int ACCENT = 0xFF136F4E;
-    static final int ACCENT_SOFT = 0xFFDCF3E8;
-    static final int TEXT = 0xFF14201B;
-    static final int SUB = 0xFF87938E;
-    static final int LINE = 0xFFE8ECEA;
-    static final int FIELD = 0xFFF1F4F2;
+    // 取自 web/index.html 的 :root 变量，逐值对齐（--bg/--panel/--ink/--muted/--accent/--accent-soft/--line）
+    static final int BG = 0xFFF7F6F3;          // --bg
+    static final int CARD = 0xFFFFFEFC;        // --panel
+    static final int ACCENT = 0xFF2D5A4A;      // --accent
+    static final int ACCENT_SOFT = 0xFFE6EFE9; // --accent-soft
+    static final int TEXT = 0xFF1A1A1A;        // --ink
+    static final int SUB = 0xFF8A8781;         // --muted
+    static final int LINE = 0x12000000;        // rgba(0,0,0,.07)
+    static final int FIELD = 0xFFF1F0EC;       // 网页 .tabs / :hover 的底
+    static final int BUBBLE_ME = 0xFF2D5A4A;   // --bubble-me
+    static final int BUBBLE_ME_INK = 0xFFF4F8F5; // --bubble-me-ink
+    static final int BUBBLE_YOU = 0xFFFFFFFF;  // --bubble-you
+    static final int ONLINE = 0xFF31C46A;      // .presence / .ondot
+    static final int OFFLINE = 0xFFC9C6C0;     // .offdot
 
     static final ExecutorService io = Executors.newFixedThreadPool(3);
     static final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -163,12 +168,23 @@ final class Ui {
             setMeasuredDimension(s, s);
         }
 
+        private android.graphics.LinearGradient grad;
+        private int gradSize = -1;
+
         @Override
         protected void onDraw(Canvas canvas) {
             int s = Math.min(getWidth(), getHeight());
+            if (grad == null || gradSize != s) {
+                // 网页 .avatar 用的是固定渐变，不跟名字走
+                grad = new android.graphics.LinearGradient(0, 0, s * 0.3f, s,
+                        0xFFE8EEE9, 0xFFD7E4DC, android.graphics.Shader.TileMode.CLAMP);
+                gradSize = s;
+            }
+            circle.setShader(grad);
+            float r = s * 13f / 38f;   // 半径严格按 .avatar 的 13px/38px 比例
             rect.set(0, 0, s, s);
-            canvas.drawOval(rect, circle);
-            letter.setTextSize(s * 0.42f);
+            canvas.drawRoundRect(rect, r, r, circle);
+            letter.setTextSize(s * 0.4f);
             Paint.FontMetrics fm = letter.getFontMetrics();
             float baseline = s / 2f - (fm.ascent + fm.descent) / 2f;
             canvas.drawText(ch, s / 2f, baseline, letter);
@@ -184,6 +200,118 @@ final class Ui {
         v.setBackground(d);
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
         return v;
+    }
+
+
+    // ---------------- 以下为对齐网页端补的基础件 ----------------
+
+    static final int IC_ADD = 1, IC_CHAT = 2, IC_PEOPLE = 3, IC_ME = 4, IC_BACK = 5, IC_LOCK = 6;
+
+    /** 线性图标（对应网页里的 24×24 stroke=1.9~2.2 那批 svg），纯 Path 手绘，不引资源。 */
+    static final class Icon extends View {
+        private final int type;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final RectF r = new RectF();
+
+        Icon(Context c, int type, int sizePx, int color) {
+            super(c);
+            this.type = type;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setColor(color);
+            setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float s = Math.min(getWidth(), getHeight());
+            float w = s / 24f;                       // 24 单位网格
+            p.setStrokeWidth(w * 2f);
+            path.reset();
+            if (type == IC_ADD) {
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(s / 2f, 5 * w, s / 2f, 19 * w, p);
+                canvas.drawLine(5 * w, s / 2f, 19 * w, s / 2f, p);
+                return;
+            }
+            if (type == IC_CHAT) {
+                p.setStyle(Paint.Style.STROKE);
+                // 圆角气泡 + 小尾巴
+                r.set(3.6f * w, 4.6f * w, 20.4f * w, 16.2f * w);
+                canvas.drawRoundRect(r, 6.4f * w, 6.4f * w, p);
+                canvas.drawLine(8.4f * w, 16.2f * w, 7.2f * w, 20.4f * w, p);
+                canvas.drawLine(7.2f * w, 20.4f * w, 12.2f * w, 16.5f * w, p);
+                return;
+            }
+            if (type == IC_PEOPLE) {
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawCircle(9.2f * w, 7.8f * w, 3.5f * w, p);
+                r.set(2.6f * w, 14.8f * w, 15.8f * w, 20.2f * w);
+                canvas.drawArc(r, 180, 180, false, p);
+                r.set(13.4f * w, 12.2f * w, 22.2f * w, 20.2f * w);
+                canvas.drawArc(r, 200, 160, false, p);
+                return;
+            }
+            if (type == IC_ME) {
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawCircle(12 * w, 7.8f * w, 3.7f * w, p);
+                r.set(4.2f * w, 14.2f * w, 19.8f * w, 20.4f * w);
+                canvas.drawArc(r, 180, 180, false, p);
+                return;
+            }
+            if (type == IC_BACK) {
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(15 * w, 5 * w, 8 * w, 12 * w, p);
+                canvas.drawLine(8 * w, 12 * w, 15 * w, 19 * w, p);
+                return;
+            }
+            if (type == IC_LOCK) {
+                p.setStyle(Paint.Style.STROKE);
+                r.set(4.4f * w, 10.6f * w, 19.6f * w, 20.4f * w);
+                canvas.drawRoundRect(r, 2.2f * w, 2.2f * w, p);
+                r.set(8 * w, 4.6f * w, 16 * w, 12.6f * w);
+                canvas.drawArc(r, 180, 180, false, p);
+                return;
+            }
+        }
+    }
+
+    static Icon icon(Context c, int type, float sizeDp, int color) {
+        return new Icon(c, type, dp(c, sizeDp), color);
+    }
+
+    /** 网页 .site-brand：YAO 用墨色、NET 用品牌绿，字距收到 -0.035em。 */
+    static LinearLayout brand(Context c, float sp) {
+        LinearLayout l = row(c);
+        TextView a = text(c, "YAO", sp, TEXT, Typeface.BOLD);
+        TextView b = text(c, "NET", sp, ACCENT, Typeface.BOLD);
+        a.setLetterSpacing(-0.02f);
+        b.setLetterSpacing(-0.02f);
+        l.addView(a);
+        l.addView(b);
+        return l;
+    }
+
+    /** 列表头像右下角的在线点：12dp 绿点 + 2dp 描边（描边取底色，视觉上像挖出来的）。 */
+    static View onlineDot(Context c, boolean online, int ringColor) {
+        View v = new View(c);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(online ? ONLINE : OFFLINE);
+        d.setStroke(Math.max(1, dp(c, 2f)), ringColor);
+        v.setBackground(d);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, 12), dp(c, 12)));
+        return v;
+    }
+
+    /** 按压变色（网页 .conv:active / :hover 用 --accent-soft）。 */
+    static android.graphics.drawable.StateListDrawable pressable(int normal, int pressed, float radiusDp, Context c) {
+        android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();
+        sl.addState(new int[]{android.R.attr.state_pressed}, round(pressed, radiusDp, c));
+        sl.addState(new int[]{}, round(normal, radiusDp, c));
+        return sl;
     }
 
     static FrameLayout.LayoutParams lp(int w, int h) {

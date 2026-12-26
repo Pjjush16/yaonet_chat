@@ -36,7 +36,7 @@ public class LoginActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("login", MODE_PRIVATE);
-        Ui.statusBar(this, 0xFFFFFFFF, true);
+        Ui.statusBar(this, Ui.BG, true);
 
         Session s = Session.load();
         if (s != null && !s.expired()) {
@@ -59,33 +59,25 @@ public class LoginActivity extends Activity {
         root.setGravity(Gravity.CENTER);
         root.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0);
 
-        // 标识块：深绿圆角方块 + 白色 Y
-        LinearLayout mark = Ui.column(this);
-        mark.setGravity(Gravity.CENTER);
-        mark.setBackground(Ui.round(Ui.ACCENT, 24, this));
-        TextView y = Ui.text(this, "Y", 40, 0xFFFFFFFF, Typeface.BOLD);
-        y.setGravity(Gravity.CENTER);
-        mark.addView(y, new LinearLayout.LayoutParams(Ui.dp(this, 88), Ui.dp(this, 88)));
-        root.addView(mark, new LinearLayout.LayoutParams(Ui.dp(this, 88), Ui.dp(this, 88)));
+        // 照 web 的 .login：只有文字 logo（30/800，NET 用品牌绿），没有图形方块
+        LinearLayout brandRow = Ui.brand(this, 30f);
+        brandRow.setGravity(Gravity.CENTER);
+        root.addView(brandRow);
 
-        root.addView(Ui.space(this, Ui.dp(this, 26)));
+        root.addView(Ui.space(this, Ui.dp(this, 10)));
 
-        TextView brand = Ui.text(this, "YAONET", 30, Ui.TEXT, Typeface.BOLD);
-        brand.setLetterSpacing(0.14f);
-        brand.setGravity(Gravity.CENTER);
-        root.addView(brand);
-
-        root.addView(Ui.space(this, Ui.dp(this, 8)));
-
-        TextView sub = Ui.text(this, "统一账号 · 端到端加密聊天", 14, Ui.SUB, Typeface.NORMAL);
+        TextView sub = Ui.text(this, "端到端加密聊天\n消息在设备上加密，服务器只存密文", 14, Ui.SUB, Typeface.NORMAL);
         sub.setGravity(Gravity.CENTER);
+        sub.setLineSpacing(Ui.dp(this, 4), 1.1f);
         root.addView(sub);
 
-        root.addView(Ui.space(this, Ui.dp(this, 40)));
+        root.addView(Ui.space(this, Ui.dp(this, 22)));
 
+        // .cta：padding 13/26、圆角 16、品牌绿底
         button = Ui.text(this, "用 YAONET 账号登录", 16, 0xFFFFFFFF, Typeface.BOLD);
         button.setGravity(Gravity.CENTER);
-        button.setBackground(Ui.round(Ui.ACCENT, 26, this));
+        button.setBackground(Ui.round(Ui.ACCENT, 16, this));
+        button.setPadding(Ui.dp(this, 26), Ui.dp(this, 13), Ui.dp(this, 26), Ui.dp(this, 13));
         button.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -93,14 +85,13 @@ public class LoginActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
-        blp.leftMargin = Ui.dp(this, 4);
-        blp.rightMargin = Ui.dp(this, 4);
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Ui.dp(this, 4);
         root.addView(button, blp);
 
         root.addView(Ui.space(this, Ui.dp(this, 18)));
 
-        hint = Ui.text(this, "会跳到系统浏览器授权，App 不接触你的密码", 12, Ui.SUB, Typeface.NORMAL);
+        hint = Ui.text(this, "会跳到系统浏览器授权，App 不接触你的密码", 12.5f, Ui.SUB, Typeface.NORMAL);
         hint.setGravity(Gravity.CENTER);
         root.addView(hint);
 

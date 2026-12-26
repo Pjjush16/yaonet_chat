@@ -1,11 +1,13 @@
 package org.yaonet.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
@@ -107,48 +109,79 @@ public class ChatActivity extends Activity {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.BG);
 
+        // 顶栏照 web 的 .chat-header：返回(36 圆角 12) + 头像 38 + 标题 16/800 + 副标题 12 + 右侧 E2EE
         LinearLayout bar = Ui.row(this);
-        bar.setBackgroundColor(0xFFFFFFFF);
-        bar.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+        bar.setBackgroundColor(Ui.CARD);
+        bar.setPadding(Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
 
-        TextView back = Ui.text(this, "‹", 30, Ui.ACCENT, Typeface.NORMAL);
-        back.setGravity(Gravity.CENTER);
-        back.setPadding(0, 0, Ui.dp(this, 6), Ui.dp(this, 2));
-        back.setOnClickListener(new View.OnClickListener() {
+        FrameLayout backBox = new FrameLayout(this);
+        backBox.setBackground(Ui.pressable(Ui.ACCENT_SOFT, 0xFFD8E5DD, 12, this));
+        backBox.addView(Ui.icon(this, Ui.IC_BACK, 18, Ui.ACCENT),
+                new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER));
+        backBox.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 finish();
             }
         });
-        bar.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 36)));
+        bar.addView(backBox, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
 
-        avatarTop = new Ui.AvatarView(this, title, Ui.dp(this, 36));
-        bar.addView(avatarTop);
+        avatarTop = new Ui.AvatarView(this, title, Ui.dp(this, 38));
+        LinearLayout.LayoutParams avlp = new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38));
+        avlp.leftMargin = Ui.dp(this, 10);
+        bar.addView(avatarTop, avlp);
+
         LinearLayout nameBox = Ui.column(this);
         nameBox.setPadding(Ui.dp(this, 10), 0, 0, 0);
-        TextView name = Ui.text(this, title, 16.5f, Ui.TEXT, Typeface.BOLD);
+        TextView name = Ui.text(this, title, 16, Ui.TEXT, Typeface.BOLD);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
         nameBox.addView(name);
-        statusLabel = Ui.text(this, "端到端加密", 11, Ui.SUB, Typeface.NORMAL);
+        statusLabel = Ui.text(this, "端到端加密", 12, Ui.SUB, Typeface.NORMAL);
+        statusLabel.setSingleLine(true);
+        statusLabel.setEllipsize(TextUtils.TruncateAt.END);
         nameBox.addView(statusLabel);
         bar.addView(nameBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 右侧 E2EE pill（网页 .lock：小锁 + 文字）
+        LinearLayout lock = Ui.row(this);
+        lock.setBackground(Ui.round(Ui.ACCENT_SOFT, 11, this));
+        lock.setPadding(Ui.dp(this, 8), Ui.dp(this, 5), Ui.dp(this, 9), Ui.dp(this, 5));
+        lock.addView(Ui.icon(this, Ui.IC_LOCK, 12, Ui.ACCENT));
+        TextView lockT = Ui.text(this, "E2EE", 11, Ui.ACCENT, Typeface.BOLD);
+        lockT.setPadding(Ui.dp(this, 5), 0, 0, 0);
+        lockT.setLetterSpacing(0.04f);
+        lock.addView(lockT);
+        lock.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new AlertDialog.Builder(ChatActivity.this)
+                        .setTitle("端到端加密")
+                        .setMessage("这条会话的消息在设备上加密，服务器只存密文。\n"
+                                + "参与者的设备各持一份本轮的会话密钥，换轮次后旧密钥仍可解历史。")
+                        .setPositiveButton("知道了", null)
+                        .show();
+            }
+        });
+        bar.addView(lock);
         root.addView(bar);
         root.addView(Ui.hLine(this));
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         feed = Ui.column(this);
-        feed.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 12));
+        feed.setPadding(Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 8));
         scroll.addView(feed);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout barBottom = Ui.row(this);
-        barBottom.setBackgroundColor(0xFFFFFFFF);
-        barBottom.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        barBottom.setBackgroundColor(Ui.CARD);
+        barBottom.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 12));
 
         FrameLayout field = new FrameLayout(this);
-        field.setBackground(Ui.round(Ui.FIELD, 20, this));
+        field.setBackground(Ui.roundStroke(0xFFFFFFFF, Ui.LINE, 18, this));
         input = new EditText(this);
-        input.setHint("发消息");
+        input.setHint("写点什么…");
         input.setHintTextColor(Ui.SUB);
         input.setTextColor(Ui.TEXT);
         input.setTextSize(15);
@@ -179,14 +212,14 @@ public class ChatActivity extends Activity {
 
         send = Ui.text(this, "↑", 20, 0xFFFFFFFF, Typeface.BOLD);
         send.setGravity(Gravity.CENTER);
-        send.setBackground(Ui.round(Ui.ACCENT, 20, this));
+        send.setBackground(Ui.round(Ui.ACCENT, 15, this));
         send.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 doSend();
             }
         });
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
         slp.leftMargin = Ui.dp(this, 8);
         barBottom.addView(send, slp);
         root.addView(barBottom);
@@ -451,10 +484,14 @@ public class ChatActivity extends Activity {
     }
 
     private SpannableStringBuilder withMeta(String text, long at, String suffix) {
+        return withMeta(text, at, suffix, false);
+    }
+
+    private SpannableStringBuilder withMeta(String text, long at, String suffix, boolean mine) {
         SpannableStringBuilder sb = new SpannableStringBuilder(text);
         int start = sb.length();
         sb.append("  ").append(Ui.hhmm(at));
-        sb.setSpan(new ForegroundColorSpan(0xFF6E9C86), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new ForegroundColorSpan(mine ? 0xFFE9F4EE : 0xFFA8A49D), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         sb.setSpan(new RelativeSizeSpan(0.78f), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if (suffix != null) {
             int s2 = sb.length();
@@ -472,8 +509,11 @@ public class ChatActivity extends Activity {
                 long day = at / 86400;
                 if (day != lastDay) {
                     lastDay = day;
-                    TextView chip = Ui.text(ChatActivity.this, Ui.hhmm(at), 11, Ui.SUB, Typeface.NORMAL);
+                    TextView chip = Ui.text(ChatActivity.this, Ui.hhmm(at), 11.5f, Ui.SUB, Typeface.NORMAL);
                     chip.setGravity(Gravity.CENTER);
+                    chip.setBackground(Ui.round(Ui.FIELD, 99, ChatActivity.this));
+                    chip.setPadding(Ui.dp(ChatActivity.this, 10), Ui.dp(ChatActivity.this, 3),
+                            Ui.dp(ChatActivity.this, 10), Ui.dp(ChatActivity.this, 3));
                     LinearLayout wrap = Ui.row(ChatActivity.this);
                     wrap.setGravity(Gravity.CENTER);
                     wrap.setPadding(0, Ui.dp(ChatActivity.this, 10), 0, Ui.dp(ChatActivity.this, 8));
@@ -482,21 +522,23 @@ public class ChatActivity extends Activity {
                 }
 
                 TextView bubble = new TextView(ChatActivity.this);
-                bubble.setText(withMeta(text, at, null));
+                bubble.setText(withMeta(text, at, null, mine));
                 bubble.setTextSize(15);
-                bubble.setTextColor(Ui.TEXT);
+                bubble.setTextColor(mine ? Ui.BUBBLE_ME_INK : Ui.TEXT);
                 bubble.setLineSpacing(Ui.dp(ChatActivity.this, 2), 1f);
-                bubble.setPadding(Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 8),
-                        Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 8));
-                bubble.setBackground(Ui.round(mine ? Ui.ACCENT_SOFT : Ui.CARD, 16, ChatActivity.this));
+                bubble.setPadding(Ui.dp(ChatActivity.this, 13), Ui.dp(ChatActivity.this, 9),
+                        Ui.dp(ChatActivity.this, 13), Ui.dp(ChatActivity.this, 9));
+                bubble.setBackground(mine
+                        ? Ui.round(Ui.BUBBLE_ME, 16, ChatActivity.this)
+                        : Ui.roundStroke(Ui.BUBBLE_YOU, 0x08000000, 16, ChatActivity.this));
                 bubble.setTag(text);
 
                 LinearLayout rowWrap = Ui.row(ChatActivity.this);
                 rowWrap.setGravity(mine ? Gravity.END : Gravity.START);
-                bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.78f));
+                bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
                 LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                blp.topMargin = Ui.dp(ChatActivity.this, 4);
+                blp.topMargin = Ui.dp(ChatActivity.this, 2);
                 rowWrap.addView(bubble, blp);
                 feed.addView(rowWrap);
 
