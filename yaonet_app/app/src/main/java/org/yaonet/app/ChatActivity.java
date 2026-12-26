@@ -14,6 +14,7 @@ import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -106,6 +107,13 @@ public class ChatActivity extends Activity {
     private boolean asrBusy = false;
     private boolean asrTried = false;   // 用户点过话筒，失败才值得弹层
     private android.graphics.drawable.StateListDrawable sendBg;
+    private android.graphics.drawable.StateListDrawable sendRed;
+    // 按住说话：320ms 之内抬起算「点一下」，之后算「按住」
+    private static final long HOLD_MS = 320;
+    private boolean recTap = false;      // 点按模式录音中：松开手指不结束，再点一次才结束
+    private boolean recHold = false;      // 长按模式录音中：一松手就结束并发送
+    private boolean recWillCancel = false;// 手指已经拖到垃圾桶上方
+    private Runnable holdTask;
     private Runnable tipTask;
 
     /** 解密前要的成员设备列表，取一次就够，别每条消息都打一次接口。 */
@@ -385,6 +393,7 @@ public class ChatActivity extends Activity {
         // 发送键：网页一个按钮装四个图标（mic / arrow / stop / spin），靠透明度与缩放切换
         sendBox = new FrameLayout(this);
         sendBg = Ui.pressable(Ui.ACCENT, 0xFF24493C, 15, this);
+        sendRed = Ui.pressable(0xFFC0453C, 0xFFA83A32, 15, this);
         sendBox.setBackground(sendBg);
         micIcon = Ui.icon(this, Ui.IC_MIC, 18, 0xFFFFFFFF);
         arrowIcon = Ui.icon(this, Ui.IC_SEND, 20, 0xFFFFFFFF);
@@ -405,16 +414,82 @@ public class ChatActivity extends Activity {
         spinIcon.setAlpha(0f);
         spinIcon.setScaleX(0.5f);
         spinIcon.setScaleY(0.5f);
-        sendBox.setOnClickListener(new View.OnClickListener() {
+        /*
+         * 一个按钮两套用法，跟微信对齐：
+         *   点一下  → 进录音态（波形条 + 左边垃圾桶出现），再点一次结束并自动发出；
+         *              录音态里点垃圾桶 = 丢掉这段，不识别。
+         *   按住    → 立刻开录，松手就结束并自动发出；
+         *              按住时手指拖到底部左边垃圾桶上、垃圾桶变红，松手 = 丢掉。
+         *   输入框里有字 → 按钮变纸飞机，点它就是发送（跟网页一致）。
+         */
+        sendBox.setOnTouchListener(new View.OnTouchListener() {
             @Override
-            public void onClick(View v) {
-                if (asrBusy) return;
-                if (recording) {
-                    stopRec(false);
-                    return;
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        if (asrBusy) return true;
+                        v.animate().cancel();
+                        v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).start();
+                        // 有草稿 = 发送键；正在点按录音 = 再点一次结束。两者都不参与长按计时
+                        if (hasDraft() || recording) return true;
+                        recWillCancel = false;
+                        if (holdTask != null) Ui.ui.removeCallbacks(holdTask);
+                        holdTask = new Runnable() {
+                            @Override
+                            public void run() {
+                                holdTask = null;
+                                if (recording || asrBusy) return;
+                                if (startRec()) {
+                                    recHold = true;
+                                    tip("松手发送", 0);
+                                }
+                            }
+                        };
+                        Ui.ui.postDelayed(holdTask, HOLD_MS);
+                        return true;
+                    }
+                    case MotionEvent.ACTION_MOVE: {
+                        if (!recHold || !recording) return true;
+                        boolean over = overTrash(e);
+                        if (over != recWillCancel) {
+                            recWillCancel = over;
+                            markTrash(over);
+                            tip(over ? "松手取消" : "松手发送", 0);
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        if (holdTask != null) {
+                            Ui.ui.removeCallbacks(holdTask);
+                            holdTask = null;
+                        }
+                        boolean aborted = e.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                        v.animate().cancel();
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
+                        if (recHold) {                       // 长按：抬手即结束
+                            recHold = false;
+                            boolean cancel = aborted || recWillCancel;
+                            recWillCancel = false;
+                            markTrash(false);
+                            if (recording) stopRec(cancel);
+                            return true;
+                        }
+                        if (aborted) return true;
+                        if (recording) {                     // 点按：再点一次 = 说完了
+                            stopRec(overTrash(e));
+                            return true;
+                        }
+                        if (hasDraft()) {
+                            doSend();
+                        } else if (startRec()) {
+                            recTap = true;
+                            tip("再点一下结束", 1800);
+                        }
+                        return true;
+                    }
                 }
-                if (input.getText().toString().trim().length() > 0) doSend();
-                else startRec();
+                return false;
             }
         });
         LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
@@ -447,29 +522,57 @@ public class ChatActivity extends Activity {
 
     // ---------------- 语音输入（录音 → 本地 whisper 转写）----------------
 
-    private void fade(View v, float a) {
-        if (v == null) return;
-        if (Math.abs(v.getAlpha() - a) < 0.01f) return;
-        v.animate().cancel();
-        v.animate().alpha(a)
-                .scaleX(a > 0.5f ? 1f : 0.5f)
-                .scaleY(a > 0.5f ? 1f : 0.5f)
-                .setDuration(190)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                .start();
+    private boolean hasDraft() {
+        return input != null && input.getText().toString().trim().length() > 0;
     }
 
-    /** 一个按钮四种状态：没字说话筒、有字说纸飞机、录音说停止、识别中转圈。 */
+    /**
+     * 一个按钮四个状态：没字说话筒、有字说纸飞机、录音说停止方块、识别中转圈。
+     *
+     * 以前是四个图标都挂在同一个 FrameLayout 里靠 alpha 交叉淡入淡出，两个动画
+     * 一交叠就会出现「半截话筒 + 一条竖线」的鬼影，而且一旦某个动画被 cancel
+     * 卡在中途，按钮会永久停在那张错位的图上。现在改成互斥：不是当前状态的那几个
+     * 直接 GONE，只有该出现的那个才做动画。
+     */
     private void sendState() {
         if (sendBox == null) return;
-        boolean hasText = input != null && input.getText().toString().trim().length() > 0;
-        fade(micIcon, (!recording && !asrBusy && !hasText) ? 0.85f : 0f);
-        fade(arrowIcon, (!recording && !asrBusy && hasText) ? 1f : 0f);
-        fade(stopIcon, (recording && !asrBusy) ? 1f : 0f);
-        fade(spinIcon, asrBusy ? 1f : 0f);
-        sendBox.setBackground(recording || asrBusy
-                ? Ui.pressable(0xFFC0453C, 0xFFA83A32, 15, this)
-                : sendBg);
+        View show;
+        float target;
+        if (asrBusy) {
+            show = spinIcon;
+            target = 1f;
+        } else if (recording) {
+            show = stopIcon;
+            target = 1f;
+        } else if (hasDraft()) {
+            show = arrowIcon;
+            target = 1f;
+        } else {
+            show = micIcon;
+            target = 0.85f;
+        }
+        View[] all = {micIcon, arrowIcon, stopIcon, spinIcon};
+        for (View v : all) {
+            if (v == null) continue;
+            if (v == show) {
+                v.animate().cancel();
+                v.setVisibility(View.VISIBLE);
+                if (Math.abs(v.getAlpha() - target) > 0.01f
+                        || v.getScaleX() < 0.99f) {
+                    v.animate().alpha(target).scaleX(1f).scaleY(1f)
+                            .setDuration(170)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                            .start();
+                }
+            } else {
+                v.animate().cancel();
+                v.setAlpha(0f);
+                v.setScaleX(0.5f);
+                v.setScaleY(0.5f);
+                v.setVisibility(View.GONE);
+            }
+        }
+        sendBox.setBackground(recording || asrBusy ? sendRed : sendBg);
         if (spin != null) {
             if (asrBusy) {
                 if (!spin.isStarted()) spin.start();
@@ -478,6 +581,28 @@ public class ChatActivity extends Activity {
                 spinIcon.setRotation(0f);
             }
         }
+    }
+
+    /** 长按录音时手指是否落在左边垃圾桶上（外扩 14dp，手指比图标粗）。 */
+    private boolean overTrash(MotionEvent e) {
+        if (recDel == null || recDel.getVisibility() != View.VISIBLE) return false;
+        int[] loc = new int[2];
+        recDel.getLocationOnScreen(loc);
+        int pad = Ui.dp(this, 14);
+        float x = e.getRawX(), y = e.getRawY();
+        return x >= loc[0] - pad && x <= loc[0] + recDel.getWidth() + pad
+                && y >= loc[1] - pad && y <= loc[1] + recDel.getHeight() + pad;
+    }
+
+    /** 拖到垃圾桶上方时把它点亮，给一个「松手就丢」的确认。 */
+    private void markTrash(boolean on) {
+        if (recDel == null) return;
+        recDel.setBackground(on
+                ? Ui.pressable(0xFFF7CFC9, 0xFFEFB3AC, 15, this)
+                : Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this));
+        recDel.animate().cancel();
+        recDel.animate().scaleX(on ? 1.1f : 1f).scaleY(on ? 1.1f : 1f)
+                .setDuration(120).start();
     }
 
     private void blinkDot() {
@@ -515,17 +640,19 @@ public class ChatActivity extends Activity {
         }
     }
 
-    private void startRec() {
-        if (recording || asrBusy) return;
+    /** 真进到录音态才返回 true；权限没给、模型没下全都返回 false（弹层自己弹）。 */
+    private boolean startRec() {
+        if (recording || asrBusy) return false;
         if (!AsrVoice.granted(this)) {
             AsrVoice.ask(this, 771);
-            return;
+            return false;
         }
         if (!AsrDownload.complete(this)) {
             openModelSheet();
-            return;
+            return false;
         }
         enterRec();
+        return true;
     }
 
     private void enterRec() {
@@ -614,6 +741,10 @@ public class ChatActivity extends Activity {
     }
 
     private void leaveRecUi() {
+        recTap = false;
+        recHold = false;
+        recWillCancel = false;
+        markTrash(false);
         if (recDot != null) {
             recDot.animate().cancel();
             recDot.setAlpha(1f);
@@ -640,8 +771,8 @@ public class ChatActivity extends Activity {
         @Override
         public void onText(String text) {
             asrBusy = false;
-            sendState();
             if (text == null || text.trim().isEmpty()) {
+                sendState();
                 tip("没听清，再说一次？", 1600);
                 return;
             }
@@ -649,7 +780,15 @@ public class ChatActivity extends Activity {
             String merged = (old.trim().isEmpty() ? "" : old + " ") + text.trim();
             input.setText(merged);
             input.setSelection(merged.length());
-            tip("识别完成", 1100);
+            // setText 会触发 TextWatcher 里的 sendState，这里再显式调一次更稳
+            sendState();
+            // 说完就发：语音的预期就是「松手 → 出字 → 发出去」，不用再点一次
+            Ui.ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!asrBusy && hasDraft() && !recording) doSend();
+                }
+            }, 180);
         }
 
         @Override
