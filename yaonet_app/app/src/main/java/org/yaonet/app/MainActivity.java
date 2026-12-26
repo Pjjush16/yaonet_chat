@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Editable;
@@ -75,6 +76,45 @@ public class MainActivity extends Activity {
             return;
         }
         buildUi();
+        maybeOfferRestore();
+    }
+
+    /**
+     * 网页 boot() 的等价引导：本地一条会话密钥都没有、服务器上却有主密码备份时，
+     * 说明这是台新设备（或刚清过数据），主动问一句「要不要装回来」。
+     */
+    private void maybeOfferRestore() {
+        final SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
+        final String flag = "restore_offered_" + session.userId;
+        if (sp.getBoolean(flag, false)) return;
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                boolean offer = false;
+                try {
+                    ensureApi();
+                    Map<String, Object> info = KeyBackup.status(api);
+                    if (info != null && api.convKeyCount() == 0) offer = true;
+                } catch (Exception ignored) {
+                }
+                final boolean o = offer;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!o) return;
+                        sp.edit().putBoolean(flag, true).apply();
+                        Ui.sheet(MainActivity.this, "把旧密钥装回来",
+                                "这台设备还没有任何会话密钥，但服务器上存着一份主密码备份。输入主密码就能读回以前的聊天记录；不装也能继续用，只是旧消息解不开。",
+                                "用主密码恢复", "以后再说", new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        askRestoreMaster();
+                                    }
+                                });
+                    }
+                });
+            }
+        });
     }
 
     @Override
@@ -647,17 +687,122 @@ public class MainActivity extends Activity {
         showSheet(card);
     }
 
+    /** 网页 passScore()：长度两档 + 大小写 + 数字 + 符号，封顶 4。 */
+    private static int passScore(String v) {
+        String s = v == null ? "" : v;
+        int n = 0;
+        if (s.length() >= 8) n++;
+        if (s.length() >= 12) n++;
+        boolean lo = false, up = false, dig = false, sym = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 'a' && c <= 'z') lo = true;
+            else if (c >= 'A' && c <= 'Z') up = true;
+            else if (c >= '0' && c <= '9') dig = true;
+            else sym = true;
+        }
+        if (lo && up) n++;
+        if (dig) n++;
+        if (sym) n++;
+        return Math.min(4, n);
+    }
+
     private void askSetMaster() {
         LinearLayout card = Ui.column(this);
         card.addView(sheetTitle("设置主密码"));
         card.addView(sheetNote("它只用来加密你的密钥，不是登录密码，服务器拿不到。忘了就再也解不开旧消息。"));
 
-        final EditText p1 = backupField("主密码，至少 12 位", true);
+        // 第一格带「显示/隐藏」（网页 #passEye），第二格只做二次确认
+        final EditText p1 = new EditText(this);
+        p1.setHint("主密码，至少 12 位");
+        p1.setHintTextColor(Ui.SUB);
+        p1.setTextColor(Ui.TEXT);
+        p1.setTextSize(15);
+        p1.setSingleLine(true);
+        p1.setBackgroundColor(0x00000000);
+        p1.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+        p1.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        final LinearLayout pw = Ui.row(this);
+        pw.setBackground(Ui.roundStroke(0xFFFFFFFF, Ui.LINE, 14, this));
+        pw.setGravity(Gravity.CENTER_VERTICAL);
+        pw.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 6), 0);
+        pw.addView(p1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView eye = Ui.text(this, "显示", 12.5f, Ui.ACCENT, Typeface.BOLD);
+        eye.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
+        eye.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean wasHidden = (p1.getInputType() & InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0;
+                p1.setInputType(wasHidden
+                        ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                p1.setSelection(p1.getText().length());
+                eye.setText(wasHidden ? "隐藏" : "显示");
+            }
+        });
+        pw.addView(eye);
+        card.addView(pw, fieldLp(10));
+
         final EditText p2 = backupField("再输一次", false);
-        p1.setLayoutParams(fieldLp(10));
         p2.setLayoutParams(fieldLp(8));
-        card.addView(p1);
         card.addView(p2);
+
+        // 强度条（网页 .rkbar：4px，5 档配色）+ 一行强度文案
+        final FrameLayout barWrap = new FrameLayout(this);
+        barWrap.setBackground(Ui.round(0xFFECEAEF, 2, this));
+        final View fillBar = new View(this);
+        final FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT);
+        fillBar.setBackground(Ui.round(0xFFC94F3D, 2, this));
+        barWrap.addView(fillBar, flp);
+        final int[] barW = {0};
+        barWrap.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                barW[0] = r - l;
+            }
+        });
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4));
+        barLp.topMargin = Ui.dp(this, 10);
+        card.addView(barWrap, barLp);
+        final int[] barColor = {0xFFC94F3D, 0xFFC94F3D, 0xFFC98A3D, 0xFF3D8F5C, 0xFF2D5A4A};
+        final String[] words = {"太短了", "偏弱", "还行", "不错", "很稳"};
+        final TextView meter = Ui.text(this, "", 12, Ui.SUB, Typeface.NORMAL);
+        meter.setPadding(0, Ui.dp(this, 6), 0, 0);
+        meter.setText("至少 12 位。一句话加数字最好记，比如「大庆冬天很冷2026」。");
+        card.addView(meter);
+
+        final Runnable paintMeter = new Runnable() {
+            @Override
+            public void run() {
+                String v = p1.getText().toString();
+                int sc = passScore(v);
+                float pct = v.isEmpty() ? 0f : (sc + 1) / 5f;
+                flp.width = (int) (barW[0] * pct);
+                fillBar.setLayoutParams(flp);
+                fillBar.setBackground(Ui.round(barColor[Math.max(0, Math.min(4, sc))], 2, MainActivity.this));
+                if (v.isEmpty()) {
+                    meter.setText("至少 12 位。一句话加数字最好记，比如「大庆冬天很冷2026」。");
+                } else {
+                    meter.setText("强度：" + words[Math.max(0, Math.min(4, sc))]
+                            + (v.length() < 12 ? " · 还差 " + (12 - v.length()) + " 位" : ""));
+                }
+            }
+        };
+        p1.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                paintMeter.run();
+            }
+        });
 
         final TextView err = Ui.text(this, "", 12, 0xFFB4453C, Typeface.NORMAL);
         err.setPadding(0, Ui.dp(this, 8), 0, 0);
@@ -670,6 +815,10 @@ public class MainActivity extends Activity {
                 String b = p2.getText().toString();
                 if (a.length() < 12) {
                     err.setText("至少 12 位，现在 " + a.length() + " 位");
+                    return;
+                }
+                if (passScore(a) < 2) {
+                    err.setText("太简单了，加个数字或符号");
                     return;
                 }
                 if (!a.equals(b)) {

@@ -59,14 +59,21 @@ public class LoginActivity extends Activity {
         root.setGravity(Gravity.CENTER);
         root.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0);
 
-        // 照 web 的 .login：只有文字 logo（30/800，NET 用品牌绿），没有图形方块
-        LinearLayout brandRow = Ui.brand(this, 30f);
+        // 照 web 的 .login .logo：`YAONET <em>CHAT</em>`，30/800、CHAT 用品牌绿
+        LinearLayout brandRow = Ui.row(this);
         brandRow.setGravity(Gravity.CENTER);
+        TextView y = Ui.text(this, "YAONET", 30, Ui.TEXT, Typeface.BOLD);
+        y.setLetterSpacing(-0.03f);
+        brandRow.addView(y);
+        TextView c = Ui.text(this, "CHAT", 30, Ui.ACCENT, Typeface.BOLD);
+        c.setLetterSpacing(-0.03f);
+        c.setPadding(Ui.dp(this, 7), 0, 0, 0);
+        brandRow.addView(c);
         root.addView(brandRow);
 
         root.addView(Ui.space(this, Ui.dp(this, 10)));
 
-        TextView sub = Ui.text(this, "端到端加密聊天\n消息在设备上加密，服务器只存密文", 14, Ui.SUB, Typeface.NORMAL);
+        TextView sub = Ui.text(this, "消息在手机里加密，服务器只存密文。\n用 YAONET 账号登录即可开始。", 14, Ui.SUB, Typeface.NORMAL);
         sub.setGravity(Gravity.CENTER);
         sub.setLineSpacing(Ui.dp(this, 4), 1.1f);
         root.addView(sub);
