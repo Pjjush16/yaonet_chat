@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 语音输入：本地录音 + 本地 whisper 转写，音频不出设备 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:name="org.yaonet.app.YaonetApp"

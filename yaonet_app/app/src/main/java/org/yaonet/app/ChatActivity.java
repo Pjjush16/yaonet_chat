@@ -88,6 +88,25 @@ public class ChatActivity extends Activity {
     private List<Object> cachedMembers = new ArrayList<>();
     private long lastReadSent = 0;
 
+    // ---- 语音输入（网页 composer 的录音条 + whisper 本地转写）----
+    private AsrEngine asr;
+    private final AsrVoice voice = new AsrVoice();
+    private LinearLayout recBar;
+    private FrameLayout recDel;
+    private TextView recTime;
+    private RecWave recWave;
+    private View recDot;
+    private FrameLayout fieldBox;
+    private TextView asrTip;
+    private View micIcon, arrowIcon, stopIcon, spinIcon;
+    private android.animation.ObjectAnimator spin;
+    private final List<Float> peaks = new ArrayList<>();
+    private boolean recording = false;
+    private boolean asrBusy = false;
+    private FrameLayout asrHost;
+    private android.graphics.drawable.StateListDrawable sendBg;
+    private Runnable tipTask;
+
     /** 解密前要的成员设备列表，取一次就够，别每条消息都打一次接口。 */
     private List<Object> membersForKeys() {
         if (cachedMembers.isEmpty()) {
@@ -287,7 +306,24 @@ public class ChatActivity extends Activity {
         barBottom.setGravity(Gravity.BOTTOM);
         barBottom.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 12));
 
+        // 录音态左侧「取消」（网页 #recDel：42×42 / 圆角 15 / #fbe9e7 底 + #c0453c 图标）
+        recDel = new FrameLayout(this);
+        recDel.setBackground(Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this));
+        recDel.addView(Ui.icon(this, Ui.IC_TRASH, 18, 0xFFC0453C),
+                new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER));
+        recDel.setVisibility(View.GONE);
+        recDel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stopRec(true);
+            }
+        });
+        LinearLayout.LayoutParams rdlp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
+        rdlp.rightMargin = Ui.dp(this, 8);
+        barBottom.addView(recDel, rdlp);
+
         FrameLayout field = new FrameLayout(this);
+        fieldBox = field;
         field.setBackground(Ui.roundStroke(0xFFFFFFFF, Ui.LINE, 18, this));
         input = new EditText(this);
         input.setHint("写点什么…");
@@ -310,6 +346,7 @@ public class ChatActivity extends Activity {
 
             @Override
             public void afterTextChanged(Editable s) {
+                sendState();
                 long now = System.currentTimeMillis();
                 if (s.length() > 0 && now - lastTypingSent > 1500) {
                     lastTypingSent = now;
@@ -319,17 +356,63 @@ public class ChatActivity extends Activity {
         });
         field.addView(input, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        barBottom.addView(field, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final LinearLayout.LayoutParams fieldLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        barBottom.addView(field, fieldLp);
 
-        // 发送键：42×42 圆角 15 品牌绿，图标是网页 .ic-arrow 那个上箭头
+        // 录音条（网页 #recBar：高 42 / 圆角 999 / 白底 / 描边 / 红点 + 波形 + 0:00,0）
+        recBar = Ui.row(this);
+        recBar.setGravity(Gravity.CENTER_VERTICAL);
+        recBar.setBackground(Ui.roundStroke(0xFFFFFFFF, Ui.LINE, 21, this));
+        recBar.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+        recDot = new View(this);
+        recDot.setBackground(Ui.round(0xFFE0483D, 4, this));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8));
+        dotLp.rightMargin = Ui.dp(this, 10);
+        recBar.addView(recDot, dotLp);
+        recWave = new RecWave(this);
+        recBar.addView(recWave, new LinearLayout.LayoutParams(0, Ui.dp(this, 36), 1f));
+        recTime = Ui.text(this, "0:00,0", 12.5f, Ui.SUB, Typeface.NORMAL);
+        recTime.setSingleLine(true);
+        recTime.setPadding(Ui.dp(this, 10), 0, 0, 0);
+        recBar.addView(recTime);
+        recBar.setVisibility(View.GONE);
+        barBottom.addView(recBar, new LinearLayout.LayoutParams(
+                0, Ui.dp(this, 42), 1f));
+
+        // 发送键：网页一个按钮装四个图标（mic / arrow / stop / spin），靠透明度与缩放切换
         sendBox = new FrameLayout(this);
-        sendBox.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 15, this));
-        sendBox.addView(Ui.icon(this, Ui.IC_SEND, 20, 0xFFFFFFFF),
-                new FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
+        sendBg = Ui.pressable(Ui.ACCENT, 0xFF24493C, 15, this);
+        sendBox.setBackground(sendBg);
+        micIcon = Ui.icon(this, Ui.IC_MIC, 18, 0xFFFFFFFF);
+        arrowIcon = Ui.icon(this, Ui.IC_SEND, 20, 0xFFFFFFFF);
+        stopIcon = Ui.icon(this, Ui.IC_STOP, 16, 0xFFFFFFFF);
+        spinIcon = Ui.icon(this, Ui.IC_SPIN, 18, 0xFFFFFFFF);
+        FrameLayout.LayoutParams ic = new FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER);
+        sendBox.addView(micIcon, ic);
+        sendBox.addView(arrowIcon, new FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
+        sendBox.addView(stopIcon, new FrameLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16), Gravity.CENTER));
+        sendBox.addView(spinIcon, new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER));
+        micIcon.setAlpha(0.85f);
+        arrowIcon.setAlpha(0f);
+        arrowIcon.setScaleX(0.5f);
+        arrowIcon.setScaleY(0.5f);
+        stopIcon.setAlpha(0f);
+        stopIcon.setScaleX(0.5f);
+        stopIcon.setScaleY(0.5f);
+        spinIcon.setAlpha(0f);
+        spinIcon.setScaleX(0.5f);
+        spinIcon.setScaleY(0.5f);
         sendBox.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                doSend();
+                if (asrBusy) return;
+                if (recording) {
+                    stopRec(false);
+                    return;
+                }
+                if (input.getText().toString().trim().length() > 0) doSend();
+                else startRec();
             }
         });
         LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
@@ -337,7 +420,352 @@ public class ChatActivity extends Activity {
         barBottom.addView(sendBox, sendLp);
         root.addView(barBottom);
 
+        // 顶部浮提示（网页 .asr-tip：深色胶囊，贴顶 14px，2s 后淡出）
+        asrTip = Ui.text(this, "", 12.5f, 0xFFFFFFFF, Typeface.NORMAL);
+        asrTip.setGravity(Gravity.CENTER);
+        asrTip.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+        asrTip.setBackground(Ui.round(0xF2182622, 21, this));
+        asrTip.setAlpha(0f);
+        asrTip.setVisibility(View.GONE);
+        FrameLayout.LayoutParams tipLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        tipLp.topMargin = Ui.dp(this, 14);
+        area.addView(asrTip, tipLp);
+
+        // 转写引擎的宿主（1dp 透明 WebView，不能 GONE，否则 JS 定时器全停）
+        asrHost = new FrameLayout(this);
+        root.addView(asrHost, new LinearLayout.LayoutParams(Ui.dp(this, 1), Ui.dp(this, 1)));
+
+        spin = android.animation.ObjectAnimator.ofFloat(spinIcon, "rotation", 0f, 360f);
+        spin.setDuration(900);
+        spin.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        spin.setInterpolator(new android.view.animation.LinearInterpolator());
+
+        sendState();
         setContentView(root);
+    }
+
+    // ---------------- 语音输入（录音 → 本地 whisper 转写）----------------
+
+    private void fade(View v, float a) {
+        if (v == null) return;
+        if (Math.abs(v.getAlpha() - a) < 0.01f) return;
+        v.animate().cancel();
+        v.animate().alpha(a)
+                .scaleX(a > 0.5f ? 1f : 0.5f)
+                .scaleY(a > 0.5f ? 1f : 0.5f)
+                .setDuration(190)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
+    }
+
+    /** 一个按钮四种状态：没字说话筒、有字说纸飞机、录音说停止、识别中转圈。 */
+    private void sendState() {
+        if (sendBox == null) return;
+        boolean hasText = input != null && input.getText().toString().trim().length() > 0;
+        fade(micIcon, (!recording && !asrBusy && !hasText) ? 0.85f : 0f);
+        fade(arrowIcon, (!recording && !asrBusy && hasText) ? 1f : 0f);
+        fade(stopIcon, (recording && !asrBusy) ? 1f : 0f);
+        fade(spinIcon, asrBusy ? 1f : 0f);
+        sendBox.setBackground(recording || asrBusy
+                ? Ui.pressable(0xFFC0453C, 0xFFA83A32, 15, this)
+                : sendBg);
+        if (spin != null) {
+            if (asrBusy) {
+                if (!spin.isStarted()) spin.start();
+            } else {
+                spin.cancel();
+                spinIcon.setRotation(0f);
+            }
+        }
+    }
+
+    private void blinkDot() {
+        if (recDot == null) return;
+        recDot.animate().alpha(recDot.getAlpha() > 0.5f ? 0.2f : 1f).setDuration(700)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        blinkDot();
+                    }
+                }).start();
+    }
+
+    private void tip(final String text, final int ms) {
+        if (asrTip == null) return;
+        asrTip.setText(text);
+        asrTip.setVisibility(View.VISIBLE);
+        asrTip.animate().cancel();
+        asrTip.animate().alpha(1f).setDuration(200).start();
+        if (tipTask != null) Ui.ui.removeCallbacks(tipTask);
+        tipTask = null;
+        if (ms > 0) {
+            tipTask = new Runnable() {
+                @Override
+                public void run() {
+                    asrTip.animate().alpha(0f).setDuration(200).withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (asrTip.getAlpha() < 0.05f) asrTip.setVisibility(View.GONE);
+                        }
+                    }).start();
+                }
+            };
+            Ui.ui.postDelayed(tipTask, ms);
+        }
+    }
+
+    private void startRec() {
+        if (recording || asrBusy) return;
+        if (!AsrVoice.granted(this)) {
+            AsrVoice.ask(this, 771);
+            return;
+        }
+        if (!AsrDownload.complete(this)) {
+            openModelSheet();
+            return;
+        }
+        enterRec();
+    }
+
+    private void enterRec() {
+        recording = true;
+        peaks.clear();
+        if (recWave != null) recWave.clear();
+        if (recTime != null) recTime.setText("0:00,0");
+        if (fieldBox != null) fieldBox.setVisibility(View.GONE);
+        if (input != null) {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+        }
+        if (recDel != null) recDel.setVisibility(View.VISIBLE);
+        if (recBar != null) recBar.setVisibility(View.VISIBLE);
+        if (recDot != null) {
+            recDot.animate().cancel();
+            recDot.setAlpha(1f);
+            blinkDot();
+        }
+        sendState();
+        // 录音的同时把引擎拉起来，两边并行，省掉录完再等模型的那几秒
+        if (asr == null) {
+            asr = new AsrEngine(this, asrListener);
+            asr.attach(asrHost);
+        }
+        voice.start(this, new AsrVoice.Callback() {
+            @Override
+            public void onTick(final long ms, final float peak) {
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (recTime != null) recTime.setText(fmtRec(ms));
+                        peaks.add(peak);
+                        while (peaks.size() > 800) peaks.remove(0);
+                        if (recWave != null) recWave.setData(peaks);
+                    }
+                });
+            }
+
+            @Override
+            public void onDone(final java.io.File wav, final long ms) {
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        leaveRecUi();
+                        if (wav == null) {
+                            tip("已取消", 1000);
+                            return;
+                        }
+                        if (ms < 900 || wav.length() < 3600) {
+                            tip("太短了，再说一次", 1400);
+                            return;
+                        }
+                        asrBusy = true;
+                        sendState();
+                        tip("正在识别…", 0);
+                        if (asr == null) {
+                            asr = new AsrEngine(ChatActivity.this, asrListener);
+                            asr.attach(asrHost);
+                        }
+                        asr.run(wav);
+                    }
+                });
+            }
+
+            @Override
+            public void onFail(final String msg) {
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        recording = false;
+                        leaveRecUi();
+                        tip(msg, 2000);
+                    }
+                });
+            }
+        });
+    }
+
+    private void stopRec(boolean cancel) {
+        if (!recording) return;
+        recording = false;
+        voice.stop(!cancel);
+        leaveRecUi();
+        tip(cancel ? "已取消" : "正在识别…", cancel ? 1000 : 0);
+    }
+
+    private void leaveRecUi() {
+        if (recDot != null) {
+            recDot.animate().cancel();
+            recDot.setAlpha(1f);
+        }
+        if (fieldBox != null) fieldBox.setVisibility(View.VISIBLE);
+        if (recDel != null) recDel.setVisibility(View.GONE);
+        if (recBar != null) recBar.setVisibility(View.GONE);
+        if (recWave != null) recWave.clear();
+        sendState();
+    }
+
+    private String fmtRec(long ms) {
+        long t = ms / 100;
+        long m = t / 600, sec = (t / 10) % 60, d = t % 10;
+        return m + ":" + (sec < 10 ? "0" + sec : String.valueOf(sec)) + "," + d;
+    }
+
+    private final AsrEngine.Listener asrListener = new AsrEngine.Listener() {
+        @Override
+        public void onState(String text) {
+            if (text != null && text.length() > 0 && !"语音已就绪".equals(text)) tip(text, 0);
+        }
+
+        @Override
+        public void onText(String text) {
+            asrBusy = false;
+            sendState();
+            if (text == null || text.trim().isEmpty()) {
+                tip("没听清，再说一次？", 1600);
+                return;
+            }
+            String old = input.getText().toString();
+            String merged = (old.trim().isEmpty() ? "" : old + " ") + text.trim();
+            input.setText(merged);
+            input.setSelection(merged.length());
+            tip("识别完成", 1100);
+        }
+
+        @Override
+        public void onError(String msg) {
+            asrBusy = false;
+            sendState();
+            tip("识别失败：" + msg, 3000);
+        }
+    };
+
+    /** 模型还没下到本机时的引导（网页是首次点话筒就边下边转，这里先问一句再下）。 */
+    private void openModelSheet() {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
+
+        TextView h = Ui.text(this, "语音模型还没下载", 17.5f, Ui.TEXT, Typeface.BOLD);
+        card.addView(h);
+        TextView body = Ui.text(this,
+                "转写是在这台手机上跑的（whisper-tiny · int8），音频不出设备。"
+                        + "先把 7 个模型文件（43.1 MB）下到本机，下完就能直接说话出字。",
+                13.5f, Ui.SUB, Typeface.NORMAL);
+        body.setLineSpacing(Ui.dp(this, 5), 1f);
+        body.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 14));
+        card.addView(body);
+
+        TextView go = Ui.text(this, "下载模型（43.1 MB）", 14.5f, 0xFFFFFFFF, Typeface.BOLD);
+        go.setGravity(Gravity.CENTER);
+        go.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        go.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 14, this));
+        go.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+                downloadModel();
+            }
+        });
+        card.addView(go);
+        TextView later = Ui.text(this, "以后再说", 13.5f, Ui.SUB, Typeface.NORMAL);
+        later.setGravity(Gravity.CENTER);
+        later.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+        later.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(later);
+        d.setContentView(card);
+        d.show();
+        if (d.getWindow() != null) {
+            d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            d.getWindow().setLayout(Ui.dp(this, 320), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void downloadModel() {
+        tip("开始下载语音模型…", 0);
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                final int[] lastPct = {-1};
+                try {
+                    AsrDownload.download(ChatActivity.this, new AsrDownload.Progress() {
+                        @Override
+                        public void onTick(long done, long total) {
+                            final int pct = (int) (done * 100 / Math.max(1, total));
+                            if (pct == lastPct[0]) return;
+                            lastPct[0] = pct;
+                            Ui.ui.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    tip("下载语音模型 " + pct + "%", 0);
+                                }
+                            });
+                        }
+                    });
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            tip("语音模型已就绪", 1400);
+                        }
+                    });
+                } catch (final Exception e) {
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            tip("下载失败：" + e.getMessage(), 3000);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] granted) {
+        super.onRequestPermissionsResult(req, perms, granted);
+        if (req == 771) {
+            if (granted.length > 0 && granted[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) startRec();
+            else tip("没有麦克风权限，说不了话", 1800);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        voice.stop(false);
+        if (asr != null) {
+            asr.destroy();
+            asr = null;
+        }
+        super.onDestroy();
     }
 
     // ---------------- WebSocket ----------------

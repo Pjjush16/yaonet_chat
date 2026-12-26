@@ -331,6 +331,7 @@ final class Ui {
     static final int IC_ADD = 1, IC_CHAT = 2, IC_PEOPLE = 3, IC_ME = 4, IC_BACK = 5, IC_LOCK = 6;
     static final int IC_USER = 7, IC_PHONE = 8, IC_KEY = 9, IC_SAVE = 10, IC_REFRESH = 11;
     static final int IC_QR = 12, IC_CLOUD = 13, IC_SEND = 14, IC_DOWN = 15, IC_CHECK = 16;
+    static final int IC_MIC = 17, IC_STOP = 18, IC_TRASH = 19, IC_SPIN = 20;
 
     /** 线性图标（对应网页里的 24×24 stroke=1.9~2.2 那批 svg），纯 Path 手绘，不引资源。 */
     static final class Icon extends View {
@@ -499,6 +500,45 @@ final class Ui {
                 p.setStrokeWidth(w * 2.6f);
                 canvas.drawLine(5 * w, 12.5f * w, 9.8f * w, 17.2f * w, p);
                 canvas.drawLine(9.8f * w, 17.2f * w, 19 * w, 7.4f * w, p);
+                p.setStrokeWidth(w * 2f);
+                return;
+            }
+            if (type == IC_MIC) {                     // web .ic-mic（18×18 / 线宽 2）
+                p.setStyle(Paint.Style.STROKE);
+                r.set(8.5f * w, 2.3f * w, 15.5f * w, 13.9f * w);
+                canvas.drawRoundRect(r, 3.5f * w, 3.5f * w, p);
+                r.set(5.9f * w, 5.3f * w, 18.1f * w, 17.5f * w);
+                canvas.drawArc(r, 180, 180, false, p);
+                canvas.drawLine(12 * w, 17.2f * w, 12 * w, 20.6f * w, p);
+                return;
+            }
+            if (type == IC_STOP) {                    // web .ic-stop（实心方块 12×12 r2.5）
+                p.setStyle(Paint.Style.FILL);
+                r.set(6 * w, 6 * w, 18 * w, 18 * w);
+                canvas.drawRoundRect(r, 2.5f * w, 2.5f * w, p);
+                return;
+            }
+            if (type == IC_TRASH) {                   // web #recDel 的垃圾桶
+                p.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(4 * w, 7 * w, 20 * w, 7 * w, p);
+                canvas.drawLine(9.5f * w, 7 * w, 9.5f * w, 5.4f * w, p);
+                canvas.drawLine(9.5f * w, 5.4f * w, 14.5f * w, 5.4f * w, p);
+                canvas.drawLine(14.5f * w, 5.4f * w, 14.5f * w, 7 * w, p);
+                path.reset();
+                path.moveTo(6.5f * w, 7 * w);
+                path.lineTo(7.3f * w, 19.1f * w);
+                path.lineTo(16.7f * w, 19.1f * w);
+                path.lineTo(17.5f * w, 7 * w);
+                canvas.drawPath(path, p);
+                canvas.drawLine(10.2f * w, 11 * w, 10.2f * w, 16.6f * w, p);
+                canvas.drawLine(13.8f * w, 11 * w, 13.8f * w, 16.6f * w, p);
+                return;
+            }
+            if (type == IC_SPIN) {                    // web .ic-spin（3/4 圆，外层自己转）
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(w * 2.4f);
+                r.set(3 * w, 3 * w, 21 * w, 21 * w);
+                canvas.drawArc(r, -90, 270, false, p);
                 p.setStrokeWidth(w * 2f);
                 return;
             }

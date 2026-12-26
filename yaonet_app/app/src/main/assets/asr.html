@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>asr</title>
+<style>html,body{margin:0;background:#fff;font:13px/1.5 system-ui,-apple-system,"PingFang SC",sans-serif;color:#1d2a24}</style>
+</head>
+<body>
+<div id="log">语音引擎待命</div>
+<script type="module">
+// 与网页版同一套推理代码：transformers.min.js + onnxruntime-web(int8 whisper-tiny)，
+// 全部走本机（/lib 来自 APK assets，/models 来自 files/asr 已下载文件），音频不出设备。
+const B = window.AndroidASR;
+function post(a, b) { try { B.event(a, String(b == null ? '' : b)); } catch (e) {} }
+function log(t) { const el = document.getElementById('log'); if (el) el.textContent = t; post('state', t); }
+
+function pcm16(ab) {
+  const dv = new DataView(ab);
+  if (dv.byteLength < 44) throw new Error('音频文件太短');
+  let off = 12;
+  while (off + 8 <= dv.byteLength) {
+    const id = String.fromCharCode(dv.getUint8(off), dv.getUint8(off + 1), dv.getUint8(off + 2), dv.getUint8(off + 3));
+    const sz = dv.getUint32(off + 4, true);
+    if (id === 'data') {
+      const n = Math.floor(sz / 2);
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) out[i] = dv.getInt16(off + 8 + i * 2, true) / 32768;
+      return out;
+    }
+    off += 8 + sz + (sz & 1);
+  }
+  throw new Error('WAV 里找不到 data 段');
+}
+
+let ASR = null, LOADING = null;
+async function load() {
+  if (ASR) return ASR;
+  if (LOADING) return LOADING;
+  LOADING = (async () => {
+    log('正在准备语音模型…');
+    const mod = await import('/lib/transformers.min.js');
+    const { pipeline, env } = mod;
+    env.allowRemoteModels = false;
+    env.allowLocalModels = true;
+    env.localModelPath = '/models/';
+    env.backends.onnx.wasm.wasmPaths = '/lib/';
+    env.backends.onnx.wasm.numThreads = 1;
+    const asr = await pipeline('automatic-speech-recognition', 'whisper-tiny', {
+      dtype: { encoder_model: 'int8', decoder_model_merged: 'int8' },
+      device: 'wasm',
+    });
+    ASR = asr;
+    log('语音已就绪');
+    return asr;
+  })();
+  try { return await LOADING; } catch (e) { LOADING = null; throw e; }
+}
+
+window.__warm = async function () {
+  try { await load(); post('warm', 'ok'); } catch (e) { post('error', 'warm:' + ((e && e.message) || e)); }
+};
+
+window.__run = async function (path) {
+  try {
+    const asr = await load();
+    log('正在识别…');
+    const ab = await (await fetch(path)).arrayBuffer();
+    const pcm = pcm16(ab);
+    if (pcm.length < 4000) { post('text', ''); post('state', '太短了，再说一次'); return; }
+    const res = await asr(pcm, { language: 'zh', task: 'transcribe', prompt: '以下是普通话的句子，使用简体中文和标点。' });
+    const text = ((res && res.text) || '').trim();
+    post('text', text);
+    log(text ? '识别完成' : '没听清');
+  } catch (e) {
+    post('error', (e && e.message) ? e.message : String(e));
+  }
+};
+
+post('ready', '1');
+</script>
+</body>
+</html>
