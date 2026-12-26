@@ -1026,7 +1026,7 @@ public class ChatActivity extends Activity {
         card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
         card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
 
-        TextView h = Ui.text(this, title == null ? "群详情" : title.getText().toString(), 17.5f, Ui.TEXT, Typeface.BOLD);
+        TextView h = Ui.text(this, title == null || title.isEmpty() ? "群详情" : title, 17.5f, Ui.TEXT, Typeface.BOLD);
         h.setLetterSpacing(-0.01f);
         h.setSingleLine(true);
         h.setEllipsize(TextUtils.TruncateAt.END);
