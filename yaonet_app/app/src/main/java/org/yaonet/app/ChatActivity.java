@@ -81,6 +81,7 @@ public class ChatActivity extends Activity {
     private boolean polling = true;
     private boolean loading = false;
     private boolean online = false;
+    private int onlineCount = 0;
     private int memberCount = 0;
 
     private Ws ws;
@@ -838,6 +839,7 @@ public class ChatActivity extends Activity {
             });
         } else if ("presence".equals(type)) {
             List<Object> list = Json.arr(ev.get("online"));
+            onlineCount = list.size();
             boolean other = false;
             for (Object o : list) {
                 if (!String.valueOf(o).equals(session.userId)) other = true;
@@ -896,6 +898,7 @@ public class ChatActivity extends Activity {
                 if (!String.valueOf(o).equals(session.userId)) other = true;
             }
             online = other;
+            onlineCount = on.size();
             if (api != null) {
                 try {
                     memberCount = api.members(convId).size();
@@ -916,8 +919,10 @@ public class ChatActivity extends Activity {
     private void paintSub() {
         if (statusLabel == null) return;
         if (memberCount > 2) {
-            statusDot.setVisibility(online ? View.VISIBLE : View.GONE);
-            statusLabel.setText(memberCount + " 人 · " + (online ? "有人在线" : "无人在线") + " · 端到端加密");
+            // 网页：`N 人 · M 人在线 · 端到端加密`，只有真的有人在线才带绿点
+            statusDot.setVisibility(onlineCount > 0 ? View.VISIBLE : View.GONE);
+            statusDot.setBackground(dotDrawable(Ui.ONLINE));
+            statusLabel.setText(memberCount + " 人 · " + onlineCount + " 人在线 · 端到端加密");
         } else {
             statusDot.setVisibility(View.VISIBLE);
             statusDot.setBackground(dotDrawable(online ? Ui.ONLINE : Ui.OFFLINE));

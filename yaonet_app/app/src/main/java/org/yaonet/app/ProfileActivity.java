@@ -61,6 +61,8 @@ public class ProfileActivity extends Activity {
         load();
     }
 
+    private TextView nickCount, bioCount;
+
     private void build() {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.CARD);
@@ -141,19 +143,40 @@ public class ProfileActivity extends Activity {
             @Override
             public void afterTextChanged(Editable s) {
                 av.setName(s.toString().trim().isEmpty() ? name : s.toString().trim());
+                if (nickCount != null) nickCount.setText(s.length() + "/24");
             }
         });
         root.addView(nick);
+        nickCount = Ui.text(this, "0/24", 11.5f, Ui.SUB, Typeface.NORMAL);
+        nickCount.setGravity(Gravity.END);
+        nickCount.setPadding(0, Ui.dp(this, 4), Ui.dp(this, 20), 0);
+        root.addView(nickCount);
 
         // 签名
         root.addView(label("签名"));
         bio = field("一句话，最多 80 字", 80);
-        root.addView(bio);
+        bio.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
 
-        TextView note = Ui.text(this, "头像会在本机裁成方形、压到 200 KB 以内才上传。",
-                11.5f, Ui.SUB, Typeface.NORMAL);
-        note.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), 0);
-        root.addView(note);
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (bioCount != null) bioCount.setText(s.length() + "/80");
+            }
+        });
+        root.addView(bio);
+        bioCount = Ui.text(this, "0/80", 11.5f, Ui.SUB, Typeface.NORMAL);
+        bioCount.setGravity(Gravity.END);
+        bioCount.setPadding(0, Ui.dp(this, 4), Ui.dp(this, 20), 0);
+        root.addView(bioCount);
+
+        // 网页没有这条说明，压图规则写在头像下面的 pf-tip 上；这里留白给底部按钮呼吸
+        root.addView(Ui.space(this, 10));
 
         setContentView(root);
     }

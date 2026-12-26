@@ -11,7 +11,7 @@ android {
         applicationId 'org.yaonet.chat'
         minSdk 24
         targetSdk 33
-        versionCode 4940
+        versionCode 4941
         versionName '0.9.0-yaonet'
     }
 

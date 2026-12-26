@@ -386,23 +386,54 @@ public class MainActivity extends Activity {
         meBody.addView(g2);
         loadBackupState(rkVal);
 
-        // ---- 下载中心 ----
+        // ---- 下载中心（网页三条：语音识别资源 / 进度条 / 提前下载）----
         meBody.addView(sectionLabel("下载中心"));
         LinearLayout gDl = groupBox();
         final long dlLocal = AsrDownload.localBytes(this);
         final long dlTotal = AsrDownload.total();
-        String dlRight = dlLocal >= dlTotal ? "已下载 " + AsrDownload.human(dlLocal)
-                : (dlLocal > 0 ? AsrDownload.human(dlLocal) + " / " + AsrDownload.human(dlTotal) : "未下载");
+        String dlRight = dlLocal >= dlTotal ? "已下载 " + AsrDownload.human(dlTotal)
+                : (dlLocal > 0 ? AsrDownload.human(dlLocal) + " / " + AsrDownload.human(dlTotal)
+                : "未下载 · 共 " + AsrDownload.human(dlTotal));
         LinearLayout dlRow = meRow3(Ui.IC_CLOUD, "语音识别资源",
-                "whisper-tiny · 约 " + AsrDownload.human(dlTotal), dlRight, Ui.TEXT,
+                "whisper-tiny · 本机转写 · 约 " + AsrDownload.human(dlTotal), dlRight, Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         openDownloadSheet();
                     }
                 });
+        dlStateVal = rightOf(dlRow);
         gDl.addView(dlRow);
+
+        // 进度条（网页 #dlTrackRow：默认隐藏，只有下过/在下的才出现）
+        LinearLayout track = Ui.row(this);
+        track.setPadding(Ui.dp(this, 14), Ui.dp(this, 2), Ui.dp(this, 14), Ui.dp(this, 10));
+        dlMeBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        dlMeBar.setMax(1000);
+        android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{
+                        Ui.round(0xFFECEAEF, 3, this), Ui.round(Ui.ACCENT, 3, this)});
+        ld.setId(0, android.R.id.background);
+        ld.setId(1, android.R.id.progress);
+        dlMeBar.setProgressDrawable(ld);
+        track.addView(dlMeBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 6)));
+        dlTrackRow = track;
+        gDl.addView(track);
+
+        gDl.addView(Ui.hLine(this));
+        LinearLayout dlRun = meRow3(Ui.IC_SAVE, "提前下载", null,
+                dlLocal >= dlTotal ? "重新下载" : "开始", Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startDlInline();
+                    }
+                });
+        dlHintVal = rightOf(dlRun);
+        gDl.addView(dlRun);
         meBody.addView(gDl);
+        paintMeDownload();
 
         // ---- 登录设备 ----
         meBody.addView(sectionLabel("登录设备"));
@@ -466,15 +497,15 @@ public class MainActivity extends Activity {
         if (pairVal != null) pairVal.setTextColor(Ui.ACCENT);
         g4.addView(pairRow);
         g4.addView(Ui.hLine(this));
-        g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把", Ui.TEXT, null));
+        g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把密钥", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_CLOUD, "服务器", null, "chat.yaonet.de5.net", Ui.TEXT, null));
         meBody.addView(g4);
 
         // ---- 退出登录 ----
-        TextView out = Ui.text(this, "退出登录", 15, 0xFFB4453C, Typeface.BOLD);
+        TextView out = Ui.text(this, "退出登录", 15, Ui.TEXT, Typeface.BOLD);
         out.setGravity(Gravity.CENTER);
-        out.setBackground(Ui.pressable(Ui.FIELD, 0xFFE7E4DE, 16, this));
+        out.setBackground(Ui.pressable(0xFFF4F2EE, 0xFFE7E4DE, 16, this));
         out.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14));
         out.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -498,7 +529,12 @@ public class MainActivity extends Activity {
         olp.topMargin = Ui.dp(this, 22);
         meBody.addView(out, olp);
 
-        TextView ver = Ui.text(this, "YAONET Chat 0.7.2 · 端到端加密", 12, Ui.SUB, Typeface.NORMAL);
+        String vname = "";
+        try {
+            vname = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        TextView ver = Ui.text(this, "YAONET Chat " + vname + " · 端到端加密", 12, Ui.SUB, Typeface.NORMAL);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
         meBody.addView(ver);
@@ -530,7 +566,8 @@ public class MainActivity extends Activity {
                     public void run() {
                         if (v == null) return;
                         if (i2 != null) {
-                            v.setText("已设置 · " + Ui.date(Json.num(i2.get("updated_at"), 0)));
+                            // 网页 #rkState：有备份时看的是「能不能自动续」，不是日期
+                            v.setText(MASTER_SECRET != null ? "已设置 · 本次会话自动续" : "已设置 · 需手动更新");
                         } else if (e2 != null) {
                             v.setText("读取失败");
                         } else {
@@ -1324,8 +1361,90 @@ public class MainActivity extends Activity {
     // ---------------- 下载中心（网页 dlInfo / renderDlState 的安卓等价物） ----------------
 
     private boolean dlBusy = false;
+    private TextView dlStateVal, dlHintVal;
+    private View dlTrackRow;
+    private android.widget.ProgressBar dlMeBar;
+    private long dlLastPaint = 0;
     private android.widget.ProgressBar dlPb;
     private TextView dlSt, dlBtn;
+
+    /** 网页「提前下载」的等价物：就地下，进度直接长在我页那条进度条上。 */
+    private void startDlInline() {
+        if (dlBusy) return;
+        if (AsrDownload.complete(this)) {
+            toast("语音模型已经在本机了");
+            return;
+        }
+        dlBusy = true;
+        if (dlTrackRow != null) dlTrackRow.setVisibility(View.VISIBLE);
+        if (dlHintVal != null) dlHintVal.setText("下载中…");
+        toast("开始下载语音模型…");
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    AsrDownload.download(MainActivity.this, new AsrDownload.Progress() {
+                        @Override
+                        public void onTick(long done, long total) {
+                            long now = System.currentTimeMillis();
+                            if (now - dlLastPaint < 160 && done < total) return;
+                            dlLastPaint = now;
+                            final int p = total <= 0 ? 0 : (int) (done * 1000L / total);
+                            Ui.ui.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (dlMeBar != null) dlMeBar.setProgress(p);
+                                    if (dlStateVal != null) {
+                                        dlStateVal.setText(AsrDownload.human(AsrDownload.localBytes(MainActivity.this))
+                                                + " / " + AsrDownload.human(AsrDownload.total()));
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            dlBusy = false;
+                            toast("模型下好了，聊天页可以直接说话出字");
+                            loadMe();
+                        }
+                    });
+                } catch (final Exception e) {
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            dlBusy = false;
+                            toast("下载失败：" + e.getMessage());
+                            loadMe();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /** 我页下载中心三行的实时状态。 */
+    private void paintMeDownload() {
+        if (dlStateVal == null) return;
+        long total = AsrDownload.total();
+        long have = AsrDownload.localBytes(this);
+        boolean done = total > 0 && have >= total;
+        dlStateVal.setText(dlBusy ? "下载中…"
+                : (done ? "已下载 " + AsrDownload.human(total)
+                : (have > 0 ? AsrDownload.human(have) + " / " + AsrDownload.human(total)
+                : "未下载 · 共 " + AsrDownload.human(total))));
+        if (dlStateVal != null) dlStateVal.setTextColor(Ui.SUB);
+        if (dlHintVal != null) {
+            dlHintVal.setTextColor(Ui.ACCENT);
+            dlHintVal.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            if (!dlBusy) dlHintVal.setText(done ? "重新下载" : "开始");
+        }
+        if (dlTrackRow != null) {
+            dlTrackRow.setVisibility(dlBusy || (have > 0 && !done) ? View.VISIBLE : View.GONE);
+        }
+        if (dlMeBar != null) dlMeBar.setProgress(total <= 0 ? 0 : (int) (have * 1000L / total));
+    }
 
     private void openDownloadSheet() {
         final android.app.Dialog d = new android.app.Dialog(this);
@@ -1339,7 +1458,7 @@ public class MainActivity extends Activity {
         card.addView(t);
         TextView note = Ui.text(this,
                 "whisper-tiny 那 7 个文件，共 " + AsrDownload.human(AsrDownload.total())
-                        + "。下完存在本机，不占流量也能校验。转写引擎这一版还没接进来。",
+                        + "。下完存在本机，之后说话出字全在本机算，音频不出设备。",
                 12.5f, Ui.SUB, Typeface.NORMAL);
         note.setLineSpacing(Ui.dp(this, 3), 1.12f);
         note.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 14));
@@ -1926,8 +2045,17 @@ public class MainActivity extends Activity {
                     String preview = null;
                     String realHead = rawTitle;
                     try {
-                        List<Object> members = api.members(convId);
-                        if (realHead.isEmpty()) realHead = head;
+                        if (realHead.isEmpty()) {
+                            List<Object> members = api.members(convId);
+                            for (Object mo : members) {
+                                Map<String, Object> mm = ImApi.asMap(mo);
+                                String mid = Json.str(mm.get("id"), "");
+                                if (mid.isEmpty() || mid.equals(session.userId)) continue;
+                                String nn = Json.str(mm.get("nickname"), "");
+                                realHead = nn.isEmpty() ? Json.str(mm.get("username"), "") : nn;
+                                if (!realHead.isEmpty()) break;
+                            }
+                        }
                         if (body != null && iv != null && epoch > 0) {
                             if (api.ensureConvKeyRo(convId, epoch) != null) {
                                 preview = api.decryptText(convId, epoch, body, iv);
