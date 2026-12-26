@@ -6,6 +6,20 @@
     <!-- 语音输入：本地录音 + 本地 whisper 转写，音频不出设备 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Android 11+ 要查「谁支持 Custom Tabs」，得先把这条 action 声明可见，
+         否则 queryIntentServices 永远返回空，只能退回普通标签页。 -->
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <!-- 顺便让「有没有浏览器」这件事可查 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:name="org.yaonet.app.YaonetApp"
         android:allowBackup="false"

@@ -98,7 +98,7 @@ public class LoginActivity extends Activity {
 
         root.addView(Ui.space(this, Ui.dp(this, 18)));
 
-        hint = Ui.text(this, "会跳到系统浏览器授权，App 不接触你的密码", 12.5f, Ui.SUB, Typeface.NORMAL);
+        hint = Ui.text(this, "在浏览器里授权，App 不接触你的密码", 12.5f, Ui.SUB, Typeface.NORMAL);
         hint.setGravity(Gravity.CENTER);
         root.addView(hint);
 
@@ -114,11 +114,14 @@ public class LoginActivity extends Activity {
             prefs.edit().putString("verifier", verifier).putString("state", state)
                     .putLong("at", System.currentTimeMillis()).apply();
 
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(
+            // 走 Custom Tabs：浏览器把授权页当作「叠在 App 上的一层窗口」打开，
+            // 按返回就回 App，不在浏览器里留标签页。没有支持的浏览器时自动退回普通打开。
+            boolean window = WebAuth.open(this, Uri.parse(
                     OneAuth.buildAuthorizeUrl(REDIRECT, state, challenge)));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-            if (hint != null) hint.setText("已打开浏览器，授权完会自动跳回来");
+            if (hint != null) {
+                hint.setText(window ? "浏览器窗口已打开，授权完会自动跳回来"
+                        : "已用默认浏览器打开，授权完会自动跳回来");
+            }
         } catch (Exception e) {
             Toast.makeText(this, "打不开登录页：" + e, Toast.LENGTH_LONG).show();
         }
