@@ -77,6 +77,18 @@ window.__run = async function (path) {
   }
 };
 
+// WebView 太旧时，模块里的新语法会让整段脚本解析失败，连下面的 post('ready') 都跑不到。
+// 那时只有 window.onerror 能说话，所以把 UA 一并带回 Java，方便判断到底是哪个版本。
+window.addEventListener('error', function (ev) {
+  var d = (ev && (ev.filename || '')) + ':' + (ev && ev.lineno || 0);
+  post('error', 'JS 语法/运行错误：' + (ev && ev.message || '') +
+    (d ? '（' + d + '）' : '') + '｜UA ' + navigator.userAgent);
+});
+window.addEventListener('unhandledrejection', function (ev) {
+  var r = ev && ev.reason;
+  post('error', 'Promise 失败：' + ((r && r.message) || r) + '｜UA ' + navigator.userAgent);
+});
+
 post('ready', '1');
 </script>
 </body>

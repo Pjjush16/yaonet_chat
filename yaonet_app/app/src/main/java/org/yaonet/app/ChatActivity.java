@@ -104,6 +104,7 @@ public class ChatActivity extends Activity {
     private final List<Float> peaks = new ArrayList<>();
     private boolean recording = false;
     private boolean asrBusy = false;
+    private boolean asrTried = false;   // 用户点过话筒，失败才值得弹层
     private FrameLayout asrHost;
     private android.graphics.drawable.StateListDrawable sendBg;
     private Runnable tipTask;
@@ -589,6 +590,7 @@ public class ChatActivity extends Activity {
                             asr = new AsrEngine(ChatActivity.this, asrListener);
                             asr.attach(asrHost);
                         }
+                        asrTried = true;
                         asr.run(wav);
                     }
                 });
@@ -659,9 +661,85 @@ public class ChatActivity extends Activity {
         public void onError(String msg) {
             asrBusy = false;
             sendState();
-            tip("识别失败：" + msg, 3000);
+            final String m = msg == null ? "未知错误" : msg;
+            boolean engine = m.contains("Unexpected token") || m.contains("SyntaxError")
+                    || m.contains("语法") || m.contains("is not a function")
+                    || m.contains("Failed to fetch") || m.contains("import")
+                    || m.contains("WebView");
+            if (engine && asrTried) {
+                tip("语音引擎没跑起来", 1500);
+                showAsrErrorSheet(m);
+            } else if (engine) {
+                // 只是后台预热失败，别在用户没打算说话时弹层
+                tip("本地语音暂不可用，点话筒看原因", 2200);
+            } else {
+                tip("识别失败：" + (m.length() > 46 ? m.substring(0, 46) + "…" : m), 3000);
+            }
         }
     };
+
+    /**
+     * 本地语音起不来时，把真正原因摆出来：一句 "Unexpected token '='" 谁都看不懂，
+     * 而它九成是系统 WebView 太旧（网页那套 transformers.js 用了新语法）。
+     */
+    private void showAsrErrorSheet(String raw) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 14));
+
+        TextView h = Ui.text(this, "本地语音引擎没能启动", 17.5f, Ui.TEXT, Ui.W800);
+        card.addView(h);
+
+        String why = asr == null ? "" : asr.blocker();
+        String body;
+        if (why != null) {
+            body = why;
+        } else {
+            body = "转写是在这台手机上跑的（whisper-tiny），没有上传音频。启动失败最常见的两个原因："
+                    + "\n\n① 系统 WebView 版本太旧，跑不动网页那套推理库 —— 去应用商店更新「Android System WebView」或 Chrome，"
+                    + "然后重开 App；"
+                    + "\n\n② 模型文件不完整 —— 到「我 · 下载中心 · 语音识别资源」看一眼逐文件状态，缺的补下。";
+        }
+        TextView b = Ui.text(this, body, 13, Ui.SUB, Ui.W400);
+        b.setLineSpacing(Ui.dp(this, 4), 1.12f);
+        b.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 10));
+        card.addView(b);
+
+        TextView rawTv = Ui.text(this, raw, 10.5f, Ui.SUB, Ui.W400);
+        rawTv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        rawTv.setLineSpacing(Ui.dp(this, 2), 1.08f);
+        rawTv.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
+        rawTv.setBackground(Ui.round(Ui.FIELD, 12, this));
+        card.addView(rawTv);
+
+        TextView ok = Ui.text(this, "知道了", 15, 0xFFFFFFFF, Ui.W700);
+        ok.setGravity(Gravity.CENTER);
+        ok.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+        ok.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        olp.topMargin = Ui.dp(this, 12);
+        ok.setLayoutParams(olp);
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(ok);
+
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.92f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.setCanceledOnTouchOutside(true);
+        d.show();
+    }
 
     /** 模型还没下到本机时的引导（网页是首次点话筒就边下边转，这里先问一句再下）。 */
     private void openModelSheet() {

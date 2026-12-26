@@ -3,9 +3,11 @@ package org.yaonet.app;
 import android.app.Activity;
 import android.net.Uri;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -41,6 +43,7 @@ public final class AsrEngine {
     private WebView web;
     private boolean loaded;
     private String pending;
+    private int webMajor = -1;      // 系统 WebView 的 Chrome 主版本号
 
     public AsrEngine(Activity a, Listener l) {
         this.act = a;
@@ -60,6 +63,22 @@ public final class AsrEngine {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         web.addJavascriptInterface(new Bridge(), "AndroidASR");
+        // 页面里的语法错误只有 console 会告诉我们「哪个文件第几行」，不接这个就只剩一句
+        // 没头没脑的 "Unexpected token '='"
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage cm) {
+                String m = cm.message() == null ? "" : cm.message();
+                String src = cm.sourceId() == null ? "" : cm.sourceId();
+                if (m.contains("Uncaught") || m.toLowerCase().contains("error")
+                        || m.contains("SyntaxError")) {
+                    String tail = src.isEmpty() ? "" : "（" + src.substring(src.lastIndexOf('/') + 1)
+                            + ":" + cm.lineNumber() + "）";
+                    listener.onError(m + tail);
+                }
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
@@ -89,6 +108,7 @@ public final class AsrEngine {
             @Override
             public void onPageFinished(WebView v, String url) {
                 loaded = true;
+                detectWebView();
                 if (pending != null) {
                     String p = pending;
                     pending = null;
@@ -102,15 +122,50 @@ public final class AsrEngine {
         web.loadUrl(ORIGIN + "/asr.html");
     }
 
+    /** 网页那套 transformers.js v3 用了 ??= / class fields 一类语法，老 WebView 直接语法错。 */
+    private static final int MIN_CHROME = 100;
+
+    private void detectWebView() {
+        try {
+            String ua = WebSettings.getDefaultUserAgent(act);
+            int i = ua.indexOf("Chrome/");
+            if (i > 0) {
+                int j = i + 7;
+                int k = j;
+                while (k < ua.length() && Character.isDigit(ua.charAt(k))) k++;
+                if (k > j) webMajor = Integer.parseInt(ua.substring(j, k));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 返回 null 表示能用，否则是给用户看的原因。 */
+    public String blocker() {
+        if (webMajor > 0 && webMajor < MIN_CHROME) {
+            return "系统 WebView 版本太旧（Chrome " + webMajor + "），本地转写要 "
+                    + MIN_CHROME + " 以上。去应用商店更新「Android System WebView」（或 Chrome），"
+                    + "更新后重开这个页面再试。";
+        }
+        return null;
+    }
+
     /** 预热：页面一加载完就把模型读进内存，用户点话筒时不用再等。 */
     public void warm() {
         if (web == null) return;
+        if (blocker() != null) {
+            listener.onError(blocker());
+            return;
+        }
         post("__warm()");
     }
 
     public void run(File wav) {
         if (web == null) {
             listener.onError("语音引擎还没准备好");
+            return;
+        }
+        if (blocker() != null) {
+            listener.onError(blocker());
             return;
         }
         String url = ORIGIN + "/rec.wav?t=" + wav.length();

@@ -145,7 +145,18 @@ final class Ui {
         }
     }
 
+    /**
+     * 服务端不同接口给的量级不一样：messages.created_at 是毫秒，会话列表的 last_at 是秒。
+     * 以前一律当秒用，毫秒值再乘 1000 就溢出成 11/19、4/13 这种鬼日期。
+     * 这里统一归一化：>1e11 视为毫秒（1e11 秒 = 5138 年，1e11 毫秒 = 1973 年，不会误伤）。
+     */
+    static long secOf(long v) {
+        if (v <= 0) return 0;
+        return v > 100000000000L ? v / 1000 : v;
+    }
+
     static String hhmm(long sec) {
+        sec = secOf(sec);
         if (sec <= 0) return "";
         long now = System.currentTimeMillis() / 1000;
         SimpleDateFormat f = new SimpleDateFormat(
@@ -155,8 +166,9 @@ final class Ui {
 
     /** 毫秒时间戳 → 2026/12/26（设备列表那类「创建日期」用）。 */
     static String date(long ms) {
-        if (ms <= 0) return "";
-        return new SimpleDateFormat("yyyy/MM/dd", Locale.CHINA).format(new Date(ms));
+        long v = secOf(ms);
+        if (v <= 0) return "";
+        return new SimpleDateFormat("yyyy/MM/dd", Locale.CHINA).format(new Date(v * 1000));
     }
 
     static int unreadColor() {
@@ -433,6 +445,7 @@ final class Ui {
 
     /** 网页 dayLabel()：今天 / 昨天 / M月D日 —— 日期分隔条用的就是这个，不是时刻。 */
     static String dateCn(long sec) {
+        sec = secOf(sec);
         if (sec <= 0) return "";
         java.util.Calendar d = java.util.Calendar.getInstance();
         d.setTimeInMillis(sec * 1000);
@@ -455,6 +468,7 @@ final class Ui {
 
     /** 网页 fmtListTime()：今天给时刻，昨天给「昨天」，更早给 M/D。 */
     static String listTime(long sec) {
+        sec = secOf(sec);
         if (sec <= 0) return "";
         String cn = dateCn(sec);
         if ("今天".equals(cn)) return new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(sec * 1000));
@@ -466,6 +480,7 @@ final class Ui {
 
     /** 网页 fmtTime()：今天 HH:mm，跨天 M/D HH:mm（气泡右下角那个时间）。 */
     static String stamp(long sec) {
+        sec = secOf(sec);
         if (sec <= 0) return "";
         if ("今天".equals(dateCn(sec))) return new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(sec * 1000));
         return listTime(sec) + " " + new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(sec * 1000));
@@ -473,6 +488,7 @@ final class Ui {
 
     /** 长按菜单里那条「第 N 条 · 2026/12/26 17:20:31」。 */
     static String fullStamp(long sec) {
+        sec = secOf(sec);
         if (sec <= 0) return "";
         return new SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.CHINA).format(new Date(sec * 1000));
     }
