@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'org.yaonet.chat'
+    compileSdk 33
+    buildToolsVersion '33.0.0'
+
+    defaultConfig {
+        applicationId 'org.yaonet.chat'
+        minSdk 24
+        targetSdk 33
+        versionCode 4930
+        versionName '0.3.0-yaonet'
+    }
+
+    // 和 ONE 里登记的那把一致：CI 把 keystore 从 secrets 还原成文件再走环境变量。
+    signingConfigs {
+        yaonet {
+            def ks = System.getenv("YAONET_KEYSTORE_FILE")
+            if (ks != null && !ks.isEmpty()) {
+                storeFile file(ks)
+                storePassword System.getenv("YAONET_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("YAONET_KEY_ALIAS") ?: "yaonet"
+                keyPassword(System.getenv("YAONET_KEY_PASSWORD") ?: System.getenv("YAONET_KEYSTORE_PASSWORD"))
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.yaonet
+        }
+        debug {
+            if (System.getenv("YAONET_KEYSTORE_FILE") != null) {
+                signingConfig signingConfigs.yaonet
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lintOptions {
+        abortOnError false
+    }
+}
+
+// 没有任何第三方依赖：纯 framework，构建只要几十秒
+dependencies {
+}
