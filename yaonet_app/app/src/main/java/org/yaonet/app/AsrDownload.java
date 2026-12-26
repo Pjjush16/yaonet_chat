@@ -9,31 +9,46 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * 网页「下载中心」的安卓等价物：把 whisper-tiny 那 7 个文件真下到本机（files/asr/），
+ * 网页「下载中心」的安卓等价物：把原生转写要用的两个文件真下到本机（files/asr/），
  * 逐个校验字节数。
  *
  * 跟网页的一处不同：decoder 那个 30 MB 在服务器上是两个 <25MiB 分片，Worker 在
- * /models/whisper-tiny/onnx/decoder_model_merged_int8.onnx 上流式拼回一个完整文件，
+ * /models/paraformer/model.int8.onnx 上流式拼回（Worker 端四片拼一片），
  * 所以这里按普通文件下就行，客户端不用懂分片。
  */
 public final class AsrDownload {
 
     static final String BASE = "https://chat.yaonet.de5.net";
 
-    /** 与 web/index.html 的 DL_FILES 一一对应，顺序、字节数都照抄。 */
+    /**
+     * 原生转写只需要两个文件：paraformer-zh-small 的 int8 模型 + 词表。
+     * 以前那七个 whisper/transformers.js 文件是给 WebView 里那套 onnxruntime-web 用的，
+     * 那条路已经整个删掉了（系统 WebView 83 跑不动），这里不再下载它们。
+     */
     static final String[] PATHS = {
-            "/models/whisper-tiny/config.json",
-            "/models/whisper-tiny/preprocessor_config.json",
-            "/models/whisper-tiny/generation_config.json",
-            "/models/whisper-tiny/tokenizer_config.json",
-            "/models/whisper-tiny/tokenizer.json",
-            "/models/whisper-tiny/onnx/encoder_model_int8.onnx",
-            "/models/whisper-tiny/onnx/decoder_model_merged_int8.onnx",
+            "/models/paraformer/model.int8.onnx",
+            "/models/paraformer/tokens.txt",
     };
 
     static final long[] SIZES = {
-            2243L, 339L, 3772L, 282683L, 2480466L, 11726462L, 30719241L,
+            81828675L, 75352L,
     };
+
+    /** 0.9.x 那套 WebView 引擎留下的文件，升级后已经没人读，顺手清掉，别白占 43MB。 */
+    static final String[] LEGACY = {
+            "config.json", "preprocessor_config.json", "generation_config.json",
+            "tokenizer_config.json", "tokenizer.json",
+            "encoder_model_int8.onnx", "decoder_model_merged_int8.onnx",
+    };
+
+    static void clearLegacy(Context c) {
+        for (String n : LEGACY) {
+            File f = new File(dir(c), n);
+            if (f.isFile()) f.delete();
+            File part = new File(f.getAbsolutePath() + ".part");
+            if (part.isFile()) part.delete();
+        }
+    }
 
     public interface Progress {
         /** done/total 是本轮总字节；index 是当前第几个文件（0 起），name 是文件名。 */

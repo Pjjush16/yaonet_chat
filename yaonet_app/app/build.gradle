@@ -11,8 +11,13 @@ android {
         applicationId 'org.yaonet.chat'
         minSdk 24
         targetSdk 33
-        versionCode 4947
-        versionName '0.9.6-yaonet'
+        versionCode 4950
+        versionName '0.10.0-yaonet'
+
+        // 只出这两种 ABI：真机就这两类，x86 模拟器自己的 so 我们不背。
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
     }
 
     // 和 ONE 里登记的那把一致：CI 把 keystore 从 secrets 还原成文件再走环境变量。
@@ -49,6 +54,16 @@ android {
     lintOptions {
         abortOnError false
     }
+
+    // 原生转写带进来的 libonnxruntime.so，体积不小：
+    // arm64 22MB + armv7 15MB，不压缩会让 APK 直接胖到 60MB 以上。
+    // 打开 legacy packaging 后 .so 会被 zip 压缩（代价是安装时解压到 lib 目录）。
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
 }
 
 // 没有任何第三方依赖：纯 framework，构建只要几十秒

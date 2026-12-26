@@ -90,7 +90,7 @@ public class ChatActivity extends Activity {
     private long lastReadSent = 0;
 
     // ---- 语音输入（网页 composer 的录音条 + whisper 本地转写）----
-    private AsrEngine asr;
+    private SherpaAsr asr;
     private final AsrVoice voice = new AsrVoice();
     private LinearLayout recBar;
     private FrameLayout recDel;
@@ -105,7 +105,6 @@ public class ChatActivity extends Activity {
     private boolean recording = false;
     private boolean asrBusy = false;
     private boolean asrTried = false;   // 用户点过话筒，失败才值得弹层
-    private FrameLayout asrHost;
     private android.graphics.drawable.StateListDrawable sendBg;
     private Runnable tipTask;
 
@@ -436,9 +435,6 @@ public class ChatActivity extends Activity {
         tipLp.topMargin = Ui.dp(this, 14);
         area.addView(asrTip, tipLp);
 
-        // 转写引擎的宿主（1dp 透明 WebView，不能 GONE，否则 JS 定时器全停）
-        asrHost = new FrameLayout(this);
-        root.addView(asrHost, new LinearLayout.LayoutParams(Ui.dp(this, 1), Ui.dp(this, 1)));
 
         spin = android.animation.ObjectAnimator.ofFloat(spinIcon, "rotation", 0f, 360f);
         spin.setDuration(900);
@@ -553,8 +549,7 @@ public class ChatActivity extends Activity {
         sendState();
         // 录音的同时把引擎拉起来，两边并行，省掉录完再等模型的那几秒
         if (asr == null) {
-            asr = new AsrEngine(this, asrListener);
-            asr.attach(asrHost);
+            asr = new SherpaAsr(this, asrListener);
         }
         voice.start(this, new AsrVoice.Callback() {
             @Override
@@ -588,8 +583,7 @@ public class ChatActivity extends Activity {
                         sendState();
                         tip("正在识别…", 0);
                         if (asr == null) {
-                            asr = new AsrEngine(ChatActivity.this, asrListener);
-                            asr.attach(asrHost);
+                            asr = new SherpaAsr(ChatActivity.this, asrListener);
                         }
                         asrTried = true;
                         asr.run(wav);
@@ -637,7 +631,7 @@ public class ChatActivity extends Activity {
         return m + ":" + (sec < 10 ? "0" + sec : String.valueOf(sec)) + "," + d;
     }
 
-    private final AsrEngine.Listener asrListener = new AsrEngine.Listener() {
+    private final SherpaAsr.Listener asrListener = new SherpaAsr.Listener() {
         @Override
         public void onState(String text) {
             if (text != null && text.length() > 0 && !"语音已就绪".equals(text)) tip(text, 0);
@@ -681,7 +675,7 @@ public class ChatActivity extends Activity {
 
     /**
      * 本地语音起不来时，把真正原因摆出来：一句 "Unexpected token '='" 谁都看不懂，
-     * 而它九成是系统 WebView 太旧（网页那套 transformers.js 用了新语法）。
+     * 0.10 起转写走原生 sherpa-onnx，这条弹层只兜「模型没下全 / 原生库加载失败」。
      */
     private void showAsrErrorSheet(String raw) {
         final android.app.Dialog d = new android.app.Dialog(this);
@@ -698,10 +692,9 @@ public class ChatActivity extends Activity {
         if (why != null) {
             body = why;
         } else {
-            body = "转写是在这台手机上跑的（whisper-tiny），没有上传音频。启动失败最常见的两个原因："
-                    + "\n\n① 系统 WebView 版本太旧，跑不动网页那套推理库 —— 去应用商店更新「Android System WebView」或 Chrome，"
-                    + "然后重开 App；"
-                    + "\n\n② 模型文件不完整 —— 到「我 · 下载中心 · 语音识别资源」看一眼逐文件状态，缺的补下。";
+            body = "转写是在这台手机上跑的（paraformer-zh-small · int8），音频不出设备。"
+                    + "启动失败最常见的原因是模型文件没下全 —— 到「我 · 下载中心 · 语音识别资源」"
+                    + "看一眼两个文件的状态，缺的补下。";
         }
         TextView b = Ui.text(this, body, 13, Ui.SUB, Ui.W400);
         b.setLineSpacing(Ui.dp(this, 4), 1.12f);
@@ -753,14 +746,16 @@ public class ChatActivity extends Activity {
         TextView h = Ui.text(this, "语音模型还没下载", 17.5f, Ui.TEXT, Typeface.BOLD);
         card.addView(h);
         TextView body = Ui.text(this,
-                "转写是在这台手机上跑的（whisper-tiny · int8），音频不出设备。"
-                        + "先把 7 个模型文件（43.1 MB）下到本机，下完就能直接说话出字。",
+                "转写是在这台手机上跑的（paraformer-zh-small · int8），音频不出设备。"
+                        + "先把模型和词表两个文件（" + AsrDownload.human(AsrDownload.total())
+                        + "）下到本机，下完就能直接说话出字。",
                 13.5f, Ui.SUB, Typeface.NORMAL);
         body.setLineSpacing(Ui.dp(this, 5), 1f);
         body.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 14));
         card.addView(body);
 
-        TextView go = Ui.text(this, "下载模型（43.1 MB）", 14.5f, 0xFFFFFFFF, Typeface.BOLD);
+        TextView go = Ui.text(this, "下载模型（" + AsrDownload.human(AsrDownload.total()) + "）",
+                14.5f, 0xFFFFFFFF, Typeface.BOLD);
         go.setGravity(Gravity.CENTER);
         go.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
         go.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 14, this));

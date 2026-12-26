@@ -427,7 +427,7 @@ public class MainActivity extends Activity {
         meBody.addView(sectionLabel("下载中心"));
         LinearLayout gDl = groupBox();
         LinearLayout dlRow = meRow3(Ui.IC_CLOUD, "语音识别资源",
-                "whisper-tiny · 本机转写 · 约 " + AsrDownload.human(AsrDownload.total()), "", Ui.TEXT,
+                "paraformer-zh-small · 本机转写 · 约 " + AsrDownload.human(AsrDownload.total()), "", Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -453,7 +453,7 @@ public class MainActivity extends Activity {
         dlTrackRow = track;
         gDl.addView(track);
 
-        // 「正在下 xxx · 21.4 / 43.1 MB」——只有下载中或中断过才出现，位置就在进度条下面
+        // 「正在下 xxx · 21.4 / 78.0 MB」——只有下载中或中断过才出现，位置就在进度条下面
         dlProgVal = Ui.text(this, "", 11.5f, Ui.SUB, Ui.W500);
         dlProgVal.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), Ui.dp(this, 10));
         dlProgVal.setVisibility(View.GONE);
@@ -1695,7 +1695,7 @@ public class MainActivity extends Activity {
         card.addView(t);
 
         TextView note = Ui.text(this,
-                "whisper-tiny 那 7 个文件，共 " + AsrDownload.human(AsrDownload.total())
+                "paraformer 的模型与词表两个文件，共 " + AsrDownload.human(AsrDownload.total())
                         + "。下完存在本机，说话出字全在本机算，音频不出设备。",
                 12.5f, Ui.SUB, Ui.W400);
         note.setLineSpacing(Ui.dp(this, 3), 1.12f);
