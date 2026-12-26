@@ -1,27 +1,28 @@
 package org.yaonet.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.yaonet.core.Crypto;
 import org.yaonet.core.ImApi;
 import org.yaonet.core.Json;
 import org.yaonet.core.Session;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** 会话列表：白卡 + 圆角头像 + 标题/预览/时间/未读，点击进聊天页。 */
+/** 会话列表：WebSocket 推来任何动静就刷新（节流 2 秒），点开进聊天页。 */
 public class MainActivity extends Activity {
 
     private Session session;
@@ -31,6 +32,8 @@ public class MainActivity extends Activity {
     private LinearLayout listBox;
     private TextView stateText;
     private TextView avatarMe;
+    private Ws hubWs;
+    private long lastReloadAt = 0;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -49,13 +52,19 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         reload();
+        connectHub();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        closeHub();
     }
 
     private void buildUi() {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Ui.BG);
 
-        // 顶栏
         LinearLayout bar = Ui.row(this);
         bar.setBackgroundColor(0xFFFFFFFF);
         bar.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 12));
@@ -76,12 +85,12 @@ public class MainActivity extends Activity {
         avatarMe.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new android.app.AlertDialog.Builder(MainActivity.this)
+                new AlertDialog.Builder(MainActivity.this)
                         .setTitle(session.displayName != null ? session.displayName : session.username)
                         .setMessage("@" + session.username + "\n已通过 YAONET ONE 登录")
-                        .setPositiveButton("退出登录", new android.content.DialogInterface.OnClickListener() {
+                        .setPositiveButton("退出登录", new DialogInterface.OnClickListener() {
                             @Override
-                            public void onClick(android.content.DialogInterface d, int w) {
+                            public void onClick(DialogInterface d, int w) {
                                 Session.clear();
                                 startActivity(new Intent(MainActivity.this, LoginActivity.class));
                                 finish();
@@ -110,57 +119,97 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
-    private void reload() {
-        if (api == null && identity == null) {
-            Ui.io.execute(new Runnable() {
+    // ---------------- WebSocket：用户级，任何动静都刷新列表 ----------------
+
+    private void connectHub() {
+        if (hubWs != null || session == null) return;
+        try {
+            String url = ImApi.IM_BASE.replace("https://", "wss://").replace("http://", "ws://")
+                    + "/ws/user?device=" + android.net.Uri.encode(deviceId());
+            hubWs = new Ws(url, session.accessToken, new Ws.Listener() {
                 @Override
-                public void run() {
-                    try {
+                public void onOpen() {
+                }
+
+                @Override
+                public void onText(String text) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastReloadAt < 2000) return;
+                    lastReloadAt = now;
+                    reload();
+                }
+
+                @Override
+                public void onClosed(String reason) {
+                    hubWs = null;
+                    if (isFinishing()) return;
+                    Ui.ui.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            connectHub();
+                        }
+                    }, 5000);
+                }
+            });
+            hubWs.connect();
+        } catch (Exception e) {
+            hubWs = null;
+        }
+    }
+
+    private void closeHub() {
+        if (hubWs != null) {
+            hubWs.close();
+            hubWs = null;
+        }
+    }
+
+    private String deviceId() {
+        if (identity != null) return identity.id;
+        return "android";
+    }
+
+    // ---------------- 数据 ----------------
+
+    private void reload() {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (identity == null) {
                         identity = Crypto.loadOrCreateIdentity();
                         api = new ImApi(session.accessToken, identity);
                         try {
                             api.registerDevice();
                         } catch (Exception ignored) {
                         }
-                        final List<Object> convs = api.conversations();
-                        Ui.ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                render(convs);
-                            }
-                        });
-                    } catch (final Exception e) {
-                        Ui.ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (stateText != null) stateText.setText("读取失败：" + e.getMessage());
-                            }
-                        });
                     }
+                    final List<Object> convs = api.conversations();
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!isFinishing()) render(convs);
+                        }
+                    });
+                } catch (final Exception e) {
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (stateText != null) stateText.setText("读取失败：" + e.getMessage());
+                        }
+                    });
                 }
-            });
-        } else if (api != null) {
-            Ui.io.execute(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        final List<Object> convs = api.conversations();
-                        Ui.ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                render(convs);
-                            }
-                        });
-                    } catch (Exception ignored) {
-                    }
-                }
-            });
-        }
+            }
+        });
     }
 
     private void render(List<Object> convs) {
-        listBox.removeAllViews();
-        stateText = null;
+        if (stateText != null) {
+            listBox.removeAllViews();
+            stateText = null;
+        } else {
+            listBox.removeAllViews();
+        }
         if (convs.isEmpty()) {
             TextView empty = Ui.text(this, "还没有会话", 14, Ui.SUB, Typeface.NORMAL);
             empty.setGravity(Gravity.CENTER);
@@ -177,24 +226,27 @@ public class MainActivity extends Activity {
             long unread = Math.max(0, lastSeq - readSeq);
 
             String title = Json.str(c.get("title"), "");
-            final String head = title.isEmpty() ? "会话" : title;
+            String peer = peerName(c);
+            final String head = !title.isEmpty() ? title : (peer.isEmpty() ? "会话" : peer);
 
             LinearLayout card = Ui.row(this);
             card.setBackground(Ui.round(Ui.CARD, 16, this));
             card.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
 
-            card.addView(Ui.avatar(this, head, 50));
+            final Ui.AvatarView av = new Ui.AvatarView(this, head, Ui.dp(this, 50));
+            card.addView(av);
+
             LinearLayout mid = Ui.column(this);
             mid.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
 
             final TextView titleView = Ui.text(this, head, 16, Ui.TEXT, Typeface.BOLD);
             titleView.setSingleLine(true);
-            titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            titleView.setEllipsize(TextUtils.TruncateAt.END);
             mid.addView(titleView);
 
             final TextView previewView = Ui.text(this, "端到端加密消息", 13.5f, Ui.SUB, Typeface.NORMAL);
             previewView.setSingleLine(true);
-            previewView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            previewView.setEllipsize(TextUtils.TruncateAt.END);
             previewView.setPadding(0, Ui.dp(this, 4), 0, 0);
             mid.addView(previewView);
             card.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -232,11 +284,9 @@ public class MainActivity extends Activity {
             lp.bottomMargin = Ui.dp(this, 8);
             listBox.addView(card, lp);
 
-            // 预览与真实标题要解密/查成员才知道，放到后台再补
             final long epoch = lastEpoch;
             final String body = Json.str(c.get("last_body"), null);
             final String iv = Json.str(c.get("last_iv"), null);
-            final String kind = Json.str(c.get("kind"), "");
             final String rawTitle = title;
             Ui.io.execute(new Runnable() {
                 @Override
@@ -245,19 +295,11 @@ public class MainActivity extends Activity {
                     String realHead = rawTitle;
                     try {
                         List<Object> members = api.members(convId);
-                        if (realHead.isEmpty()) {
-                            for (Object mo : members) {
-                                Map<String, Object> m = ImApi.asMap(mo);
-                                String uid = Json.str(m.get("user_id"), Json.str(m.get("id"), ""));
-                                if (!uid.equals(session.userId)) {
-                                    realHead = Json.str(m.get("username"), Json.str(m.get("name"), "会话"));
-                                    break;
-                                }
-                            }
-                        }
+                        if (realHead.isEmpty()) realHead = "会话";
                         if (body != null && iv != null && epoch > 0) {
-                            api.ensureConvKey(convId, epoch, members);
-                            preview = api.decryptText(convId, epoch, body, iv);
+                            if (api.ensureConvKey(convId, epoch, members) != null) {
+                                preview = api.decryptText(convId, epoch, body, iv);
+                            }
                         }
                     } catch (Exception ignored) {
                     }
@@ -267,15 +309,30 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             if (p != null) previewView.setText(p);
-                            else if ("text".equals(kind)) previewView.setText("端到端加密消息");
                             if (!h.isEmpty() && !h.equals(titleView.getText().toString())) {
                                 titleView.setText(h);
+                                av.setName(h);
                             }
                         }
                     });
                 }
             });
         }
+    }
+
+    /** 会话里除自己以外那个人的显示名：昵称 > 用户名。 */
+    private String peerName(Map<String, Object> c) {
+        List<Object> ms = Json.arr(c.get("members"));
+        for (Object o : ms) {
+            Map<String, Object> m = ImApi.asMap(o);
+            String uid = Json.str(m.get("id"), Json.str(m.get("user_id"), ""));
+            if (uid.isEmpty() || uid.equals(session.userId)) continue;
+            String nick = Json.str(m.get("nickname"), "");
+            if (!nick.isEmpty()) return nick;
+            String un = Json.str(m.get("username"), "");
+            if (!un.isEmpty()) return un;
+        }
+        return "";
     }
 
     private String initial(String s) {

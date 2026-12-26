@@ -135,20 +135,25 @@ final class Ui {
 
     /** 圆形头像视图。 */
     static final class AvatarView extends View {
-        private final String ch;
+        private String ch;
         private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint letter = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
 
         AvatarView(Context c, String name, int sizePx) {
             super(c);
-            String n = name == null ? "" : name.trim();
-            this.ch = n.isEmpty() ? "?" : n.substring(0, 1).toUpperCase();
-            circle.setColor(colorFor(n));
             letter.setColor(ACCENT);
             letter.setTypeface(Typeface.DEFAULT_BOLD);
             letter.setTextAlign(Paint.Align.CENTER);
             setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+            setName(name);
+        }
+
+        void setName(String name) {
+            String n = name == null ? "" : name.trim();
+            this.ch = n.isEmpty() ? "?" : n.substring(0, 1).toUpperCase();
+            circle.setColor(colorFor(n));
+            invalidate();
         }
 
         @Override

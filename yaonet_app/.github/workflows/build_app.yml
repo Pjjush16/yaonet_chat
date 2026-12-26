@@ -1,0 +1,56 @@
+name: build_yaonet_app
+
+on:
+  push:
+    branches: [yaonet]
+    paths:
+      - 'yaonet_app/**'
+      - '.github/workflows/build_app.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: 还原签名密钥
+        env:
+          KS_B64: ${{ secrets.YAONET_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "缺少 YAONET_KEYSTORE_B64"; exit 1; fi
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/yaonet.jks"
+          ls -l "$RUNNER_TEMP/yaonet.jks"
+
+      - name: 编译（release，正式签名）
+        working-directory: yaonet_app
+        env:
+          YAONET_KEYSTORE_FILE: ${{ runner.temp }}/yaonet.jks
+          YAONET_KEYSTORE_PASSWORD: ${{ secrets.YAONET_KEYSTORE_PASSWORD }}
+          YAONET_KEY_PASSWORD: ${{ secrets.YAONET_KEY_PASSWORD }}
+          YAONET_KEY_ALIAS: ${{ secrets.YAONET_KEY_ALIAS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace --build-cache
+
+      - name: 打印包名与签名指纹
+        run: |
+          APK=$(find yaonet_app/app/build/outputs/apk -name '*.apk' | head -1)
+          echo "APK=$APK"; ls -l "$APK"
+          BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* 2>/dev/null | tail -1)"
+          "$BT/apksigner" verify --print-certs "$APK" | head -8
+          "$BT/aapt2" dump badging "$APK" | head -3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yaonet_app_apk
+          path: yaonet_app/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

@@ -169,7 +169,9 @@ public final class ImApi {
     }
 
     public SecretKeySpec ensureConvKey(String convId, long epoch, List<?> memberIds) throws Exception {
-        return ensureConvKeyEx(convId, epoch, memberIds).key;
+        ConvKey ck = ensureConvKeyEx(convId, epoch, memberIds);
+        // 拿不到（比如所有成员都还没注册设备）时返回 null，让调用方降级成占位文案，不要抛 NPE
+        return ck == null ? null : ck.key;
     }
 
     public ConvKey ensureConvKeyEx(String convId, long epoch, List<?> memberIds) throws Exception {
