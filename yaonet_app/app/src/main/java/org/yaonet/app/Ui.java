@@ -124,6 +124,12 @@ final class Ui {
         return f.format(new Date(sec * 1000));
     }
 
+    /** 毫秒时间戳 → 2026/12/26（设备列表那类「创建日期」用）。 */
+    static String date(long ms) {
+        if (ms <= 0) return "";
+        return new SimpleDateFormat("yyyy/MM/dd", Locale.CHINA).format(new Date(ms));
+    }
+
     static int unreadColor() {
         return ACCENT;
     }
@@ -144,6 +150,12 @@ final class Ui {
         private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint letter = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
+        private final android.graphics.Path clip = new android.graphics.Path();
+        private final Paint imgPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private android.graphics.Bitmap bmp;
+        // 头像 data URL 是 10KB 级别的小图，解码很快，但列表滚动会反复调，留一层缓存省 CPU
+        private static final android.util.LruCache<String, android.graphics.Bitmap> CACHE =
+                new android.util.LruCache<>(64);
 
         AvatarView(Context c, String name, int sizePx) {
             super(c);
@@ -152,6 +164,27 @@ final class Ui {
             letter.setTextAlign(Paint.Align.CENTER);
             setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
             setName(name);
+        }
+
+        /** 传 data:image/...;base64,xxx；传空字符串或非图片则回落到首字母。 */
+        void setAvatar(String dataUrl) {
+            android.graphics.Bitmap b = null;
+            if (dataUrl != null && dataUrl.startsWith("data:image/")) {
+                b = CACHE.get(dataUrl);
+                if (b == null) {
+                    int i = dataUrl.indexOf("base64,");
+                    if (i > 0) {
+                        try {
+                            byte[] raw = android.util.Base64.decode(dataUrl.substring(i + 7), android.util.Base64.DEFAULT);
+                            b = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.length);
+                            if (b != null) CACHE.put(dataUrl, b);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+            this.bmp = b;
+            invalidate();
         }
 
         void setName(String name) {
@@ -180,9 +213,24 @@ final class Ui {
                         0xFFE8EEE9, 0xFFD7E4DC, android.graphics.Shader.TileMode.CLAMP);
                 gradSize = s;
             }
-            circle.setShader(grad);
             float r = s * 13f / 38f;   // 半径严格按 .avatar 的 13px/38px 比例
             rect.set(0, 0, s, s);
+            if (bmp != null) {
+                // .avatar img{object-fit:cover} 等价：裁成正方形铺满
+                int save = canvas.save();
+                clip.reset();
+                clip.addRoundRect(rect, r, r, android.graphics.Path.Direction.CW);
+                canvas.clipPath(clip);
+                float bw = bmp.getWidth(), bh = bmp.getHeight();
+                float k = Math.max(s / bw, s / bh);
+                float dw = bw * k, dh = bh * k;
+                android.graphics.RectF dst = new android.graphics.RectF(
+                        (s - dw) / 2f, (s - dh) / 2f, (s + dw) / 2f, (s + dh) / 2f);
+                canvas.drawBitmap(bmp, null, dst, imgPaint);
+                canvas.restoreToCount(save);
+                return;
+            }
+            circle.setShader(grad);
             canvas.drawRoundRect(rect, r, r, circle);
             letter.setTextSize(s * 0.4f);
             Paint.FontMetrics fm = letter.getFontMetrics();

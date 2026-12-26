@@ -113,6 +113,21 @@ public final class Http {
         return read(c);
     }
 
+    public static Resp patchJson(String url, String json, String bearer) throws Exception {
+        byte[] data = (json == null ? "{}" : json).getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection c = open(url, "PATCH", bearer, "application/json");
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(data.length);
+        try (OutputStream os = c.getOutputStream()) {
+            os.write(data);
+        }
+        return read(c);
+    }
+
+    public static Resp delete(String url, String bearer) throws Exception {
+        return read(open(url, "DELETE", bearer, null));
+    }
+
     public static Resp postForm(String url, Map<String, String> form) throws Exception {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, String> e : form.entrySet()) {

@@ -82,6 +82,28 @@ public final class ImApi {
         return r.json();
     }
 
+    /** 改展示资料：昵称 / 签名 / 头像（头像为 data:image/...;base64,xxx，服务端限 400 000 字符）。 */
+    public Map<String, Object> updateProfile(String nickname, String bio, String avatar) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("nickname", nickname == null ? "" : nickname);
+        body.put("bio", bio == null ? "" : bio);
+        body.put("avatar", avatar == null ? "" : avatar);
+        Http.Resp r = Http.patchJson(IM_BASE + "/api/profile", Json.write(body), token);
+        if (!r.ok()) throw new IllegalStateException("保存资料失败：" + r);
+        return r.json();
+    }
+
+    /** 退出某台设备：服务端一并删掉它的信封，它再也解不开新消息。 */
+    public void kickDevice(String id) throws Exception {
+        Http.Resp r = Http.delete(IM_BASE + "/api/devices/" + id, token);
+        if (!r.ok()) throw new IllegalStateException("退出设备失败：" + r);
+    }
+
+    /** 本机已经拿到多少组会话密钥（对应网页「备份覆盖密钥」那一行）。 */
+    public int convKeyCount() {
+        return convKeys.size();
+    }
+
     public void registerDevice() throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("id", dev.id);

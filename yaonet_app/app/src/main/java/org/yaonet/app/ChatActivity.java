@@ -127,6 +127,7 @@ public class ChatActivity extends Activity {
         bar.addView(backBox, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
 
         avatarTop = new Ui.AvatarView(this, title, Ui.dp(this, 38));
+        avatarTop.setAvatar(getIntent().getStringExtra("avatar"));
         LinearLayout.LayoutParams avlp = new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38));
         avlp.leftMargin = Ui.dp(this, 10);
         bar.addView(avatarTop, avlp);
