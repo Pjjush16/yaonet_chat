@@ -62,10 +62,10 @@ public class LoginActivity extends Activity {
         // 照 web 的 .login .logo：`YAONET <em>CHAT</em>`，30/800、CHAT 用品牌绿
         LinearLayout brandRow = Ui.row(this);
         brandRow.setGravity(Gravity.CENTER);
-        TextView y = Ui.text(this, "YAONET", 30, Ui.TEXT, Typeface.BOLD);
+        TextView y = Ui.text(this, "YAONET", 30, Ui.TEXT, Ui.W800);   // 网页 .login .logo：800 / 30
         y.setLetterSpacing(-0.03f);
         brandRow.addView(y);
-        TextView c = Ui.text(this, "CHAT", 30, Ui.ACCENT, Typeface.BOLD);
+        TextView c = Ui.text(this, "CHAT", 30, Ui.ACCENT, Ui.W800);
         c.setLetterSpacing(-0.03f);
         c.setPadding(Ui.dp(this, 7), 0, 0, 0);
         brandRow.addView(c);

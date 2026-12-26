@@ -65,12 +65,39 @@ final class Ui {
         return d;
     }
 
-    static TextView text(Context c, String s, float sp, int color, int style) {
+    // ---------------- Manrope：与网页同一份字体 ----------------
+    // 网页走 https://yaonet.de5.net/fonts/manrope/manrope.css（400/500/600/700/800 五个 latin 子集）。
+    // 安卓这边把那五个 woff2 转成 ttf 放进 assets/fonts，权重逐个对上；中文没有字形，自动回退系统字体，
+    // 这正是网页 unicode-range 的行为。
+    static final int W400 = 400, W500 = 500, W600 = 600, W700 = 700, W800 = 800;
+
+    private static final java.util.HashMap<Integer, Typeface> FACES = new java.util.HashMap<>();
+
+    static Typeface face(Context c, int weight) {
+        int w = weight >= 400 ? weight : (weight == Typeface.BOLD ? 700 : 400);
+        w = Math.max(400, Math.min(800, (w / 100) * 100));
+        Typeface t = FACES.get(w);
+        if (t != null) return t;
+        try {
+            t = Typeface.createFromAsset(c.getAssets(), "fonts/manrope-" + w + ".ttf");
+        } catch (Throwable e) {
+            t = null;   // 字体文件没打进包也别让界面挂掉
+        }
+        if (t == null) t = w >= 700 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
+        FACES.put(w, t);
+        return t;
+    }
+
+    /**
+     * 第五个参数既接受旧的 Typeface.NORMAL/BOLD，也接受 400~800 的字重。
+     * 这样老调用点不用动，需要 600/800 的地方直接传数字。
+     */
+    static TextView text(Context c, String s, float sp, int color, int styleOrWeight) {
         TextView t = new TextView(c);
         t.setText(s);
         t.setTextSize(sp);
         t.setTextColor(color);
-        t.setTypeface(Typeface.DEFAULT, style);
+        t.setTypeface(face(c, styleOrWeight));
         t.setIncludeFontPadding(false);
         return t;
     }
@@ -160,7 +187,7 @@ final class Ui {
         AvatarView(Context c, String name, int sizePx) {
             super(c);
             letter.setColor(ACCENT);
-            letter.setTypeface(Typeface.DEFAULT_BOLD);
+            letter.setTypeface(face(c, W800));   // 网页 .avatar 是 800
             letter.setTextAlign(Paint.Align.CENTER);
             setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
             setName(name);
@@ -250,7 +277,7 @@ final class Ui {
         card.setBackground(round(0xFFFFFFFF, 20, c));
         card.setPadding(dp(c, 18), dp(c, 18), dp(c, 18), dp(c, 16));
 
-        TextView t = text(c, title, 17.5f, TEXT, Typeface.BOLD);
+        TextView t = text(c, title, 17.5f, TEXT, W800);
         t.setLetterSpacing(-0.01f);
         t.setPadding(0, 0, 0, dp(c, 8));
         card.addView(t, new LinearLayout.LayoutParams(
@@ -327,221 +354,42 @@ final class Ui {
 
     // ---------------- 以下为对齐网页端补的基础件 ----------------
 
-    // 与网页 ico() 那 8 个路径一一对应（user/phone/key/save/refresh/qr/lock/cloud），外加发送、回到底部
+    // 图标几何与线宽逐项照抄网页：dock 22dp/stroke 1.9~2、顶栏 18dp/2.2、我页行内 15dp/1.7、
+    // 纸飞机 2.5、转圈 2.4。全部是 res/drawable/ic_*.xml 里的 VectorDrawable，
+    // 之前用 Paint 手绘 Path 时云朵、双人、锁的曲线都是估的，细看就不对。
     static final int IC_ADD = 1, IC_CHAT = 2, IC_PEOPLE = 3, IC_ME = 4, IC_BACK = 5, IC_LOCK = 6;
     static final int IC_USER = 7, IC_PHONE = 8, IC_KEY = 9, IC_SAVE = 10, IC_REFRESH = 11;
     static final int IC_QR = 12, IC_CLOUD = 13, IC_SEND = 14, IC_DOWN = 15, IC_CHECK = 16;
     static final int IC_MIC = 17, IC_STOP = 18, IC_TRASH = 19, IC_SPIN = 20;
 
-    /** 线性图标（对应网页里的 24×24 stroke=1.9~2.2 那批 svg），纯 Path 手绘，不引资源。 */
-    static final class Icon extends View {
-        private final int type;
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Path path = new android.graphics.Path();
-        private final RectF r = new RectF();
+    private static final int[] IC_RES = {
+            0,
+            R.drawable.ic_add, R.drawable.ic_chat, R.drawable.ic_people, R.drawable.ic_me,
+            R.drawable.ic_back, R.drawable.ic_lock, R.drawable.ic_user, R.drawable.ic_phone,
+            R.drawable.ic_key, R.drawable.ic_save, R.drawable.ic_refresh, R.drawable.ic_qr,
+            R.drawable.ic_cloud, R.drawable.ic_send, R.drawable.ic_down, R.drawable.ic_check,
+            R.drawable.ic_mic, R.drawable.ic_stop, R.drawable.ic_trash, R.drawable.ic_spin,
+    };
+
+    /** 线性图标：直接渲染 drawable，颜色用 tint 盖掉，形状和粗细都跟网页一致。 */
+    static final class Icon extends android.widget.ImageView {
+        private int tint = TEXT;
 
         Icon(Context c, int type, int sizePx, int color) {
             super(c);
-            this.type = type;
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeJoin(Paint.Join.ROUND);
-            p.setColor(color);
             setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+            setScaleType(ScaleType.FIT_CENTER);
+            setImageResource(type > 0 && type < IC_RES.length ? IC_RES[type] : R.drawable.ic_user);
+            setIconColor(color);
         }
 
-        @Override
-        protected void onDraw(Canvas canvas) {
-            float s = Math.min(getWidth(), getHeight());
-            float w = s / 24f;                       // 24 单位网格
-            p.setStrokeWidth(w * 2f);
-            path.reset();
-            if (type == IC_ADD) {
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(s / 2f, 5 * w, s / 2f, 19 * w, p);
-                canvas.drawLine(5 * w, s / 2f, 19 * w, s / 2f, p);
-                return;
-            }
-            if (type == IC_CHAT) {
-                p.setStyle(Paint.Style.STROKE);
-                // 圆角气泡 + 小尾巴
-                r.set(3.6f * w, 4.6f * w, 20.4f * w, 16.2f * w);
-                canvas.drawRoundRect(r, 6.4f * w, 6.4f * w, p);
-                canvas.drawLine(8.4f * w, 16.2f * w, 7.2f * w, 20.4f * w, p);
-                canvas.drawLine(7.2f * w, 20.4f * w, 12.2f * w, 16.5f * w, p);
-                return;
-            }
-            if (type == IC_PEOPLE) {
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawCircle(9.2f * w, 7.8f * w, 3.5f * w, p);
-                r.set(2.6f * w, 14.8f * w, 15.8f * w, 20.2f * w);
-                canvas.drawArc(r, 180, 180, false, p);
-                r.set(13.4f * w, 12.2f * w, 22.2f * w, 20.2f * w);
-                canvas.drawArc(r, 200, 160, false, p);
-                return;
-            }
-            if (type == IC_ME) {
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawCircle(12 * w, 7.8f * w, 3.7f * w, p);
-                r.set(4.2f * w, 14.2f * w, 19.8f * w, 20.4f * w);
-                canvas.drawArc(r, 180, 180, false, p);
-                return;
-            }
-            if (type == IC_BACK) {
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(15 * w, 5 * w, 8 * w, 12 * w, p);
-                canvas.drawLine(8 * w, 12 * w, 15 * w, 19 * w, p);
-                return;
-            }
-            if (type == IC_LOCK) {
-                p.setStyle(Paint.Style.STROKE);
-                r.set(4.4f * w, 10.6f * w, 19.6f * w, 20.4f * w);
-                canvas.drawRoundRect(r, 2.2f * w, 2.2f * w, p);
-                r.set(8 * w, 4.6f * w, 16 * w, 12.6f * w);
-                canvas.drawArc(r, 180, 180, false, p);
-                return;
-            }
-            if (type == IC_USER) {                    // web ico('user')
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawCircle(12 * w, 8 * w, 3.6f * w, p);
-                r.set(4.5f * w, 14.9f * w, 19.5f * w, 20.5f * w);
-                canvas.drawArc(r, 180, 180, false, p);
-                return;
-            }
-            if (type == IC_PHONE) {                   // web ico('phone')
-                p.setStyle(Paint.Style.STROKE);
-                r.set(7 * w, 3 * w, 17 * w, 21 * w);
-                canvas.drawRoundRect(r, 2.4f * w, 2.4f * w, p);
-                canvas.drawLine(10.5f * w, 18.2f * w, 13.5f * w, 18.2f * w, p);
-                return;
-            }
-            if (type == IC_KEY) {                     // web ico('key')
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawCircle(9.6f * w, 9.6f * w, 3.7f * w, p);
-                canvas.drawLine(12.2f * w, 12.2f * w, 20.4f * w, 20.4f * w, p);
-                canvas.drawLine(16 * w, 16 * w, 14 * w, 18f * w, p);
-                canvas.drawLine(18.4f * w, 18.4f * w, 16.4f * w, 20.4f * w, p);
-                return;
-            }
-            if (type == IC_SAVE) {                    // web ico('save')
-                p.setStyle(Paint.Style.STROKE);
-                r.set(5 * w, 4.5f * w, 19 * w, 20.5f * w);
-                canvas.drawRoundRect(r, 1.6f * w, 1.6f * w, p);
-                canvas.drawLine(8f * w, 4.5f * w, 8f * w, 9.5f * w, p);
-                canvas.drawLine(15f * w, 4.5f * w, 15f * w, 9.5f * w, p);
-                canvas.drawLine(8f * w, 9.5f * w, 15f * w, 9.5f * w, p);
-                r.set(8.5f * w, 14f * w, 15.5f * w, 20.5f * w);
-                canvas.drawRect(r, p);
-                return;
-            }
-            if (type == IC_REFRESH) {                 // web ico('refresh')
-                p.setStyle(Paint.Style.STROKE);
-                r.set(4 * w, 4f * w, 20f * w, 20f * w);
-                canvas.drawArc(r, -55, 305, false, p);
-                p.setStyle(Paint.Style.FILL);
-                path.reset();
-                path.moveTo(19.4f * w, 3.4f * w);
-                path.lineTo(20.6f * w, 8.6f * w);
-                path.lineTo(15.4f * w, 7.4f * w);
-                path.close();
-                canvas.drawPath(path, p);
-                p.setStyle(Paint.Style.STROKE);
-                return;
-            }
-            if (type == IC_QR) {                      // web ico('qr')
-                p.setStyle(Paint.Style.STROKE);
-                float s3 = 6 * w;
-                r.set(4 * w, 4f * w, 4 * w + s3, 4 * w + s3);
-                canvas.drawRoundRect(r, 1.2f * w, 1.2f * w, p);
-                r.set(14 * w, 4f * w, 14 * w + s3, 4 * w + s3);
-                canvas.drawRoundRect(r, 1.2f * w, 1.2f * w, p);
-                r.set(4 * w, 14f * w, 4 * w + s3, 14 * w + s3);
-                canvas.drawRoundRect(r, 1.2f * w, 1.2f * w, p);
-                p.setStyle(Paint.Style.FILL);
-                canvas.drawRect(14 * w, 14 * w, 16 * w, 16 * w, p);
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(18 * w, 14 * w, 20 * w, 14 * w, p);
-                canvas.drawLine(20 * w, 14 * w, 20 * w, 20 * w, p);
-                canvas.drawLine(14 * w, 20 * w, 20 * w, 20 * w, p);
-                canvas.drawLine(14 * w, 18 * w, 16 * w, 18 * w, p);
-                return;
-            }
-            if (type == IC_CLOUD) {                   // web ico('cloud')
-                p.setStyle(Paint.Style.STROKE);
-                path.reset();
-                path.moveTo(7 * w, 18.5f * w);
-                path.lineTo(17 * w, 18.5f * w);
-                path.cubicTo(19.6f * w, 18.5f * w, 20.6f * w, 16.2f * w, 19.3f * w, 14.2f * w);
-                path.cubicTo(20.4f * w, 10.6f * w, 16.4f * w, 8.4f * w, 13.4f * w, 9.6f * w);
-                path.cubicTo(11 * w, 6.4f * w, 5.8f * w, 7.8f * w, 5.6f * w, 11.2f * w);
-                path.cubicTo(3.4f * w, 11.8f * w, 3.6f * w, 15.4f * w, 5.4f * w, 16.2f * w);
-                path.cubicTo(5.6f * w, 17.8f * w, 6.2f * w, 18.4f * w, 7 * w, 18.5f * w);
-                canvas.drawPath(path, p);
-                return;
-            }
-            if (type == IC_SEND) {                    // web .ic-arrow（纸飞机）
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(w * 2.4f);
-                canvas.drawLine(12 * w, 19.5f * w, 12 * w, 5.2f * w, p);
-                canvas.drawLine(5.4f * w, 11.6f * w, 12 * w, 5f * w, p);
-                canvas.drawLine(18.6f * w, 11.6f * w, 12 * w, 5f * w, p);
-                p.setStrokeWidth(w * 2f);
-                return;
-            }
-            if (type == IC_DOWN) {                    // web #btnDown
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(12 * w, 5 * w, 12 * w, 19 * w, p);
-                canvas.drawLine(6 * w, 13 * w, 12 * w, 19 * w, p);
-                canvas.drawLine(18 * w, 13 * w, 12 * w, 19 * w, p);
-                return;
-            }
-            if (type == IC_CHECK) {                   // 选中标记
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(w * 2.6f);
-                canvas.drawLine(5 * w, 12.5f * w, 9.8f * w, 17.2f * w, p);
-                canvas.drawLine(9.8f * w, 17.2f * w, 19 * w, 7.4f * w, p);
-                p.setStrokeWidth(w * 2f);
-                return;
-            }
-            if (type == IC_MIC) {                     // web .ic-mic（18×18 / 线宽 2）
-                p.setStyle(Paint.Style.STROKE);
-                r.set(8.5f * w, 2.3f * w, 15.5f * w, 13.9f * w);
-                canvas.drawRoundRect(r, 3.5f * w, 3.5f * w, p);
-                r.set(5.9f * w, 5.3f * w, 18.1f * w, 17.5f * w);
-                canvas.drawArc(r, 180, 180, false, p);
-                canvas.drawLine(12 * w, 17.2f * w, 12 * w, 20.6f * w, p);
-                return;
-            }
-            if (type == IC_STOP) {                    // web .ic-stop（实心方块 12×12 r2.5）
-                p.setStyle(Paint.Style.FILL);
-                r.set(6 * w, 6 * w, 18 * w, 18 * w);
-                canvas.drawRoundRect(r, 2.5f * w, 2.5f * w, p);
-                return;
-            }
-            if (type == IC_TRASH) {                   // web #recDel 的垃圾桶
-                p.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(4 * w, 7 * w, 20 * w, 7 * w, p);
-                canvas.drawLine(9.5f * w, 7 * w, 9.5f * w, 5.4f * w, p);
-                canvas.drawLine(9.5f * w, 5.4f * w, 14.5f * w, 5.4f * w, p);
-                canvas.drawLine(14.5f * w, 5.4f * w, 14.5f * w, 7 * w, p);
-                path.reset();
-                path.moveTo(6.5f * w, 7 * w);
-                path.lineTo(7.3f * w, 19.1f * w);
-                path.lineTo(16.7f * w, 19.1f * w);
-                path.lineTo(17.5f * w, 7 * w);
-                canvas.drawPath(path, p);
-                canvas.drawLine(10.2f * w, 11 * w, 10.2f * w, 16.6f * w, p);
-                canvas.drawLine(13.8f * w, 11 * w, 13.8f * w, 16.6f * w, p);
-                return;
-            }
-            if (type == IC_SPIN) {                    // web .ic-spin（3/4 圆，外层自己转）
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(w * 2.4f);
-                r.set(3 * w, 3 * w, 21 * w, 21 * w);
-                canvas.drawArc(r, -90, 270, false, p);
-                p.setStrokeWidth(w * 2f);
-                return;
-            }
+        void setIconColor(int color) {
+            tint = color;
+            setColorFilter(color, android.graphics.PorterDuff.Mode.SRC_IN);
+        }
+
+        int iconColor() {
+            return tint;
         }
     }
 
@@ -552,8 +400,8 @@ final class Ui {
     /** 网页 .site-brand：YAO 用墨色、NET 用品牌绿，字距收到 -0.035em。 */
     static LinearLayout brand(Context c, float sp) {
         LinearLayout l = row(c);
-        TextView a = text(c, "YAO", sp, TEXT, Typeface.BOLD);
-        TextView b = text(c, "NET", sp, ACCENT, Typeface.BOLD);
+        TextView a = text(c, "YAO", sp, TEXT, W800);
+        TextView b = text(c, "NET", sp, ACCENT, W800);
         a.setLetterSpacing(-0.02f);
         b.setLetterSpacing(-0.02f);
         l.addView(a);

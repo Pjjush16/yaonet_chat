@@ -429,13 +429,8 @@ public class MainActivity extends Activity {
         // ---- 下载中心（网页三条：语音识别资源 / 进度条 / 提前下载）----
         meBody.addView(sectionLabel("下载中心"));
         LinearLayout gDl = groupBox();
-        final long dlLocal = AsrDownload.localBytes(this);
-        final long dlTotal = AsrDownload.total();
-        String dlRight = dlLocal >= dlTotal ? "已下载 " + AsrDownload.human(dlTotal)
-                : (dlLocal > 0 ? AsrDownload.human(dlLocal) + " / " + AsrDownload.human(dlTotal)
-                : "未下载 · 共 " + AsrDownload.human(dlTotal));
         LinearLayout dlRow = meRow3(Ui.IC_CLOUD, "语音识别资源",
-                "whisper-tiny · 本机转写 · 约 " + AsrDownload.human(dlTotal), dlRight, Ui.TEXT,
+                "whisper-tiny · 本机转写 · 约 " + AsrDownload.human(AsrDownload.total()), "", Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -461,13 +456,31 @@ public class MainActivity extends Activity {
         dlTrackRow = track;
         gDl.addView(track);
 
+        // 「正在下 xxx · 21.4 / 43.1 MB」——只有下载中或中断过才出现，位置就在进度条下面
+        dlProgVal = Ui.text(this, "", 11.5f, Ui.SUB, Ui.W500);
+        dlProgVal.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), Ui.dp(this, 10));
+        dlProgVal.setVisibility(View.GONE);
+        gDl.addView(dlProgVal);
+
+        // 失败原因常驻，不再是一闪而过的 toast（上次「点了没反应」就是因为它消失了）
+        dlErrVal = Ui.text(this, "", 11.5f, 0xFFB4453C, Ui.W600);
+        dlErrVal.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), Ui.dp(this, 10));
+        dlErrVal.setLineSpacing(Ui.dp(this, 2), 1.1f);
+        dlErrVal.setVisibility(View.GONE);
+        dlErrVal.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openDownloadSheet();
+            }
+        });
+        gDl.addView(dlErrVal);
+
         gDl.addView(Ui.hLine(this));
-        LinearLayout dlRun = meRow3(Ui.IC_SAVE, "提前下载", null,
-                dlLocal >= dlTotal ? "重新下载" : "开始", Ui.TEXT,
+        LinearLayout dlRun = meRow3(Ui.IC_SAVE, "提前下载", null, "", Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        startDlInline();
+                        dlTap();
                     }
                 });
         dlHintVal = rightOf(dlRun);
@@ -1508,93 +1521,171 @@ public class MainActivity extends Activity {
     // ---------------- 配对新设备（网页 #sheetPair） ----------------
 
     // ---------------- 下载中心（网页 dlInfo / renderDlState 的安卓等价物） ----------------
+    //
+    // 上一版有三个坑，都是「点了像没反应」的来源：
+    //   1) 失败只弹一个 toast，滑走就没了，用户不知道为什么没下下来；
+    //   2) 下载结束调用 loadMe() 整个重建我页，滚动位置回顶、进度条瞬间消失；
+    //   3) 中断留下的 .part 半截文件没人清，下次校验必然对不上字节数。
+    // 现在：进度直接长在页面上、失败原因常驻、开始前先清 .part、每个文件重试 3 次。
+
+    private static final String K_ASR_ERR = "asr_last_error";
 
     private boolean dlBusy = false;
-    private TextView dlStateVal, dlHintVal;
+    private TextView dlStateVal, dlHintVal, dlErrVal, dlProgVal;
     private View dlTrackRow;
     private android.widget.ProgressBar dlMeBar;
     private long dlLastPaint = 0;
-    private android.widget.ProgressBar dlPb;
-    private TextView dlSt, dlBtn;
+    private String dlCurFile = "";
 
-    /** 网页「提前下载」的等价物：就地下，进度直接长在我页那条进度条上。 */
-    private void startDlInline() {
-        if (dlBusy) return;
-        if (AsrDownload.complete(this)) {
-            toast("语音模型已经在本机了");
+    private String dlErr() {
+        return getSharedPreferences("yaonet_prefs", MODE_PRIVATE).getString(K_ASR_ERR, "");
+    }
+
+    private void dlErr(String msg) {
+        getSharedPreferences("yaonet_prefs", MODE_PRIVATE).edit()
+                .putString(K_ASR_ERR, msg == null ? "" : msg).apply();
+    }
+
+    private void dlTap() {
+        if (dlBusy) {
+            toast("正在下载，进度就在这一行下面");
             return;
         }
+        if (AsrDownload.complete(this)) {
+            openDownloadSheet();
+            return;
+        }
+        startDl();
+    }
+
+    /** 唯一的下进入口：就地下，不重建页面。 */
+    private void startDl() {
+        if (dlBusy) return;
         dlBusy = true;
+        dlCurFile = "";
+        dlErr("");
         if (dlTrackRow != null) dlTrackRow.setVisibility(View.VISIBLE);
-        if (dlHintVal != null) dlHintVal.setText("下载中…");
-        toast("开始下载语音模型…");
+        if (dlErrVal != null) dlErrVal.setVisibility(View.GONE);
+        if (dlProgVal != null) dlProgVal.setVisibility(View.VISIBLE);
+        paintMeDownload();
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
+                String fail = null;
                 try {
                     AsrDownload.download(MainActivity.this, new AsrDownload.Progress() {
                         @Override
-                        public void onTick(long done, long total) {
+                        public void onTick(final long done, final long total, final int index, final String nm) {
                             long now = System.currentTimeMillis();
-                            if (now - dlLastPaint < 160 && done < total) return;
+                            if (now - dlLastPaint < 150 && done < total) return;
                             dlLastPaint = now;
-                            final int p = total <= 0 ? 0 : (int) (done * 1000L / total);
+                            final int permille = total <= 0 ? 0 : (int) (done * 1000L / total);
                             Ui.ui.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (dlMeBar != null) dlMeBar.setProgress(p);
+                                    if (dlMeBar != null) dlMeBar.setProgress(permille);
                                     if (dlStateVal != null) {
-                                        dlStateVal.setText(AsrDownload.human(AsrDownload.localBytes(MainActivity.this))
-                                                + " / " + AsrDownload.human(AsrDownload.total()));
+                                        dlStateVal.setText(AsrDownload.human(done) + " / "
+                                                + AsrDownload.human(total));
+                                    }
+                                    dlCurFile = nm;
+                                    if (dlProgVal != null) {
+                                        dlProgVal.setText("正在下 " + nm + "（第 " + (index + 1) + "/"
+                                                + AsrDownload.PATHS.length + " 个）· "
+                                                + AsrDownload.human(done) + " / " + AsrDownload.human(total));
+                                    }
+                                    if (dlHintVal != null) {
+                                        dlHintVal.setText((total <= 0 ? 0 : done * 100 / total) + "%");
                                     }
                                 }
                             });
                         }
-                    });
-                    Ui.ui.post(new Runnable() {
+
                         @Override
-                        public void run() {
-                            dlBusy = false;
-                            toast("模型下好了，聊天页可以直接说话出字");
-                            loadMe();
+                        public void onFile(final int index, final String nm, final long size) {
+                            Ui.ui.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    dlCurFile = nm;
+                                    if (dlProgVal != null) {
+                                        dlProgVal.setText("正在下 " + nm + "（第 " + (index + 1) + "/"
+                                                + AsrDownload.PATHS.length + " 个 · "
+                                                + AsrDownload.human(size) + "）");
+                                    }
+                                    if (dlHintVal != null) dlHintVal.setText("下载中…");
+                                }
+                            });
                         }
                     });
-                } catch (final Exception e) {
-                    Ui.ui.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            dlBusy = false;
-                            toast("下载失败：" + e.getMessage());
-                            loadMe();
-                        }
-                    });
+                } catch (Exception e) {
+                    fail = e.getMessage();
                 }
+                final String f = fail;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        dlBusy = false;
+                        if (f == null) {
+                            dlErr("");
+                            toast("模型下好了，聊天页可以直接说话出字");
+                        } else {
+                            dlErr(f);
+                            toast("下载没完成：" + f);
+                        }
+                        paintMeDownload();     // 只刷新视图，绝不 loadMe()
+                    }
+                });
             }
         });
     }
 
-    /** 我页下载中心三行的实时状态。 */
+    /** 我页三行的实时状态（下载中也走这里，不再重建页面）。 */
     private void paintMeDownload() {
-        if (dlStateVal == null) return;
         long total = AsrDownload.total();
         long have = AsrDownload.localBytes(this);
+        int ok = AsrDownload.okCount(this);
         boolean done = total > 0 && have >= total;
-        dlStateVal.setText(dlBusy ? "下载中…"
-                : (done ? "已下载 " + AsrDownload.human(total)
-                : (have > 0 ? AsrDownload.human(have) + " / " + AsrDownload.human(total)
-                : "未下载 · 共 " + AsrDownload.human(total))));
-        if (dlStateVal != null) dlStateVal.setTextColor(Ui.SUB);
+        String err = dlErr();
+
+        if (dlStateVal != null) {
+            dlStateVal.setText(dlBusy
+                    ? (AsrDownload.human(have) + " / " + AsrDownload.human(total))
+                    : (done ? "已下载 " + AsrDownload.human(total)
+                    : (have > 0 ? AsrDownload.human(have) + " / " + AsrDownload.human(total)
+                    : "未下载 · 共 " + AsrDownload.human(total))));
+            dlStateVal.setTextColor(Ui.SUB);
+        }
         if (dlHintVal != null) {
             dlHintVal.setTextColor(Ui.ACCENT);
-            dlHintVal.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            if (!dlBusy) dlHintVal.setText(done ? "重新下载" : "开始");
+            dlHintVal.setTypeface(Ui.face(this, Ui.W700));
+            if (!dlBusy) {
+                dlHintVal.setText(done ? "重新下载"
+                        : (have > 0 ? "继续 " + ok + "/" + AsrDownload.PATHS.length : "开始"));
+            }
         }
         if (dlTrackRow != null) {
             dlTrackRow.setVisibility(dlBusy || (have > 0 && !done) ? View.VISIBLE : View.GONE);
         }
-        if (dlMeBar != null) dlMeBar.setProgress(total <= 0 ? 0 : (int) (have * 1000L / total));
+        if (dlMeBar != null) {
+            dlMeBar.setProgress(total <= 0 ? 0 : (int) (have * 1000L / total));
+        }
+        if (dlProgVal != null) {
+            boolean show = dlBusy || (have > 0 && !done);
+            dlProgVal.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show && !dlBusy) {
+                dlProgVal.setText("已下 " + ok + "/" + AsrDownload.PATHS.length
+                        + " 个文件 · " + AsrDownload.human(have) + " / " + AsrDownload.human(total)
+                        + "，点「继续」接着下");
+            }
+        }
+        if (dlErrVal != null) {
+            boolean show = !err.isEmpty() && !dlBusy;
+            dlErrVal.setVisibility(show ? View.VISIBLE : View.GONE);
+            dlErrVal.setText(show ? "上次没下完：" + err + "（点这里看是哪个文件）" : "");
+        }
     }
 
+    /** 诊断弹层：逐文件列清有没有、多大，顺带给「清空重来」。 */
     private void openDownloadSheet() {
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -1602,40 +1693,83 @@ public class MainActivity extends Activity {
         card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
         card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
 
-        TextView t = Ui.text(this, "语音识别资源", 17.5f, Ui.TEXT, Typeface.BOLD);
+        TextView t = Ui.text(this, "语音识别资源", 17.5f, Ui.TEXT, Ui.W800);
         t.setLetterSpacing(-0.01f);
         card.addView(t);
+
         TextView note = Ui.text(this,
                 "whisper-tiny 那 7 个文件，共 " + AsrDownload.human(AsrDownload.total())
-                        + "。下完存在本机，之后说话出字全在本机算，音频不出设备。",
-                12.5f, Ui.SUB, Typeface.NORMAL);
+                        + "。下完存在本机，说话出字全在本机算，音频不出设备。",
+                12.5f, Ui.SUB, Ui.W400);
         note.setLineSpacing(Ui.dp(this, 3), 1.12f);
-        note.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 14));
+        note.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 12));
         card.addView(note);
 
-        dlPb = new android.widget.ProgressBar(this, null,
-                android.R.attr.progressBarStyleHorizontal);
-        dlPb.setMax(1000);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 6));
-        dlPb.setLayoutParams(plp);
-        card.addView(dlPb);
+        String err = dlErr();
+        if (!err.isEmpty()) {
+            TextView eb = Ui.text(this, "上次失败：" + err, 11.5f, 0xFFB4453C, Ui.W600);
+            eb.setLineSpacing(Ui.dp(this, 2), 1.1f);
+            eb.setPadding(0, 0, 0, Ui.dp(this, 10));
+            card.addView(eb);
+        }
 
-        dlSt = Ui.text(this, "", 12, Ui.SUB, Typeface.NORMAL);
-        dlSt.setPadding(0, Ui.dp(this, 8), 0, 0);
-        card.addView(dlSt);
+        TextView list = Ui.text(this, AsrDownload.diag(this), 10.5f, Ui.SUB, Ui.W400);
+        list.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        list.setLineSpacing(Ui.dp(this, 2.5), 1.08f);
+        list.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
+        list.setBackground(Ui.round(Ui.FIELD, 12, this));
+        card.addView(list);
 
-        dlBtn = Ui.text(this, "开始下载", 15, 0xFFFFFFFF, Typeface.BOLD);
-        dlBtn.setGravity(Gravity.CENTER);
-        dlBtn.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
-        dlBtn.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+        boolean done = AsrDownload.complete(this);
+        TextView main = Ui.text(this, dlBusy ? "正在下载…" : (done ? "重新下载一遍" : "继续下载"),
+                15, 0xFFFFFFFF, Ui.W700);
+        main.setGravity(Gravity.CENTER);
+        main.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+        main.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = Ui.dp(this, 14);
-        dlBtn.setLayoutParams(blp);
-        card.addView(dlBtn);
+        mlp.topMargin = Ui.dp(this, 12);
+        main.setLayoutParams(mlp);
+        main.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+                if (dlBusy) {
+                    toast("正在下载，看这一行下面的进度");
+                    return;
+                }
+                if (AsrDownload.complete(MainActivity.this)) AsrDownload.clear(MainActivity.this);
+                paintMeDownload();
+                startDl();
+            }
+        });
+        card.addView(main);
 
-        TextView close = Ui.text(this, "关闭", 14.5f, Ui.SUB, Typeface.BOLD);
+        TextView wipe = Ui.text(this, "清空本机文件", 14.5f, 0xFFB4453C, Ui.W600);
+        wipe.setGravity(Gravity.CENTER);
+        wipe.setBackground(Ui.pressable(Ui.FIELD, 0xFFE7E4DE, 16, this));
+        wipe.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wlp.topMargin = Ui.dp(this, 8);
+        wipe.setLayoutParams(wlp);
+        wipe.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (dlBusy) {
+                    toast("先等这一轮结束");
+                    return;
+                }
+                AsrDownload.clear(MainActivity.this);
+                dlErr("");
+                paintMeDownload();
+                d.dismiss();
+                toast("本机的语音模型已清空");
+            }
+        });
+        card.addView(wipe);
+
+        TextView close = Ui.text(this, "关闭", 14.5f, Ui.SUB, Ui.W600);
         close.setGravity(Gravity.CENTER);
         close.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
         close.setOnClickListener(new View.OnClickListener() {
@@ -1655,83 +1789,6 @@ public class MainActivity extends Activity {
         }
         d.setCanceledOnTouchOutside(true);
         d.show();
-        dlPaint();
-    }
-
-    /** 按本机已下字节刷新进度条、说明与按钮（下载中不覆盖按钮文案）。 */
-    private void dlPaint() {
-        if (dlPb == null || dlSt == null || dlBtn == null) return;
-        long total = AsrDownload.total();
-        long have = AsrDownload.localBytes(this);
-        int permille = total <= 0 ? 0 : (int) (have * 1000L / total);
-        dlPb.setProgress(permille);
-        boolean done = have >= total;
-        if (!dlBusy) {
-            dlSt.setText(done ? "已下载完成 · " + AsrDownload.human(have)
-                    : (have > 0 ? AsrDownload.human(have) + " / " + AsrDownload.human(total)
-                    : "还没下载 · 共 " + AsrDownload.human(total)));
-            dlBtn.setText(done ? "删除本机文件" : (have > 0 ? "继续下载" : "开始下载"));
-            dlBtn.setBackground(Ui.pressable(done ? Ui.FIELD : Ui.ACCENT,
-                    done ? 0xFFE7E4DE : 0xFF24493C, 16, this));
-            dlBtn.setTextColor(done ? 0xFFB4453C : 0xFFFFFFFF);
-            dlBtn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (AsrDownload.complete(MainActivity.this)) {
-                        AsrDownload.clear(MainActivity.this);
-                        dlPaint();
-                        loadMe();
-                    } else {
-                        startDl();
-                    }
-                }
-            });
-        }
-    }
-
-    private void startDl() {
-        if (dlBusy) return;
-        dlBusy = true;
-        dlBtn.setEnabled(false);
-        dlBtn.setAlpha(0.5f);
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                String err = null;
-                try {
-                    AsrDownload.download(MainActivity.this, new AsrDownload.Progress() {
-                        @Override
-                        public void onTick(final long done, final long all) {
-                            Ui.ui.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (dlPb == null || dlSt == null) return;
-                                    dlPb.setProgress(all <= 0 ? 0 : (int) (done * 1000L / all));
-                                    dlSt.setText(AsrDownload.human(done) + " / " + AsrDownload.human(all)
-                                            + " · " + (all <= 0 ? 0 : done * 100 / all) + "%");
-                                }
-                            });
-                        }
-                    });
-                } catch (Exception e) {
-                    err = e.getMessage();
-                }
-                final String e2 = err;
-                Ui.ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        dlBusy = false;
-                        if (dlBtn != null) {
-                            dlBtn.setEnabled(true);
-                            dlBtn.setAlpha(1f);
-                        }
-                        if (e2 != null && dlSt != null) dlSt.setText("失败：" + e2);
-                        dlPaint();
-                        loadMe();
-                    }
-                });
-            }
-        });
     }
 
     private void openPairSheet() {
@@ -1874,9 +1931,9 @@ public class MainActivity extends Activity {
     }
 
     private TextView sectionLabel(String s) {
-        TextView t = Ui.text(this, s, 12, Ui.SUB, Typeface.BOLD);
+        TextView t = Ui.text(this, s, 11.5f, Ui.SUB, Ui.W800);   // 网页 .me-sec：800 / 11.5 / .08em
         t.setPadding(Ui.dp(this, 20), Ui.dp(this, 16), 0, Ui.dp(this, 6));
-        t.setLetterSpacing(0.06f);
+        t.setLetterSpacing(0.08f);
         return t;
     }
 
@@ -1920,7 +1977,7 @@ public class MainActivity extends Activity {
             LinearLayout item = Ui.column(this);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
             item.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
-            Ui.Icon ic = Ui.icon(this, icons[i], 22, Ui.SUB);
+            Ui.Icon ic = Ui.icon(this, icons[i], 22, 0xFF7D837F);   // 网页 .dock-btn 未选中色
             ic.setLayoutParams(new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
             // 图标外面套一层，是为了放网页 .dock-badge 那个未读总数小徽章
             FrameLayout icoBox = new FrameLayout(this);
@@ -1941,7 +1998,7 @@ public class MainActivity extends Activity {
             icoBox.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 22)));
             item.addView(icoBox);
-            TextView lb = Ui.text(this, labels[i], 11.5f, Ui.SUB, Typeface.NORMAL);
+            TextView lb = Ui.text(this, labels[i], 11.5f, 0xFF7D837F, Ui.W600);
             lb.setPadding(0, Ui.dp(this, 3), 0, 0);
             lb.setGravity(Gravity.CENTER);
             // 竖向 LinearLayout 默认给子视图 MATCH_PARENT 宽度，文字会贴左和图标错位，这里必须显式 WRAP_CONTENT
@@ -1972,10 +2029,10 @@ public class MainActivity extends Activity {
             View first = item.getChildAt(0);
             Ui.Icon ic = first instanceof Ui.Icon ? (Ui.Icon) first
                     : (Ui.Icon) ((FrameLayout) first).getChildAt(0);
-            ((TextView) item.getChildAt(1)).setTextColor(on ? Ui.ACCENT : Ui.SUB);
-            ((TextView) item.getChildAt(1)).setTypeface(Typeface.DEFAULT, on ? Typeface.BOLD : Typeface.NORMAL);
-            item.setAlpha(on ? 1f : 0.92f);
-            ic.setAlpha(on ? 1f : 0.8f);
+            ((TextView) item.getChildAt(1)).setTextColor(on ? Ui.ACCENT : 0xFF7D837F);
+            // 网页 .dock-btn 是 600，.dock-btn.active 是 800
+            ((TextView) item.getChildAt(1)).setTypeface(Ui.face(this, on ? Ui.W800 : Ui.W600));
+            ic.setIconColor(on ? Ui.ACCENT : 0xFF7D837F);
         }
     }
 

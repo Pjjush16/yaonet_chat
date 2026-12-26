@@ -207,7 +207,7 @@ public class ChatActivity extends Activity {
 
         LinearLayout nameBox = Ui.column(this);
         nameBox.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 6), 0);
-        nameView = Ui.text(this, title, 16, Ui.TEXT, Typeface.BOLD);
+        nameView = Ui.text(this, title, 16, Ui.TEXT, Ui.W800);   // 网页 .chat-title：800
         nameView.setSingleLine(true);
         nameView.setEllipsize(TextUtils.TruncateAt.END);
         nameBox.addView(nameView);
@@ -720,14 +720,26 @@ public class ChatActivity extends Activity {
                 try {
                     AsrDownload.download(ChatActivity.this, new AsrDownload.Progress() {
                         @Override
-                        public void onTick(long done, long total) {
+                        public void onTick(long done, long total, int index, String name) {
                             final int pct = (int) (done * 100 / Math.max(1, total));
                             if (pct == lastPct[0]) return;
                             lastPct[0] = pct;
+                            final int idx = index;
                             Ui.ui.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    tip("下载语音模型 " + pct + "%", 0);
+                                    tip("下载语音模型 " + (idx + 1) + "/" + AsrDownload.PATHS.length
+                                            + " · " + pct + "%", 0);
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onFile(int index, String name, long size) {
+                            Ui.ui.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    tip("正在下 " + name, 0);
                                 }
                             });
                         }
@@ -1495,7 +1507,7 @@ public class ChatActivity extends Activity {
                 kick.setText("移出");
                 kick.setTextSize(12.5f);
                 kick.setTextColor(0xFFB4453C);
-                kick.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                kick.setTypeface(Ui.face(this, Ui.W700));
                 kick.setPadding(Ui.dp(this, 9), Ui.dp(this, 3), Ui.dp(this, 9), Ui.dp(this, 3));
                 kick.setBackground(Ui.pressable(0x00000000, 0xFFF6E3DF, 8, this));
                 kick.setOnClickListener(new View.OnClickListener() {
@@ -1571,7 +1583,7 @@ public class ChatActivity extends Activity {
                                     add.setText("加入");
                                     add.setTextSize(12.5f);
                                     add.setTextColor(Ui.ACCENT);
-                                    add.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                                    add.setTypeface(Ui.face(this, Ui.W700));
                                     add.setPadding(Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3),
                                             Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3));
                                     add.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 8,
