@@ -1,0 +1,177 @@
+package org.yaonet.app;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.yaonet.core.Json;
+import org.yaonet.core.OneAuth;
+import org.yaonet.core.Session;
+
+import java.util.Map;
+
+/**
+ * 首屏：没登录就一张登录卡，点按钮跳系统浏览器做 PKCE 授权；
+ * 浏览器回跳 yaonet-shell://oauth/callback 时由同一个 Activity 接住 code。
+ */
+public class LoginActivity extends Activity {
+
+    static final String REDIRECT = "yaonet-shell://oauth/callback";
+
+    private SharedPreferences prefs;
+    private TextView hint;
+    private TextView button;
+    private boolean busy;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        prefs = getSharedPreferences("login", MODE_PRIVATE);
+        Ui.statusBar(this, Ui.BG, true);
+
+        Session s = Session.load();
+        if (s != null && !s.expired()) {
+            startActivity(new Intent(this, MainActivity.class));
+            finish();
+            return;
+        }
+        buildUi();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && intent.getData() != null) handleCallback(intent.getData());
+    }
+
+    private void buildUi() {
+        LinearLayout root = Ui.column(this);
+        root.setBackgroundColor(Ui.BG);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0);
+
+        // 照 web 的 .login：只有文字 logo（30/800，NET 用品牌绿），没有图形方块
+        LinearLayout brandRow = Ui.brand(this, 30f);
+        brandRow.setGravity(Gravity.CENTER);
+        root.addView(brandRow);
+
+        root.addView(Ui.space(this, Ui.dp(this, 10)));
+
+        TextView sub = Ui.text(this, "端到端加密聊天\n消息在设备上加密，服务器只存密文", 14, Ui.SUB, Typeface.NORMAL);
+        sub.setGravity(Gravity.CENTER);
+        sub.setLineSpacing(Ui.dp(this, 4), 1.1f);
+        root.addView(sub);
+
+        root.addView(Ui.space(this, Ui.dp(this, 22)));
+
+        // .cta：padding 13/26、圆角 16、品牌绿底
+        button = Ui.text(this, "用 YAONET 账号登录", 16, 0xFFFFFFFF, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(Ui.round(Ui.ACCENT, 16, this));
+        button.setPadding(Ui.dp(this, 26), Ui.dp(this, 13), Ui.dp(this, 26), Ui.dp(this, 13));
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startLogin();
+            }
+        });
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Ui.dp(this, 4);
+        root.addView(button, blp);
+
+        root.addView(Ui.space(this, Ui.dp(this, 18)));
+
+        hint = Ui.text(this, "会跳到系统浏览器授权，App 不接触你的密码", 12.5f, Ui.SUB, Typeface.NORMAL);
+        hint.setGravity(Gravity.CENTER);
+        root.addView(hint);
+
+        setContentView(root);
+    }
+
+    private void startLogin() {
+        if (busy) return;
+        try {
+            String verifier = OneAuth.newVerifier();
+            String state = OneAuth.newState();
+            String challenge = OneAuth.challengeOf(verifier);
+            prefs.edit().putString("verifier", verifier).putString("state", state)
+                    .putLong("at", System.currentTimeMillis()).apply();
+
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(
+                    OneAuth.buildAuthorizeUrl(REDIRECT, state, challenge)));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            if (hint != null) hint.setText("已打开浏览器，授权完会自动跳回来");
+        } catch (Exception e) {
+            Toast.makeText(this, "打不开登录页：" + e, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void handleCallback(Uri uri) {
+        final String code = uri.getQueryParameter("code");
+        final String state = uri.getQueryParameter("state");
+        String err = uri.getQueryParameter("error");
+        if (err != null) {
+            Toast.makeText(this, "授权被取消：" + err, Toast.LENGTH_LONG).show();
+            return;
+        }
+        String savedState = prefs.getString("state", null);
+        String verifier = prefs.getString("verifier", null);
+        if (code == null || verifier == null) {
+            Toast.makeText(this, "回跳参数不完整", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (savedState != null && !savedState.equals(state)) {
+            Toast.makeText(this, "state 不一致，已中止", Toast.LENGTH_LONG).show();
+            return;
+        }
+        busy = true;
+        if (hint != null) hint.setText("正在换取登录状态…");
+        if (button != null) button.setEnabled(false);
+
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    OneAuth.Result r = OneAuth.exchangeCode(code, verifier, REDIRECT);
+                    Session s = new Session();
+                    s.accessToken = r.accessToken;
+                    s.expiresAt = r.expiresAt;
+                    Map<String, Object> u = r.user;
+                    s.userId = Json.str(u.get("sub"), Json.str(u.get("id"), null));
+                    s.username = Json.str(u.get("preferred_username"), Json.str(u.get("username"), null));
+                    s.displayName = Json.str(u.get("name"), Json.str(u.get("nickname"), s.username));
+                    s.save();
+                    prefs.edit().remove("verifier").remove("state").apply();
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            startActivity(new Intent(LoginActivity.this, MainActivity.class));
+                            finish();
+                        }
+                    });
+                } catch (final Exception e) {
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            busy = false;
+                            if (button != null) button.setEnabled(true);
+                            if (hint != null) hint.setText("登录失败，可以再试一次");
+                            Toast.makeText(LoginActivity.this, "登录失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        });
+    }
+}
