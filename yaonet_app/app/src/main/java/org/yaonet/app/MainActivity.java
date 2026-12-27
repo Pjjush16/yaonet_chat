@@ -2876,7 +2876,25 @@ public class MainActivity extends Activity {
             listBox.addView(empty);
             return;
         }
-        for (Object o : convs) {
+        // 置顶的排到最前面。服务端已按最后一条消息时间倒序回来，这里只做一层稳定分组，
+        // 不动组内相对顺序。
+        List<Object> ordered = convs;
+        if (store != null) {
+            List<Object> pin = new ArrayList<>();
+            List<Object> rest = new ArrayList<>();
+            for (Object o : convs) {
+                String cid = Json.str(ImApi.asMap(o).get("id"), "");
+                String pv = cid.isEmpty() ? null : store.getKv("pin:" + cid);
+                if (pv != null && !pv.isEmpty()) pin.add(o);
+                else rest.add(o);
+            }
+            if (!pin.isEmpty()) {
+                List<Object> merged = new ArrayList<>(pin);
+                merged.addAll(rest);
+                ordered = merged;
+            }
+        }
+        for (Object o : ordered) {
             final Map<String, Object> c = ImApi.asMap(o);
             final String convId = Json.str(c.get("id"), "");
             long lastEpoch = Json.num(c.get("last_epoch"), Json.num(c.get("epoch"), 0));

@@ -677,10 +677,23 @@ public final class ImApi {
 
     /** 改群名 / 开关「拉人需群主确认」。两个参数都可以只传一个。 */
     public void patchGroup(String convId, String title, Boolean joinApproval) throws Exception {
+        patchGroup(convId, title, joinApproval, null);
+    }
+
+    public void patchGroup(String convId, String title, Boolean joinApproval, String notice) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         if (title != null) body.put("title", title);
         if (joinApproval != null) body.put("join_approval", joinApproval ? 1 : 0);
+        if (notice != null) body.put("notice", notice);
         Http.Resp r = Http.patchJson(IM_BASE + "/api/conversations/" + convId, Json.write(body), token);
+        if (!r.ok()) throw new IllegalStateException("保存失败：" + r);
+    }
+
+    /** 我在群里的昵称：只改自己那一条，不需要群主权限。 */
+    public void setMyAlias(String convId, String alias) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("alias", alias == null ? "" : alias);
+        Http.Resp r = Http.patchJson(IM_BASE + "/api/conversations/" + convId + "/me", Json.write(body), token);
         if (!r.ok()) throw new IllegalStateException("保存失败：" + r);
     }
 

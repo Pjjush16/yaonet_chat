@@ -1,6 +1,7 @@
 package org.yaonet.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.SharedPreferences;
@@ -70,6 +71,8 @@ public class ChatActivity extends Activity {
     private final Set<Long> seen = new HashSet<>();
     /** 还没拿到服务器序号的气泡（key 是负的临时 seq）。 */
     private final Map<Long, TextView> pendingBubbles = new LinkedHashMap<>();
+    /** 「清空聊天记录」之后的起点：从此以后只拉新消息，历史不再回来。 */
+    private long clearedSeq;
     private final Map<Long, TextView> mineBubbles = new LinkedHashMap<>();
     private final Map<Long, String> mineText = new LinkedHashMap<>();
     private final Map<Long, Long> mineAt = new LinkedHashMap<>();
@@ -160,6 +163,7 @@ public class ChatActivity extends Activity {
         title = getIntent().getStringExtra("title");
         avatarUrl = getIntent().getStringExtra("avatar");
         if (title == null || title.isEmpty()) title = "会话";
+        clearedSeq = readCleared();
         buildUi();
         Ui.io.execute(new Runnable() {
             @Override
@@ -280,6 +284,26 @@ public class ChatActivity extends Activity {
             }
         });
         bar.addView(lock);
+
+        // 右上角三个点 → 聊天信息（微信同位置）。群聊单聊都进同一个页面。
+        FrameLayout more = new FrameLayout(this);
+        more.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 10, this));
+        more.addView(Ui.icon(this, Ui.IC_MORE, 17, Ui.SUB),
+                new FrameLayout.LayoutParams(Ui.dp(this, 17), Ui.dp(this, 17), Gravity.CENTER));
+        more.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent i = new Intent(ChatActivity.this, ChatInfoActivity.class);
+                i.putExtra("conv", convId);
+                i.putExtra("title", title);
+                i.putExtra("avatar", avatarUrl);
+                i.putExtra("kind", memberCount > 2 ? "group" : "dm");
+                startActivityForResult(i, 1002);
+            }
+        });
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 30));
+        mlp.leftMargin = Ui.dp(this, 4);
+        bar.addView(more, mlp);
         root.addView(bar);
         root.addView(Ui.hLine(this));
 
@@ -1453,6 +1477,59 @@ public class ChatActivity extends Activity {
     }
 
     /** 把本地缓存的消息先铺到屏幕上，网络回来再补增量。 */
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != 1002 || res != RESULT_OK) return;
+        if (data != null) {
+            String t = data.getStringExtra("title");
+            if (t != null && !t.isEmpty()) {
+                title = t;
+                if (nameView != null) nameView.setText(t);
+            }
+        }
+        // 清空过记录就按新的起点重来，否则只是刷一次缓存
+        clearedSeq = readCleared();
+        restartFeed();
+    }
+
+    private long readCleared() {
+        String v = LocalStore.get(this).getKv("cleared:" + convId);
+        if (v == null || v.isEmpty()) return 0;
+        try {
+            return Long.parseLong(v);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 把当前会话的消息区清空重铺：内存状态、分隔线、空态都要一起复位。 */
+    private void restartFeed() {
+        seen.clear();
+        mineBubbles.clear();
+        mineText.clear();
+        mineAt.clear();
+        pendingBubbles.clear();
+        readSeqs.clear();
+        lastSeq = 0;
+        lastDay = "";
+        prevSender = "";
+        prevAt = 0;
+        emptyShown = false;
+        lockNote = null;
+        lockCount = 0;
+        if (feed != null) feed.removeAllViews();
+        restoreLocal();
+        final ImApi a = api;
+        if (a == null) return;
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                fetch(true);
+            }
+        });
+    }
+
     private void restoreLocal() {
         List<Map<String, Object>> local = LocalStore.get(this).recent(convId, 300);
         if (local.isEmpty()) return;
@@ -1532,7 +1609,8 @@ public class ChatActivity extends Activity {
         if (loading || api == null) return;
         loading = true;
         try {
-            List<Object> msgs = api.messages(convId, initial ? 0 : lastSeq);
+            long since = initial ? Math.max(clearedSeq, 0) : lastSeq;
+            List<Object> msgs = api.messages(convId, since);
             List<Object> members = api.members(convId);
             cachedMembers = members;
             memberCount = members.size();

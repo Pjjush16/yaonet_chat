@@ -226,6 +226,17 @@ final class LocalStore {
      * SQLite 的 bare column 语义：查询里只有一个 MAX/MIN 聚合时，同组的其它裸列
      * 取自产生该极值的那一行，所以这里 GROUP BY 出来就是每个会话的最新一条，不必开窗。
      */
+    /** 清空某个会话的本地缓存。列表预览是直接从 msgs 查的，删完自动变空。 */
+    void clearConv(String convId) {
+        if (convId == null || convId.isEmpty()) return;
+        synchronized (this) {
+            try {
+                helper.getWritableDatabase().delete("msgs", "conv_id = ?", new String[]{convId});
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     java.util.Map<String, String> lastTexts() {
         java.util.Map<String, String> out = new LinkedHashMap<>();
         synchronized (this) {

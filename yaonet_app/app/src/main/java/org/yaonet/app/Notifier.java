@@ -78,6 +78,9 @@ final class Notifier {
 
     /** 有消息：把那条常驻通知的文案换掉。 */
     static void message(Context c, String convId, String title, String body) {
+        // 聊天信息页里给这个会话开了「消息免打扰」就不弹，消息本身照常收发
+        String mv = LocalStore.get(c).getKv("mute:" + convId);
+        if (mv != null && !mv.isEmpty()) return;
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         ensureChannels(c);
