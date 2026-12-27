@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 
+import org.yaonet.chat.R;
+
 /**
  * 新消息的系统通知。
  *
