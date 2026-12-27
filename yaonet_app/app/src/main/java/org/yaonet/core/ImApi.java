@@ -419,7 +419,13 @@ public final class ImApi {
                     }
                 }
             }
-            epoch += 1; // 等不到就换一轮：绝不能复用同一轮，否则会覆盖别人的信封
+            // 等不到：轮次只能由服务端（成员变动）推进，不许自己 epoch+1。
+            // 以前这里自己跳一轮，服务端也跟着把全局轮次抬高，于是每换一台设备就抬一轮，
+            // 其他人的本地轮次永远落后、被 409 追着跑。现在只跟随服务端：它换轮了我跟过去，
+            // 没换轮说明这一轮的密钥在别人的设备上，这里只能失败。
+            long srv = serverEpoch(convId);
+            if (srv > epoch) return ensureConvKeyEx(convId, srv, memberIds);
+            return new ConvKey(null, epoch);
         }
 
         // 新建会话密钥，给每个成员设备各包一份信封
@@ -461,6 +467,9 @@ public final class ImApi {
         body.put("envelopes", outs);
         Http.Resp wr = post("/api/conversations/" + convId + "/keys", Json.write(body));
         if (!wr.ok()) {
+            // 服务端说轮次不对（都被它纠正成自己的真实轮次）：按它给的轮次重来一次
+            long srvEp = Json.num(wr.json().get("epoch"), 0);
+            if (srvEp > 0 && srvEp != epoch) return ensureConvKeyEx(convId, srvEp, memberIds);
             // 别人抢先建了这一轮：回头找自己的信封
             for (Object o : envelopes(convId, epoch)) {
                 Map<String, Object> e = asMap(o);
