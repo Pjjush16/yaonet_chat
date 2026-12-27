@@ -28,6 +28,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.yaonet.chat.R;
 import org.yaonet.core.Crypto;
 import org.yaonet.core.ImApi;
 import org.yaonet.core.Json;
@@ -1656,8 +1657,8 @@ public class ChatActivity extends Activity {
         }
 
         @Override
-        public void draw(Canvas c, CharSequence t, int start, int end, float x, Paint p,
-                         int top, int y, int bottom, Paint.FontMetricsInt fm) {
+        public void draw(Canvas c, CharSequence t, int start, int end, float x,
+                         int top, int y, int bottom, Paint p) {
             int cy = (top + bottom) / 2;
             d.setBounds((int) x, cy - h / 2, (int) x + w, cy + h / 2 + 1);
             d.draw(c);
