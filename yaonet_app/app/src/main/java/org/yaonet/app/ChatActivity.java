@@ -1382,8 +1382,16 @@ public class ChatActivity extends Activity {
                             return;
                         }
                         settlePending(tmp, fs, fa, text);
-                        // WS 没连上时没有推送会把这条带回来，主动补拉一次
-                        if (ws == null || !ws.isOpen()) fetch(false);
+                        // WS 没连上时没有推送会把这条带回来，主动补拉一次。
+                        // fetch 是同步阻塞的（直接发 HTTP），不能在主线程调。
+                        if (ws == null || !ws.isOpen()) {
+                            Ui.io.execute(new Runnable() {
+                                @Override
+                                public void run() {
+                                    fetch(false);
+                                }
+                            });
+                        }
                     }
                 });
             }
@@ -1427,7 +1435,17 @@ public class ChatActivity extends Activity {
             mineBubbles.put(seq, tv);
             mineText.put(seq, text);
             mineAt.put(seq, at);
-            tv.setText(metaText(text, at, true, readSeqs.contains(seq), false));
+            // 这里可能跑在 WS 回调或 fetch 的后台线程，View 只能回主线程改
+            final TextView target = tv;
+            final long fs = seq;
+            final long fa = at;
+            final String ft = text;
+            Ui.ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    target.setText(metaText(ft, fa, true, readSeqs.contains(fs), false));
+                }
+            });
             LocalStore.get(this).save(convId, seq, session.userId, at, true, text);
             return true;
         }
