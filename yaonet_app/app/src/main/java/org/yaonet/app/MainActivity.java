@@ -75,7 +75,6 @@ public class MainActivity extends Activity {
     private LinearLayout dock;
     private LinearLayout meBody;
     private TextView dockBadge;
-    private View dockRing;
     private String myAvatar = "";
     /** 只在进程内保存：主密码绝不落盘。有它才能自动续备份。 */
     private static String MASTER_SECRET = null;
@@ -2559,26 +2558,25 @@ public class MainActivity extends Activity {
             icoBox.addView(ic, new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
             if (i == 0) {
                 // 网页 .dock-badge 有 box-shadow:0 0 0 2px var(--panel)，让徽章和图标分开。
-                // 安卓这边等价成底下垫一圈面板色的圆角块，徽章盖在中间。
-                View ring = new View(this);
-                ring.setBackground(Ui.round(Ui.CARD, 11, this));
-                ring.setVisibility(View.GONE);
-                FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
-                        Ui.dp(this, 21), Ui.dp(this, 21), Gravity.TOP | Gravity.END);
-                rlp.topMargin = -Ui.dp(this, 9);
-                rlp.rightMargin = -Ui.dp(this, 10);
-                icoBox.addView(ring, rlp);
-                dockRing = ring;
-
+                // 之前用「底下垫一块面板色圆角块」模拟，结果那块白圆把徽章下半压掉了，
+                // 只剩半个绿饼。改成徽章自己带 2dp 描边——一个 View，没有层级可打架。
                 dockBadge = Ui.text(this, "", 10.5f, 0xFFFFFFFF, Typeface.BOLD);
                 dockBadge.setGravity(Gravity.CENTER);
                 dockBadge.setIncludeFontPadding(false);
-                dockBadge.setBackground(Ui.round(Ui.ACCENT, 9, this));
+                // 外层白圈 + 内层绿圆，inset 2dp 就是网页那圈 box-shadow；
+                // 用 LayerDrawable 而不是 stroke，文字排版不受描边挤压
+                android.graphics.drawable.GradientDrawable outer = Ui.round(Ui.CARD, 9, this);
+                android.graphics.drawable.GradientDrawable inner = Ui.round(Ui.ACCENT, 7, this);
+                android.graphics.drawable.LayerDrawable ld =
+                        new android.graphics.drawable.LayerDrawable(
+                                new android.graphics.drawable.Drawable[]{outer, inner});
+                ld.setLayerInset(1, Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
+                dockBadge.setBackground(ld);
                 dockBadge.setPadding(Ui.dp(this, 5), 0, Ui.dp(this, 5), 0);
-                dockBadge.setMinWidth(Ui.dp(this, 17));
+                dockBadge.setMinWidth(Ui.dp(this, 18));
                 dockBadge.setVisibility(View.GONE);
                 FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 17), Gravity.TOP | Gravity.END);
+                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 18), Gravity.TOP | Gravity.END);
                 // 网页 .dock-badge 是 left:13px / top:-7px（图标 22px 宽），换算成右边距
                 blp.topMargin = -Ui.dp(this, 7);
                 blp.rightMargin = -Ui.dp(this, 8);
@@ -2979,7 +2977,9 @@ public class MainActivity extends Activity {
             right.setGravity(Gravity.END);
             long at = Json.num(c.get("last_at"), Json.num(c.get("created_at"), 0));
             TextView time = Ui.text(this, Ui.listTime(at), 11, Ui.SUB, Typeface.NORMAL);
-            right.addView(time);
+            // 竖直布局里的子 View 默认宽 MATCH_PARENT，会把「17:20」硬裁成「17:」
+            right.addView(time, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             if (unread > 0) {
                 TextView badge = Ui.text(this, unread > 99 ? "99+" : String.valueOf(unread), 11,
                         0xFFFFFFFF, Typeface.BOLD);
@@ -2992,7 +2992,8 @@ public class MainActivity extends Activity {
                 badge.setMinWidth(Ui.dp(this, 18));
                 right.addView(badge, blp);
             }
-            card.addView(right);
+            card.addView(right, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             card.setClickable(true);
             card.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -3059,7 +3060,6 @@ public class MainActivity extends Activity {
     /** 网页 .dock-badge：dock 上「聊天」那一格右上角的未读总数，超过 99 显示 99+。 */
     private void setDockBadge(long n) {
         if (dockBadge == null) return;
-        if (dockRing != null) dockRing.setVisibility(n <= 0 ? View.GONE : View.VISIBLE);
         if (n <= 0) {
             dockBadge.setVisibility(View.GONE);
             return;
