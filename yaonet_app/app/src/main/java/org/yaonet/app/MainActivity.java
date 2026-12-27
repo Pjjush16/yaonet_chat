@@ -2487,11 +2487,70 @@ public class MainActivity extends Activity {
         return wrap;
     }
 
+    private View paneOf(int t) {
+        if (t == TAB_CHAT) return chatPane;
+        if (t == TAB_PEOPLE) return peoplePane;
+        return mePane;
+    }
+
+    private void slideTo(final int from, final int to) {
+        final View out = paneOf(from);
+        final View in = paneOf(to);
+        if (out == null || in == null) return;
+
+        int w = content == null ? 0 : content.getWidth();
+        if (w <= 0) w = getResources().getDisplayMetrics().widthPixels;
+        float travel = Math.min(Ui.dp(this, 28), w * 0.10f);
+        final float dir = to > from ? 1f : -1f;   // 往右切：新页自右侧来
+
+        in.setVisibility(View.VISIBLE);
+        in.setTranslationX(dir * travel);
+        in.setAlpha(0f);
+        in.animate().translationX(0f).alpha(1f)
+                .setDuration(190)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f))
+                .start();
+
+        out.setVisibility(View.VISIBLE);
+        out.animate().translationX(-dir * travel * 0.45f).alpha(0f)
+                .setDuration(150)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        // 动画期间用户可能又切了一次：只在仍然是「该退场的那一页」时才收尾
+                        if (tab == to) {
+                            out.setVisibility(View.GONE);
+                            out.setTranslationX(0f);
+                            out.setAlpha(1f);
+                        }
+                    }
+                })
+                .start();
+    }
+
     private void selectTab(int t) {
+        int from = tab;
         tab = t;
-        chatPane.setVisibility(t == TAB_CHAT ? View.VISIBLE : View.GONE);
-        peoplePane.setVisibility(t == TAB_PEOPLE ? View.VISIBLE : View.GONE);
-        mePane.setVisibility(t == TAB_ME ? View.VISIBLE : View.GONE);
+
+        // 三个页是同尺寸叠在 FrameLayout 里的，切的时候做一次方向感知的横向转场：
+        // 往右边的页切，新页从右侧推入、旧页往左退；反过来镜像。位移只用 28dp 左右，
+        // 大了会露出底下的空白，小了看不出来。
+        for (int i = 0; i <= 2; i++) {
+            View v = paneOf(i);
+            if (v == null) continue;
+            v.animate().cancel();
+            v.setTranslationX(0f);
+            v.setAlpha(1f);
+        }
+
+        if (from == t) {
+            chatPane.setVisibility(t == TAB_CHAT ? View.VISIBLE : View.GONE);
+            peoplePane.setVisibility(t == TAB_PEOPLE ? View.VISIBLE : View.GONE);
+            mePane.setVisibility(t == TAB_ME ? View.VISIBLE : View.GONE);
+        } else {
+            slideTo(from, t);
+        }
         // 联系人页每次切过来都重读：好友、备注、申请角标都可能在这期间变了
         if (t == TAB_PEOPLE && session != null) {
             loadFriends(query == null ? "" : query.getText().toString().trim());
