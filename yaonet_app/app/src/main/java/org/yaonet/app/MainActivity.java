@@ -92,6 +92,16 @@ public class MainActivity extends Activity {
 
     // 左上角品牌位的「加载中 → YAONET」转场
     private LocalStore store;
+
+    // ---- 自更新：dock 下方那条绿色横条 ----
+    private FrameLayout updateBar;
+    private TextView updateText;
+    private View updateProg;
+    private long updId = -1;
+    private String updVer = "";
+    private String updUrl = "";
+    private long updSize = 0;
+
     private FrameLayout brandSlot;
     private TextView brandLoading;
     private LinearLayout brandView;
@@ -329,6 +339,8 @@ public class MainActivity extends Activity {
         unlockRemembered();
         autoRefreshBackup();
         askNotifyPermission();
+        resumeUpdate();   // 先恢复上次没下完的，再判断要不要查新版本
+        checkUpdate();
     }
 
     @Override
@@ -393,6 +405,10 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         root.addView(buildDock());
+        // 横条放在 dock 之下、屏幕最底：它不是悬浮层，占自己那 34dp，
+        // 出现时 content 自动让位，不会盖住列表最后一条。
+        root.addView(buildUpdateBar(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 34)));
         setContentView(root);
         selectTab(TAB_CHAT);
     }
@@ -2969,6 +2985,200 @@ public class MainActivity extends Activity {
         }
         dockBadge.setText(n > 99 ? "99+" : String.valueOf(n));
         dockBadge.setVisibility(View.VISIBLE);
+    }
+
+    // ---------------- 自更新 ----------------
+
+    /**
+     * dock 下方那条「发现新版本」。绿色取自品牌主色，白字 + 右侧一个下箭头，
+     * 括号里是安装包体积——用户点之前得知道要耗多少流量。
+     */
+    private FrameLayout buildUpdateBar() {
+        FrameLayout bar = new FrameLayout(this);
+        bar.setBackgroundColor(Ui.ACCENT);
+        bar.setVisibility(View.GONE);
+
+        LinearLayout line = Ui.row(this);
+        line.setGravity(Gravity.CENTER);
+        line.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+
+        updateText = Ui.text(this, "", 12.5f, 0xFFFFFFFF, Ui.W600);
+        updateText.setSingleLine(true);
+        updateText.setEllipsize(TextUtils.TruncateAt.END);
+        updateText.setGravity(Gravity.CENTER);
+        line.addView(updateText);
+
+        Ui.Icon arrow = Ui.icon(this, Ui.IC_DOWN, 14, 0xFFFFFFFF);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(Ui.dp(this, 14), Ui.dp(this, 14));
+        alp.leftMargin = Ui.dp(this, 7);
+        line.addView(arrow, alp);
+
+        bar.addView(line, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+
+        // 下载进度：贴在横条最下沿的一条亮线，从 0 长到满宽
+        updateProg = new View(this);
+        updateProg.setBackgroundColor(0xE6FFFFFF);
+        bar.addView(updateProg, new FrameLayout.LayoutParams(
+                0, Ui.dp(this, 2.5f), Gravity.BOTTOM | Gravity.START));
+
+        bar.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onUpdateTap();
+            }
+        });
+        updateBar = bar;
+        return bar;
+    }
+
+    private void checkUpdate() {
+        if (updId > 0) return;   // 正在下载，别再查
+        final SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
+        long now = System.currentTimeMillis();
+        // 十分钟一次：版本文件只有一个 JSON，但没必要每次回到前台都打一发
+        if (now - sp.getLong("upd_check_at", 0) < 10 * 60 * 1000L) return;
+        sp.edit().putLong("upd_check_at", now).apply();
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                final Map<String, Object> m = Updater.latest(MainActivity.this);
+                if (m == null) return;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isFinishing() && !isDestroyed()) showUpdateBar(m);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showUpdateBar(Map<String, Object> m) {
+        String ver = Json.str(m.get("versionName"), "");
+        String url = Json.str(m.get("url"), "");
+        if (ver.isEmpty() || url.isEmpty()) return;
+        updVer = ver;
+        updUrl = url;
+        updSize = Json.num(m.get("size"), Json.num(m.get("sizeBytes"), 0));
+        updateText.setText(updateTip());
+        ensureUpdateBarVisible();
+    }
+
+    /** 「发现新版本 0.12.4（20.1 MB）」；体积缺失时就别留一对空括号。 */
+    private String updateTip() {
+        String size = Updater.sizeText(updSize);
+        return "发现新版本 " + updVer + (size.isEmpty() ? "" : "（" + size + "）");
+    }
+
+    private void ensureUpdateBarVisible() {
+        if (updateBar == null || updateBar.getVisibility() == View.VISIBLE) return;
+        updateBar.setVisibility(View.VISIBLE);
+        updateBar.setAlpha(0f);
+        updateBar.setTranslationY(Ui.dp(this, 34));
+        updateBar.animate().alpha(1f).translationY(0f)
+                .setDuration(240)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+                .start();
+    }
+
+    private void paintUpdate(String text, int pct) {
+        if (updateText != null) updateText.setText(text);
+        if (updateProg == null || updateBar == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) updateProg.getLayoutParams();
+        int w = updateBar.getWidth();
+        lp.width = (pct < 0 || w <= 0) ? 0 : (int) (w * Math.min(100, pct) / 100f);
+        updateProg.setLayoutParams(lp);
+    }
+
+    private void onUpdateTap() {
+        if (updId > 0) {
+            long[] p = Updater.progress(this, updId);
+            if (Updater.done(p)) {
+                if (!Updater.install(this, updId)) {
+                    toast("先允许「安装未知应用」，再点一次");
+                }
+                return;
+            }
+            if (Updater.failed(p)) {
+                // 下载器那头失败了就重来一次，不清掉状态用户只能干等
+                updId = -1;
+                getSharedPreferences("yaonet_prefs", 0).edit().remove("upd_id").apply();
+                startUpdate();
+                return;
+            }
+            toast("正在下载 " + (int) p[1] + "%");
+            return;
+        }
+        startUpdate();
+    }
+
+    private void startUpdate() {
+        if (updUrl == null || updUrl.isEmpty()) return;
+        long id = Updater.start(this, updUrl, updVer);
+        if (id <= 0) {
+            toast("调不起系统下载器");
+            return;
+        }
+        updId = id;
+        getSharedPreferences("yaonet_prefs", 0).edit()
+                .putLong("upd_id", id)
+                .putString("upd_ver", updVer)
+                .putString("upd_url", updUrl)
+                .putLong("upd_size", updSize)
+                .apply();
+        paintUpdate("正在下载 0%", 0);
+        Ui.ui.removeCallbacks(updPoll);
+        Ui.ui.postDelayed(updPoll, 700);
+    }
+
+    /** 轮询系统下载器。曲线救国，但比自己去写断点续传稳得多。 */
+    private final Runnable updPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (updId <= 0) return;
+            long[] p = Updater.progress(MainActivity.this, updId);
+            if (Updater.done(p)) {
+                paintUpdate("点击安装 " + updVer, -1);
+                return;
+            }
+            if (Updater.failed(p)) {
+                updId = -1;
+                getSharedPreferences("yaonet_prefs", 0).edit().remove("upd_id").apply();
+                paintUpdate("下载失败，点击重试", -1);
+                return;
+            }
+            paintUpdate("正在下载 " + (int) p[1] + "%", (int) p[1]);
+            Ui.ui.postDelayed(this, 800);
+        }
+    };
+
+    /** 回到前台时把上次没下完的接回来：下载器是系统进程，App 死了它还在跑。 */
+    private void resumeUpdate() {
+        if (updId > 0 || updateBar == null) return;
+        SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
+        long id = sp.getLong("upd_id", -1);
+        if (id <= 0) return;
+        updVer = sp.getString("upd_ver", "");
+        updUrl = sp.getString("upd_url", "");
+        updSize = sp.getLong("upd_size", 0);
+        if (updVer.isEmpty() || updUrl.isEmpty()) {
+            sp.edit().remove("upd_id").apply();
+            return;
+        }
+        long[] p = Updater.progress(this, id);
+        if (Updater.failed(p)) {
+            sp.edit().remove("upd_id").apply();
+            return;
+        }
+        updId = id;
+        if (Updater.done(p)) {
+            paintUpdate("点击安装 " + updVer, -1);
+        } else {
+            paintUpdate("正在下载 " + (int) p[1] + "%", (int) p[1]);
+            Ui.ui.postDelayed(updPoll, 800);
+        }
+        ensureUpdateBarVisible();
     }
 
     // ---------------- 联系人 ----------------

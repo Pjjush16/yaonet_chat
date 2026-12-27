@@ -11,6 +11,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- 引导用户把本应用排除在电池优化之外（Doze 会掐断长连接） -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 自更新：下载完的 apk 要拉系统安装器装上 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 9 及以下，DownloadManager 往公共下载目录写文件要这条；
+         10 起分区存储接管，不再需要，所以限定 maxSdkVersion 免得新系统上白要一个权限 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <!-- Android 11+ 要查「谁支持 Custom Tabs」，得先把这条 action 声明可见，
          否则 queryIntentServices 永远返回空，只能退回普通标签页。 -->
