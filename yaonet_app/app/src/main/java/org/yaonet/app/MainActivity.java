@@ -25,6 +25,7 @@ import org.yaonet.core.Crypto;
 import org.yaonet.core.KeyBackup;
 import org.yaonet.core.ImApi;
 import org.yaonet.core.Json;
+import org.yaonet.core.SecretBox;
 import org.yaonet.core.Session;
 
 import java.util.ArrayList;
@@ -77,6 +78,10 @@ public class MainActivity extends Activity {
     /** 只在进程内保存：主密码绝不落盘。有它才能自动续备份。 */
     private static String MASTER_SECRET = null;
     private static long LAST_BACKUP_AT = 0;
+    /** 当前前台实例。会话页要续备份时通过它转一手，不用把 api/session 也搬成静态。 */
+    private static MainActivity CURRENT = null;
+    /** 本机是否已记住主密码的缓存，避免每次渲染都查一次系统密钥库。 */
+    private static Boolean KEEP_READY = null;
     private View[] dockViews = new View[3];
     private Ws hubWs;
     private long lastReloadAt = 0;
@@ -93,6 +98,8 @@ public class MainActivity extends Activity {
             return;
         }
         buildUi();
+        CURRENT = this;
+        unlockRemembered();
         handlePairIntent(getIntent());
         maybeOfferRestore();
         // 拉起后台连接服务：它的常驻通知就是「当前没有新消息」那条
@@ -143,6 +150,7 @@ public class MainActivity extends Activity {
         reload();
         loadMe();
         connectHub();
+        unlockRemembered();
         autoRefreshBackup();
         askNotifyPermission();
     }
@@ -171,6 +179,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (CURRENT == this) CURRENT = null;
         super.onDestroy();
         closeHub();
     }
@@ -547,16 +556,54 @@ public class MainActivity extends Activity {
         g2.addView(Ui.hLine(this));
         g2.addView(meRow3(Ui.IC_SAVE, "备份覆盖密钥", null, nk + " 组会话密钥", Ui.TEXT, null));
         g2.addView(Ui.hLine(this));
-        g2.addView(meRow3(Ui.IC_REFRESH, "备份更新方式", null,
-                MASTER_SECRET != null ? "已解锁 · 自动续" : "未解锁 · 手动", Ui.TEXT,
+        g2.addView(meRow3(Ui.IC_REFRESH, "自动续备份", null,
+                MASTER_SECRET != null ? "已解锁 · 自动" : "未解锁 · 手动", Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         toast(MASTER_SECRET != null
-                                ? "这次打开 App 后输过主密码，密钥有变动时会自动续一份"
-                                : "设置或恢复时输过主密码，之后才会自动续备份。主密码不落盘，关掉 App 就忘掉。");
+                                ? "主密码已在本机解锁，密钥有变动时会自动加密上传"
+                                : "还没解锁。设一次主密码、或点下面「记住主密码」，之后就会自动续。");
                     }
                 }));
+        g2.addView(Ui.hLine(this));
+        LinearLayout keepRow = meRow3(Ui.IC_KEY, "记住主密码",
+                "用系统密钥库把这台的解锁凭证加密存本地，换机后自动失效",
+                keepMaster() ? (keepReady() ? "已记住" : "未记住") : "已关闭", Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (keepMaster()) {
+                            Ui.sheet(MainActivity.this, "关闭后每次都要重新输入",
+                                    "关闭后主密码不在本机保存：每次重新打开 App 都要再输一次，才能自动续备份。\n\n"
+                                            + "已经上传的备份不受影响，换设备照样能用主密码恢复。",
+                                    "关闭并清除", "算了", new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            prefs().edit().putBoolean("keep_master", false).apply();
+                                            SecretBox.clear(MainActivity.this);
+                                            KEEP_READY = false;
+                                            MASTER_SECRET = null;
+                                            toast("已清除本机记住的主密码");
+                                            loadMe();
+                                        }
+                                    });
+                        } else {
+                            String s2 = MASTER_SECRET;
+                            if (s2 == null || s2.isEmpty()) {
+                                toast("先在「恢复与备份」里输一次主密码");
+                                return;
+                            }
+                            prefs().edit().putBoolean("keep_master", true).apply();
+                            SecretBox.put(MainActivity.this, s2);
+                            toast(keepReady()
+                                    ? "已记住，下次打开不用再输"
+                                    : "这台机器的密钥库不可用，只能手动输");
+                            loadMe();
+                        }
+                    }
+                });
+        g2.addView(keepRow);
         meBody.addView(g2);
         loadBackupState(rkVal);
 
@@ -705,6 +752,9 @@ public class MainActivity extends Activity {
                             @Override
                             public void run() {
                                 Session.clear();
+                                SecretBox.clear(MainActivity.this);   // 退登就把本机记住的主密码一起抹掉
+                                KEEP_READY = false;
+                                MASTER_SECRET = null;
                                 MsgService.stop(MainActivity.this);   // 登录态没了，别留着后台连接
                                 startActivity(new Intent(MainActivity.this, LoginActivity.class));
                                 finish();
@@ -1141,6 +1191,7 @@ public class MainActivity extends Activity {
                     n = KeyBackup.save(api, session.userId, identity, secret);
                     MASTER_SECRET = secret;
                     LAST_BACKUP_AT = System.currentTimeMillis();
+                    rememberMaster(secret);
                 } catch (Exception e) {
                     err = e.getMessage();
                 }
@@ -1206,6 +1257,7 @@ public class MainActivity extends Activity {
                         }
                         MASTER_SECRET = secret;
                         LAST_BACKUP_AT = System.currentTimeMillis();
+                        rememberMaster(secret);
                         api = null;
                         identity = null;
                         toast("已恢复 " + n2 + " 组会话密钥，正在重载");
@@ -1220,6 +1272,45 @@ public class MainActivity extends Activity {
     }
 
     /** 主密码只在进程内：这次输过，就顺手把备份续上一份（5 分钟节流）。 */
+    private SharedPreferences prefs() {
+        return getSharedPreferences("yaonet_prefs", 0);
+    }
+
+    /** 本机默认记住主密码（AndroidKeyStore 加密后存本地），换机后自然失效。 */
+    private boolean keepMaster() {
+        return prefs().getBoolean("keep_master", true);
+    }
+
+    /**
+     * 冷启动时把上次记住的主密码取回来。
+     * 只影响「能不能自动续备份」，拿不到就当没设过，绝不阻断使用。
+     */
+    private void unlockRemembered() {
+        if (MASTER_SECRET != null) return;
+        if (!keepMaster()) return;
+        String s = SecretBox.get(this);
+        if (s != null && !s.isEmpty()) MASTER_SECRET = s;
+    }
+
+    private boolean keepReady() {
+        if (KEEP_READY == null) KEEP_READY = SecretBox.has(this);
+        return KEEP_READY;
+    }
+
+    private void rememberMaster(String secret) {
+        if (!keepMaster()) return;
+        SecretBox.put(this, secret);
+        KEEP_READY = SecretBox.has(this);
+    }
+
+    /** 会话页新拿到一把密钥时，转到这里续一份备份。 */
+    public static void pokeBackup() {
+        MainActivity m = CURRENT;
+        if (m == null) return;
+        m.unlockRemembered();
+        m.autoRefreshBackup();
+    }
+
     private void autoRefreshBackup() {
         final String secret = MASTER_SECRET;
         if (secret == null) return;

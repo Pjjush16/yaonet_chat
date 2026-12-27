@@ -186,6 +186,8 @@ public class ChatActivity extends Activity {
         if (MsgService.isEnabled(this)) Notifier.idle(this);
         connectWs();
         scheduleFallback();
+        // 会话里随时可能落下新 epoch 的密钥，顺手触发一次续备份（内部有 5 分钟节流）
+        MainActivity.pokeBackup();
     }
 
     @Override
