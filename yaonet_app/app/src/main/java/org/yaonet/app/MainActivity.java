@@ -495,6 +495,8 @@ public class MainActivity extends Activity {
         // ---- 通知与后台 ----
         meBody.addView(sectionLabel("通知与后台"));
         LinearLayout gNotify = groupBox();
+        // 行还没建好就要在点击回调里用到它，用个槽位避开「未初始化」
+        final LinearLayout[] bgRowRef = new LinearLayout[1];
         LinearLayout bgRow = meRow3(Ui.IC_CHAT, "后台保持连接",
                 "关掉后，系统清理进程时可能收不到新消息", "", Ui.TEXT,
                 new View.OnClickListener() {
@@ -502,12 +504,13 @@ public class MainActivity extends Activity {
                     public void onClick(View v) {
                         boolean on = !MsgService.isEnabled(MainActivity.this);
                         MsgService.setEnabled(MainActivity.this, on);
-                        refreshBgRow(bgRow);
+                        refreshBgRow(bgRowRef[0]);
                         toast(on
                                 ? "已开启：通知栏会常驻一条「当前没有新消息」"
                                 : "已关闭：只有打开这个应用时才收得到");
                     }
                 });
+        bgRowRef[0] = bgRow;
         refreshBgRow(bgRow);
         gNotify.addView(bgRow);
         gNotify.addView(Ui.hLine(this));
