@@ -1611,7 +1611,7 @@ public class ChatActivity extends Activity {
                     // 拉回来时这条已经撤回了：直接画占位，别去解密（密文已被清空）
                     if (seq > lastSeq) lastSeq = seq;
                     LocalStore.get(this).revoke(convId, seq);
-                    addRevokeLine(sender.equals(session.userId), seq);
+                    addRevokeLine(whoName(sender), seq, -1);
                     continue;
                 }
                 if ("system".equals(kind)) {
