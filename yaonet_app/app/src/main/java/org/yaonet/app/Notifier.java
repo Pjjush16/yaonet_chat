@@ -87,6 +87,43 @@ final class Notifier {
         }
     }
 
+    /** 别的设备在请求接收密钥：点开就能确认。 */
+    static void pairRequest(Context c, String pairId, String who) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        ensureChannels(c);
+        Intent i = new Intent(c, MainActivity.class);
+        i.putExtra("pair", pairId);
+        i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pi = PendingIntent.getActivity(c, pairId.hashCode(), i, flags);
+
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            b = new Notification.Builder(c, CH_MSG);
+        } else {
+            b = new Notification.Builder(c);
+        }
+        String text = (who == null || who.isEmpty() ? "一台新设备" : who) + " 想接收这台的聊天密钥，点开确认";
+        b.setSmallIcon(SMALL_ICON)
+                .setContentTitle("新设备请求接收密钥")
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setColor(Ui.ACCENT)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setAutoCancel(false);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            b.setPriority(Notification.PRIORITY_HIGH);
+            b.setDefaults(Notification.DEFAULT_ALL);
+        }
+        try {
+            nm.notify(ID, b.build());
+        } catch (Exception ignored) {
+        }
+    }
+
     /** 用户关掉后台连接：通知整条撤掉。 */
     static void cancel(Context c) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

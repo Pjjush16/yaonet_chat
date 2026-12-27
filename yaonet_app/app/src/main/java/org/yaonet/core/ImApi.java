@@ -98,6 +98,38 @@ public final class ImApi {
         return r.json();
     }
 
+    // ---------------- 设备配对迁移 ----------------
+
+    /** 新设备发起：把自己的公钥挂到服务器，等同账号的老设备来点同意。 */
+    public String pairStart(String pubJwk, String name) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("device_id", dev.id);
+        body.put("pub", pubJwk);
+        body.put("name", name == null ? dev.name : name);
+        Http.Resp r = post("/api/pair", Json.write(body));
+        if (!r.ok()) throw new IllegalStateException("发起配对失败：" + r);
+        return Json.str(r.json().get("id"), "");
+    }
+
+    /** 新设备轮询：老设备还没点就是 pending，点完带回密文包。 */
+    public Map<String, Object> pairStatus(String id) throws Exception {
+        Http.Resp r = get("/api/pair/" + java.net.URLEncoder.encode(id, "UTF-8")
+                + "?device=" + java.net.URLEncoder.encode(dev.id, "UTF-8"));
+        if (!r.ok()) throw new IllegalStateException("查询配对失败：" + r);
+        return r.json();
+    }
+
+    /** 老设备同意：把打包好的密文交给服务器。 */
+    public void pairProvide(String id, String blob, String iv, String fromPub) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("device_id", dev.id);
+        body.put("blob", blob);
+        body.put("iv", iv);
+        body.put("from_pub", fromPub);
+        Http.Resp r = post("/api/pair/" + java.net.URLEncoder.encode(id, "UTF-8") + "/provide", Json.write(body));
+        if (!r.ok()) throw new IllegalStateException("交付失败：" + r);
+    }
+
     /** 退出某台设备：服务端一并删掉它的信封，它再也解不开新消息。 */
     public void kickDevice(String id) throws Exception {
         Http.Resp r = Http.delete(IM_BASE + "/api/devices/" + id, token);

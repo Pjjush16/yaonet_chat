@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
             return;
         }
         buildUi();
+        handlePairIntent(getIntent());
         maybeOfferRestore();
         // 拉起后台连接服务：它的常驻通知就是「当前没有新消息」那条
         MsgService.start(this);
@@ -686,6 +687,16 @@ public class MainActivity extends Activity {
         g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把密钥", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_CLOUD, "服务器", null, "chat.yaonet.de5.net", Ui.TEXT, null));
+
+        LinearLayout recvRow = meRow3(Ui.IC_DOWN, "从旧设备接收",
+                "旧手机还在手上时，一次搬完全部会话密钥", "开始", Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openReceiveSheet();
+                    }
+                });
+        g4.addView(recvRow);
         meBody.addView(g4);
 
         // ---- 退出登录 ----
@@ -1925,6 +1936,237 @@ public class MainActivity extends Activity {
         d.show();
     }
 
+    // ---------------- 从旧设备接收（不扫码：请求 + 旧设备一键同意） ----------------
+
+    private void openReceiveSheet() {
+        final Ui.Sheet sh = Ui.newSheet(this);
+        sh.body.addView(sheetTitle("从旧设备接收"));
+        sh.body.addView(sheetNote("在旧手机上打开 YAONET，会弹一条「新设备请求接收密钥」，点同意就会把全部会话密钥发过来。"
+                + "\n\n密钥在旧手机上用这台设备的公钥加密后再上传，服务器全程只有密文、打不开。"));
+        final TextView state = Ui.text(this, "正在发送请求…", 13.5f, Ui.SUB, Typeface.NORMAL);
+        state.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        sh.body.addView(state);
+        sh.body.addView(actionRow(Ui.IC_REFRESH, "重新发一次请求",
+                "旧手机没反应时点这个（十分钟内有效）",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        beginPair(sh, state);
+                    }
+                }));
+        sh.show();
+        beginPair(sh, state);
+    }
+
+    private void beginPair(final Ui.Sheet sh, final TextView state) {
+        state.setText("正在发送请求…");
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String id = null, err = null;
+                try {
+                    ensureApi();
+                    id = api.pairStart(identity.pubJwkJson, identity.name);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String pid = id;
+                final String e1 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e1 != null) {
+                            state.setText("发起失败：" + e1);
+                            return;
+                        }
+                        state.setText("已发出，等旧手机确认…");
+                        pollPair(pid, sh, state, 0);
+                    }
+                });
+            }
+        });
+    }
+
+    private void pollPair(final String pairId, final Ui.Sheet sh, final TextView state, final int round) {
+        if (round > 200) {   // 约 5 分钟
+            state.setText("等太久了。确认旧手机在线后，点下面重新发一次。");
+            return;
+        }
+        Ui.ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                Ui.io.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        Map<String, Object> r = null;
+                        String err = null;
+                        try {
+                            ensureApi();
+                            r = api.pairStatus(pairId);
+                        } catch (Exception e) {
+                            err = e.getMessage();
+                        }
+                        final Map<String, Object> res = r;
+                        final String e2 = err;
+                        Ui.ui.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (e2 != null) {
+                                    state.setText("查询失败：" + e2);
+                                    return;
+                                }
+                                String st = Json.str(res.get("status"), "");
+                                if (!"ready".equals(st)) {
+                                    pollPair(pairId, sh, state, round + 1);
+                                    return;
+                                }
+                                state.setText("已收到密钥，正在解开…");
+                                applyPair(pairId, res, state, sh);
+                            }
+                        });
+                    }
+                });
+            }
+        }, 1500);
+    }
+
+    private void applyPair(final String pairId, final Map<String, Object> res,
+                           final TextView state, final Ui.Sheet sh) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                int n = 0;
+                String err = null;
+                try {
+                    ensureApi();
+                    String fromPub = Json.str(res.get("from_pub"), "");
+                    byte[] iv = Crypto.unb64(Json.str(res.get("iv"), ""));
+                    byte[] blob = Crypto.unb64(Json.str(res.get("blob"), ""));
+                    javax.crypto.spec.SecretKeySpec k = Crypto.wrapKey(identity.priv,
+                            Crypto.pubFromJwk(Json.obj(fromPub)), "pair:" + pairId);
+                    byte[] plain = Crypto.aesGcmDecrypt(k, iv, blob);
+                    Object parsed = Json.parse(new String(plain, "UTF-8"));
+                    if (!(parsed instanceof List)) throw new IllegalStateException("包格式不对");
+                    Map<String, String> merged = new LinkedHashMap<>(api.snapshotKeys());
+                    for (Object o : (List<?>) parsed) {
+                        Map<String, Object> it = ImApi.asMap(o);
+                        String c = Json.str(it.get("c"), "");
+                        String key = Json.str(it.get("k"), "");
+                        long e = Json.num(it.get("e"), 0);
+                        if (c.isEmpty() || key.isEmpty() || e <= 0) continue;
+                        merged.put(c + ":" + e, key);
+                        n++;
+                    }
+                    api.replaceKeys(merged);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final int cnt = n;
+                final String e3 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e3 != null) {
+                            state.setText("解不开：" + e3);
+                            return;
+                        }
+                        state.setText("已接收 " + cnt + " 组会话密钥，历史消息可以读了。");
+                        toast("接收完成：" + cnt + " 组密钥");
+                        reload();
+                        sh.dismiss();
+                    }
+                });
+            }
+        });
+    }
+
+    // ---------------- 旧设备这边：同意把密钥交出去 ----------------
+
+    /** 收到 pairreq（可能是前台推送，也可能是点了通知进来的）。 */
+    /** 点「新设备请求」那条通知进来时，通知里带着 pair id。 */
+    private void handlePairIntent(Intent i) {
+        if (i == null) return;
+        String pid = i.getStringExtra("pair");
+        if (pid == null || pid.isEmpty()) return;
+        i.removeExtra("pair");
+        showPairRequest(pid, i.getStringExtra("pair_pub"), i.getStringExtra("pair_name"));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handlePairIntent(intent);
+    }
+
+    void showPairRequest(final String pairId, final String newPub, final String newName) {
+        if (pairId == null || pairId.isEmpty() || newPub == null || newPub.isEmpty()) return;
+        final String who = newName == null || newName.isEmpty() ? "一台新设备" : newName;
+        final Ui.Sheet sh = Ui.newSheet(this);
+        sh.body.addView(sheetTitle("新设备请求接收密钥"));
+        sh.body.addView(sheetNote("「" + who + "」想接收这台的聊天密钥。同意后，它就能读到你全部历史消息。\n\n"
+                + "只有你本人正在换设备时才点同意。"));
+        sh.body.addView(actionRow(Ui.IC_SAVE, "同意并发送",
+                "把这台的会话密钥用「" + who + "」的公钥加密后交给它",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        sh.dismiss();
+                        deliverPair(pairId, newPub);
+                    }
+                }));
+        sh.body.addView(actionRow(Ui.IC_BACK, "不是我操作的，拒绝", null,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        sh.dismiss();
+                    }
+                }));
+        sh.show();
+    }
+
+    private void deliverPair(final String pairId, final String newPub) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                int n = 0;
+                try {
+                    ensureApi();
+                    Map<String, String> keys = api.snapshotKeys();
+                    if (keys.isEmpty()) throw new IllegalStateException("这台还没有会话密钥");
+                    List<Object> bundle = new ArrayList<>();
+                    for (Map.Entry<String, String> e : keys.entrySet()) {
+                        int p = e.getKey().lastIndexOf(':');
+                        if (p <= 0) continue;
+                        Map<String, Object> it = new LinkedHashMap<>();
+                        it.put("c", e.getKey().substring(0, p));
+                        it.put("e", Long.parseLong(e.getKey().substring(p + 1)));
+                        it.put("k", e.getValue());
+                        bundle.add(it);
+                    }
+                    javax.crypto.spec.SecretKeySpec k = Crypto.wrapKey(identity.priv,
+                            Crypto.pubFromJwk(Json.obj(newPub)), "pair:" + pairId);
+                    byte[] iv = Crypto.random(12);
+                    byte[] blob = Crypto.aesGcmEncrypt(k, iv,
+                            Json.write(bundle).getBytes("UTF-8"));
+                    api.pairProvide(pairId, Crypto.b64(blob), Crypto.b64(iv), identity.pubJwkJson);
+                    n = bundle.size();
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final int cnt = n;
+                final String e4 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        toast(e4 != null ? ("发送失败：" + e4) : ("已把这台的 " + cnt + " 组密钥交给新设备"));
+                    }
+                });
+            }
+        });
+    }
+
     private void openPairSheet() {
         Ui.io.execute(new Runnable() {
             @Override
@@ -2204,6 +2446,24 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onText(String text) {
+                    // 别的设备发起配对：问一句要不要把密钥交给它
+                    if (text != null && text.contains("pairreq")) {
+                        try {
+                            final Map<String, Object> ev = Json.obj(text);
+                            if (ev != null && "pairreq".equals(Json.str(ev.get("type"), ""))) {
+                                Ui.ui.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        showPairRequest(Json.str(ev.get("pair_id"), ""),
+                                                Json.str(ev.get("pub"), ""),
+                                                Json.str(ev.get("name"), ""));
+                                    }
+                                });
+                                return;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
                     if (text != null && text.contains("keyreq")) {
                         Ui.io.execute(new Runnable() {
                             @Override

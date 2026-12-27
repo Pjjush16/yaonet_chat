@@ -237,6 +237,18 @@ public class MsgService extends Service {
             });
             return;
         }
+        if (text.contains("pairreq")) {
+            Map<String, Object> ev2;
+            try {
+                ev2 = Json.obj(text);
+            } catch (Exception e) {
+                return;
+            }
+            if (ev2 != null && "pairreq".equals(Json.str(ev2.get("type"), ""))) {
+                Notifier.pairRequest(this, Json.str(ev2.get("pair_id"), ""), Json.str(ev2.get("name"), ""));
+                return;
+            }
+        }
         if (!text.contains("message")) return;
         Map<String, Object> ev;
         try {
