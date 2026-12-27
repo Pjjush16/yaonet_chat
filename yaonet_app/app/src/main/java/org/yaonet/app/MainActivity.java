@@ -80,7 +80,6 @@ public class MainActivity extends Activity {
     private View[] dockViews = new View[3];
     private Ws hubWs;
     private long lastReloadAt = 0;
-    private long lastNotifyAt = 0;
     private int tab = TAB_CHAT;
 
     @Override
@@ -95,6 +94,8 @@ public class MainActivity extends Activity {
         }
         buildUi();
         maybeOfferRestore();
+        // 拉起后台连接服务：它的常驻通知就是「当前没有新消息」那条
+        MsgService.start(this);
     }
 
     /**
@@ -146,10 +147,25 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        // 界面回到可见：连接和通知都还给界面，服务让位
+        MsgService.start(this);
+        MsgService.setUiVisible(this, true);
+        if (MsgService.isEnabled(this)) Notifier.idle(this);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // 退到后台 / 被会话页盖住：连接交给前台服务，否则界面一停就收不到了
+        closeHub();
+        MsgService.setUiVisible(this, false);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
-        // 故意不关 hub：切进会话、或切到别的 App 时，还得靠它把「别的会话来消息」
-        // 送进通知栏。连接只在 Activity 销毁时断。
     }
 
     @Override
@@ -476,6 +492,35 @@ public class MainActivity extends Activity {
         }));
         meBody.addView(g1);
 
+        // ---- 通知与后台 ----
+        meBody.addView(sectionLabel("通知与后台"));
+        LinearLayout gNotify = groupBox();
+        LinearLayout bgRow = meRow3(Ui.IC_CHAT, "后台保持连接",
+                "关掉后，系统清理进程时可能收不到新消息", "", Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        boolean on = !MsgService.isEnabled(MainActivity.this);
+                        MsgService.setEnabled(MainActivity.this, on);
+                        refreshBgRow(bgRow);
+                        toast(on
+                                ? "已开启：通知栏会常驻一条「当前没有新消息」"
+                                : "已关闭：只有打开这个应用时才收得到");
+                    }
+                });
+        refreshBgRow(bgRow);
+        gNotify.addView(bgRow);
+        gNotify.addView(Ui.hLine(this));
+        gNotify.addView(meRow3(Ui.IC_PHONE, "后台运行设置",
+                "让系统别把这个应用清掉", romName(), Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openBackgroundSheet();
+                    }
+                }));
+        meBody.addView(gNotify);
+
         // ---- 安全与备份 ----
         meBody.addView(sectionLabel("安全与备份"));
         LinearLayout g2 = groupBox();
@@ -654,6 +699,7 @@ public class MainActivity extends Activity {
                             @Override
                             public void run() {
                                 Session.clear();
+                                MsgService.stop(MainActivity.this);   // 登录态没了，别留着后台连接
                                 startActivity(new Intent(MainActivity.this, LoginActivity.class));
                                 finish();
                             }
@@ -2167,19 +2213,6 @@ public class MainActivity extends Activity {
                         });
                         return;
                     }
-                    // 这条轻信号只说「某会话有新消息」，正文得自己去拉再解密
-                    if (text != null && text.contains("message")) {
-                        Map<String, Object> ev = null;
-                        try {
-                            ev = Json.obj(text);
-                        } catch (Exception ignored) {
-                        }
-                        if (ev != null && "message".equals(Json.str(ev.get("type"), ""))) {
-                            notifyIncoming(Json.str(ev.get("conversation_id"), ""),
-                                    Json.str(ev.get("sender_id"), ""),
-                                    Json.num(ev.get("seq"), 0));
-                        }
-                    }
                     long now = System.currentTimeMillis();
                     if (now - lastReloadAt < 2000) return;
                     lastReloadAt = now;
@@ -2202,65 +2235,6 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             hubWs = null;
         }
-    }
-
-    /**
-     * 别人发来消息 → 弹系统通知。
-     * 正在看这个会话、或者这条是自己发的（同账号其它设备同步过来）都不弹。
-     */
-    private void notifyIncoming(final String convId, final String senderId, final long seq) {
-        if (convId == null || convId.isEmpty() || session == null) return;
-        if (senderId != null && senderId.equals(session.userId)) return;
-        if (convId.equals(ChatActivity.VISIBLE_CONV)) return;
-        long now = System.currentTimeMillis();
-        if (now - lastNotifyAt < 1500) return;   // 同一条消息可能被多路推到
-        lastNotifyAt = now;
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                String title = "新消息";
-                String body = "发来一条消息";
-                try {
-                    ensureApi();
-                    List<Object> members = api.members(convId);
-                    if (members.size() == 2) {
-                        for (Object o : members) {
-                            Map<String, Object> m = ImApi.asMap(o);
-                            String uid = Json.str(m.get("id"), Json.str(m.get("user_id"), ""));
-                            if (uid.isEmpty() || uid.equals(session.userId)) continue;
-                            String nick = Json.str(m.get("nickname"), "");
-                            String un = Json.str(m.get("username"), "");
-                            title = !nick.isEmpty() ? nick : (!un.isEmpty() ? un : title);
-                            break;
-                        }
-                    } else {
-                        title = "群聊";
-                    }
-                    if (seq > 0) {
-                        List<Object> msgs = api.messages(convId, seq - 1);
-                        for (Object o : msgs) {
-                            Map<String, Object> m = ImApi.asMap(o);
-                            if (Json.num(m.get("seq"), 0) != seq) continue;
-                            String kind = Json.str(m.get("kind"), "text");
-                            if (!"text".equals(kind)) {
-                                body = "[非文字消息]";
-                                break;
-                            }
-                            String raw = Json.str(m.get("body"), null);
-                            String iv = Json.str(m.get("iv"), null);
-                            if (raw != null && iv != null) {
-                                long epoch = Json.num(m.get("epoch"), 0);
-                                api.ensureConvKey(convId, epoch, members);
-                                body = api.decryptText(convId, epoch, raw, iv);
-                            }
-                            break;
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
-                Notifier.show(MainActivity.this, convId, title, body);
-            }
-        });
     }
 
     private void closeHub() {
@@ -2953,6 +2927,140 @@ public class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+
+    // ---------------- 通知与后台 ----------------
+
+    private void refreshBgRow(LinearLayout row) {
+        TextView v = rightOf(row);
+        if (v == null) {
+            // meRow3 的 right 传空就不会建这个 TextView，开关状态得自己补一个
+            v = Ui.text(this, "", 12.5f, Ui.SUB, Typeface.NORMAL);
+            v.setSingleLine(true);
+            v.setGravity(Gravity.END);
+            row.addView(v);
+        }
+        v.setText(MsgService.isEnabled(this) ? "已开启" : "已关闭");
+    }
+
+    /** 厂商名：只用于在设置行上提示「该去哪找」，识别不出就不显示。 */
+    private static String romName() {
+        String b = (android.os.Build.BRAND + " " + android.os.Build.MANUFACTURER).toLowerCase();
+        if (b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")) return "小米";
+        if (b.contains("honor")) return "荣耀";
+        if (b.contains("huawei")) return "华为";
+        if (b.contains("oppo") || b.contains("realme")) return "OPPO";
+        if (b.contains("vivo") || b.contains("iqoo")) return "vivo";
+        if (b.contains("meizu")) return "魅族";
+        if (b.contains("samsung")) return "三星";
+        return "";
+    }
+
+    /**
+     * 各家把「自启动管理」藏在不同的 Activity 里，没有统一入口。
+     * 按厂商依次试；全都不在（原生系统、三星等）就退回应用详情页。
+     */
+    private boolean openAutoStart() {
+        String b = (android.os.Build.BRAND + " " + android.os.Build.MANUFACTURER).toLowerCase();
+        String[][] targets;
+        if (b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")) {
+            targets = new String[][]{
+                    {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"}};
+        } else if (b.contains("honor")) {
+            targets = new String[][]{
+                    {"com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                    {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"}};
+        } else if (b.contains("huawei")) {
+            targets = new String[][]{
+                    {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                    {"com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"}};
+        } else if (b.contains("oppo") || b.contains("realme")) {
+            targets = new String[][]{
+                    {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+                    {"com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"},
+                    {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"}};
+        } else if (b.contains("vivo") || b.contains("iqoo")) {
+            targets = new String[][]{
+                    {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+                    {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"}};
+        } else if (b.contains("meizu")) {
+            targets = new String[][]{
+                    {"com.meizu.safe", "com.meizu.safe.permission.SmartBGActivity"}};
+        } else {
+            targets = new String[][]{};
+        }
+        for (String[] t : targets) {
+            try {
+                Intent i = new Intent();
+                i.setComponent(new android.content.ComponentName(t[0], t[1]));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return true;
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
+    private void openAppDetail() {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(android.net.Uri.parse("package:" + getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void askIgnoreBattery() {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            i.setData(android.net.Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception ignored) {
+            toast("这个系统没有这个开关，去应用详情页手动关省电限制");
+            openAppDetail();
+        }
+    }
+
+    private void openBackgroundSheet() {
+        final Ui.Sheet sh = Ui.newSheet(this);
+        sh.body.addView(sheetTitle("后台运行设置"));
+        sh.body.addView(sheetNote("Android 会在内存紧张或省电时清掉后台进程，连接一断，新消息就收不到。"
+                + "把本应用加进系统的「自启动 / 后台运行」白名单，再允许它忽略电池优化，才能稳定在线。\n\n"
+                + "这两步只能你在系统设置里点。应用没有权限替自己做。"));
+        sh.body.addView(actionRow(Ui.IC_PHONE,
+                "打开自启动管理",
+                romName().isEmpty() ? "进系统设置的启动管理" : romName() + " 的自启动管理",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (!openAutoStart()) {
+                            toast("这个系统没有单独的自启动页，去应用详情里找");
+                            openAppDetail();
+                        }
+                    }
+                }));
+        sh.body.addView(actionRow(Ui.IC_SAVE,
+                "忽略电池优化",
+                "允许后台联网，Doze 不再掐断连接",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        askIgnoreBattery();
+                    }
+                }));
+        sh.body.addView(actionRow(Ui.IC_BACK,
+                "打开应用详情页",
+                "找不到上面那些入口时，从这里进",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openAppDetail();
+                    }
+                }));
+        sh.show();
     }
 
     // ---------------- 联系人设置 ----------------

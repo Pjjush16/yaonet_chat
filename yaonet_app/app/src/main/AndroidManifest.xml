@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 新消息的系统通知（Android 13 起要用户授权） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 后台连接就是个前台服务：没有它，进程一被回收就收不到消息 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 引导用户把本应用排除在电池优化之外（Doze 会掐断长连接） -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Android 11+ 要查「谁支持 Custom Tabs」，得先把这条 action 声明可见，
          否则 queryIntentServices 永远返回空，只能退回普通标签页。 -->
@@ -63,5 +67,12 @@
             android:name="org.yaonet.app.ProfileActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- 后台连接：前台服务守 WebSocket，常驻通知即是它的凭证。
+             dataSync 是 compileSdk 33 就认识的值，避免旧 aapt 解析失败。 -->
+        <service
+            android:name="org.yaonet.app.MsgService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

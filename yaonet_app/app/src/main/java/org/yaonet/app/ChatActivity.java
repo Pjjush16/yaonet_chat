@@ -182,7 +182,8 @@ public class ChatActivity extends Activity {
         super.onResume();
         polling = true;
         VISIBLE_CONV = convId;
-        Notifier.clear(this, convId);
+        // 已经进来看了，常驻通知退回「当前没有新消息」（关了后台连接就没这条通知）
+        if (MsgService.isEnabled(this)) Notifier.idle(this);
         connectWs();
         scheduleFallback();
     }

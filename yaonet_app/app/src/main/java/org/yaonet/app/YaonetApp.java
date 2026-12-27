@@ -16,6 +16,6 @@ public class YaonetApp extends Application {
         super.onCreate();
         I = this;
         Cfg.setDir(new File(getFilesDir(), "yaonet"));
-        Notifier.ensureChannel(this);
+        Notifier.ensureChannels(this);
     }
 }

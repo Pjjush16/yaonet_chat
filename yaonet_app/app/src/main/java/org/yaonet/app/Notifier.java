@@ -11,77 +11,136 @@ import android.os.Build;
 import org.yaonet.chat.R;
 
 /**
- * 新消息的系统通知。
+ * 全 App 只有一条通知（固定 id），它同时是「后台连接还活着」的凭证。
  *
- * 一个会话固定占一个通知 id（convId 的哈希），后面来的消息就更新那一条，
- * 不会在通知栏堆成一列 —— 微信也是这样。
+ * 两种状态：
+ * - 空闲：低优先级频道，静音、不亮屏、不建角标，文案「当前没有新消息」
+ * - 有消息：高优先级频道，响铃震动，文案换成「发送者 + 正文」
+ *
+ * 两个状态用不同 channel，是因为 Android 的 channel 重要级创建后改不了，
+ * 只能在每次 notify 时指定 —— 同一个 id 换 channel 是允许的，所以看起来
+ * 就是同一条通知在换内容。
  */
 final class Notifier {
 
-    static final String CHANNEL = "yaonet-msg";
+    /** 空闲态 / 前台服务：静音，占通知栏最底一行。 */
+    static final String CH_BG = "yaonet-bg";
+    /** 有消息：响铃震动。 */
+    static final String CH_MSG = "yaonet-msg";
+
+    /** 唯一的那条通知。服务用它做 startForeground，消息也更新它。 */
+    static final int ID = 1001;
+
     private static final int SMALL_ICON = R.drawable.ic_chat;
 
     private Notifier() {
     }
 
-    static void ensureChannel(Context c) {
+    static void ensureChannels(Context c) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        if (nm.getNotificationChannel(CHANNEL) != null) return;
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "新消息", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("有人给你发消息时提醒");
-        ch.enableVibration(true);
-        ch.setShowBadge(true);
-        ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
-        nm.createNotificationChannel(ch);
+
+        if (nm.getNotificationChannel(CH_BG) == null) {
+            NotificationChannel bg = new NotificationChannel(CH_BG, "后台连接", NotificationManager.IMPORTANCE_LOW);
+            bg.setDescription("保持在线，才能及时收到新消息");
+            bg.setShowBadge(false);
+            bg.enableVibration(false);
+            bg.enableLights(false);
+            bg.setSound(null, null);
+            bg.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+            nm.createNotificationChannel(bg);
+        }
+        if (nm.getNotificationChannel(CH_MSG) == null) {
+            NotificationChannel msg = new NotificationChannel(CH_MSG, "新消息", NotificationManager.IMPORTANCE_HIGH);
+            msg.setDescription("有人给你发消息时提醒");
+            msg.enableVibration(true);
+            msg.setShowBadge(true);
+            msg.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            nm.createNotificationChannel(msg);
+        }
     }
 
-    static void show(Context c, String convId, String title, String body) {
-        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null || convId == null || convId.isEmpty()) return;
-        ensureChannel(c);
+    static Notification idleNotification(Context c) {
+        return build(c, CH_BG, "YAONET", "当前没有新消息", null, false);
+    }
 
-        Intent i = new Intent(c, ChatActivity.class);
-        i.putExtra("conv", convId);
-        i.putExtra("title", title);
+    /** 空闲态：没消息，或者用户已经进会话看了。 */
+    static void idle(Context c) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        ensureChannels(c);
+        try {
+            nm.notify(ID, idleNotification(c));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 有消息：把那条常驻通知的文案换掉。 */
+    static void message(Context c, String convId, String title, String body) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        ensureChannels(c);
+        try {
+            nm.notify(ID, build(c, CH_MSG, title, body, convId, true));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 用户关掉后台连接：通知整条撤掉。 */
+    static void cancel(Context c) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        try {
+            nm.cancel(ID);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static Notification build(Context c, String channel, String title, String text,
+                                      String convId, boolean alert) {
+        boolean toChat = convId != null && !convId.isEmpty();
+        Intent i = toChat ? new Intent(c, ChatActivity.class) : new Intent(c, MainActivity.class);
+        if (toChat) {
+            i.putExtra("conv", convId);
+            i.putExtra("title", title);
+        }
         i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-        PendingIntent pi = PendingIntent.getActivity(c, convId.hashCode(), i, flags);
+        PendingIntent pi = PendingIntent.getActivity(c, toChat ? convId.hashCode() : 0, i, flags);
 
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            b = new Notification.Builder(c, CHANNEL);
+            b = new Notification.Builder(c, channel);
         } else {
             b = new Notification.Builder(c);
         }
         b.setSmallIcon(SMALL_ICON)
-                .setContentTitle(title == null || title.isEmpty() ? "新消息" : title)
-                .setContentText(body == null ? "" : body)
-                .setStyle(new Notification.BigTextStyle().bigText(body == null ? "" : body))
-                .setAutoCancel(true)
+                .setContentTitle(title == null || title.isEmpty() ? "YAONET" : title)
+                .setContentText(text == null ? "" : text)
+                .setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text))
+                .setColor(Ui.ACCENT)
                 .setContentIntent(pi)
-                .setColor(Ui.ACCENT);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                // 常驻：它是前台服务的凭证，划掉服务就失去了合法性外衣
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(!alert);
+        if (!alert) {
+            b.setPriority(Notification.PRIORITY_LOW);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                b.setSilent(true);   // 26 才有；24/25 靠 channel 之外的分支兜住
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                b.setVisibility(Notification.VISIBILITY_SECRET);
+            }
+        } else {
             b.setPriority(Notification.PRIORITY_HIGH);
-            b.setDefaults(Notification.DEFAULT_ALL);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                b.setDefaults(Notification.DEFAULT_ALL);
+            }
         }
-        try {
-            nm.notify(convId.hashCode(), b.build());
-        } catch (Exception ignored) {
-        }
-    }
-
-    /** 进入那个会话、或者用户把会话读掉之后，把它的通知收回去。 */
-    static void clear(Context c, String convId) {
-        if (convId == null || convId.isEmpty()) return;
-        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
-        try {
-            nm.cancel(convId.hashCode());
-        } catch (Exception ignored) {
-        }
+        return b.build();
     }
 }
