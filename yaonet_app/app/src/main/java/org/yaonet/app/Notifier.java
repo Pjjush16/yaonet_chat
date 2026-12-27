@@ -129,9 +129,10 @@ final class Notifier {
                 .setOnlyAlertOnce(!alert);
         if (!alert) {
             b.setPriority(Notification.PRIORITY_LOW);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                b.setSilent(true);   // 26 才有；24/25 靠 channel 之外的分支兜住
-            }
+            // Notification.Builder 没有 setSilent（那是 Compat 版的方法）：
+            // 静音靠关掉声音和震动，channel 本身也已建成无声的
+            b.setSound(null);
+            b.setVibrate(null);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 b.setVisibility(Notification.VISIBILITY_SECRET);
             }
