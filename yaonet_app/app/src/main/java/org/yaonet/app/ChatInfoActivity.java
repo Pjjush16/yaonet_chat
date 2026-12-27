@@ -756,6 +756,7 @@ public class ChatInfoActivity extends Activity {
             empty = false;
             String nick = Json.str(f.get("nickname"), "");
             if (nick.isEmpty()) nick = Json.str(f.get("username"), "");
+            final String fnick = nick;
             final boolean already = inGroup.contains(uid);
             LinearLayout r = Ui.row(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -774,7 +775,7 @@ public class ChatInfoActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         d.dismiss();
-                        addOne(uid, nick);
+                        addOne(uid, fnick);
                     }
                 });
             }
