@@ -410,8 +410,10 @@ public class MainActivity extends Activity {
         // 两段位移都只有 14dp，40dp 的槽足够容纳，所以不会看到文字被裁半截。
         brandSlot = new FrameLayout(this);
         brandSlot.setClipChildren(false);
-        brandLoading = Ui.text(this, "加载中", 13.5f, Ui.SUB, Typeface.NORMAL);
-        brandLoading.setLetterSpacing(0.04f);
+        // 跟 Telegram 顶部那条「连接中…」同一个路子：主色 + 标题级字号 + 最重字重。
+        // 之前写成 13.5sp 小灰字，读起来像副标题，不像「这个界面还没好」。
+        brandLoading = Ui.text(this, "加载中…", 20.8f, Ui.ACCENT, Ui.W800);
+        brandLoading.setLetterSpacing(-0.02f);
         brandView = Ui.brand(this, 20.8f);
         brandView.setAlpha(0f);
         brandView.setTranslationY(Ui.dp(this, 14));
@@ -425,8 +427,9 @@ public class MainActivity extends Activity {
                 Gravity.START | Gravity.CENTER_VERTICAL));
         bar.addView(brandSlot, new LinearLayout.LayoutParams(0, Ui.dp(this, 40), 1f));
 
-        brandBreath = android.animation.ObjectAnimator.ofFloat(brandLoading, "alpha", 0.45f, 1f);
-        brandBreath.setDuration(780);
+        // 主色大字呼吸幅度要收着，0.45↔1 在深绿上闪得太扎眼
+        brandBreath = android.animation.ObjectAnimator.ofFloat(brandLoading, "alpha", 0.62f, 1f);
+        brandBreath.setDuration(900);
         brandBreath.setRepeatMode(android.animation.ValueAnimator.REVERSE);
         brandBreath.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         brandBreath.start();
