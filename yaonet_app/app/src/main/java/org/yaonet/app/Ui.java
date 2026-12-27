@@ -372,6 +372,70 @@ final class Ui {
         return d;
     }
 
+    /**
+     * 底部弹层容器：自绘圆角卡片 + 可滚动内容 + 上滑动画。
+     * 与 Ui.sheet 的区别是内容完全由调用方拼（表单、列表都行），
+     * 但视觉必须是同一套 —— 不要退回 AlertDialog。
+     */
+    static final class Sheet {
+        android.app.Dialog d;
+        LinearLayout body;
+
+        void show() {
+            d.show();
+            if (body != null) {
+                Context c = body.getContext();
+                body.setTranslationY(dp(c, 20));
+                body.setAlpha(0.7f);
+                body.animate().translationY(0f).alpha(1f).setDuration(220).start();
+            }
+        }
+
+        void dismiss() {
+            d.dismiss();
+        }
+    }
+
+    static Sheet newSheet(Context c) {
+        Sheet s = new Sheet();
+        android.app.Dialog d = new android.app.Dialog(c);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = column(c);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFFFFFFFF);
+        float r = dp(c, 22);
+        // 只有上面两个角是圆的：贴底那张纸不该在屏幕边缘露出两个白角
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        card.setBackground(bg);
+        card.setPadding(dp(c, 18), dp(c, 18), dp(c, 18), dp(c, 18));
+
+        android.widget.ScrollView sc = new android.widget.ScrollView(c) {
+            @Override
+            protected void onMeasure(int wSpec, int hSpec) {
+                int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.86f);
+                super.onMeasure(wSpec, android.view.View.MeasureSpec.makeMeasureSpec(maxH,
+                        android.view.View.MeasureSpec.AT_MOST));
+            }
+        };
+        sc.setClipToPadding(false);
+        sc.addView(card, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        d.setContentView(sc);
+
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
+            w.setLayout((int) (m.widthPixels * 0.98f), ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+        }
+        d.setCanceledOnTouchOutside(true);
+        s.d = d;
+        s.body = card;
+        return s;
+    }
+
     /** 简易圆点（未读徽章用不到，聊天里当“在线”指示）。 */
     static View dot(Context c, int color, int sizeDp) {
         View v = new View(c);

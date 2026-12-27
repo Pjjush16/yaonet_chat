@@ -53,6 +53,18 @@ public class MainActivity extends Activity {
     private LinearLayout listBox, resultBox;
     private TextView stateText;
     private EditText query;
+    private TextView frBadge;
+    /** 好友 id 集合：添加朋友时用来提示「已是好友」，不用再跑一次接口。 */
+    private Set<String> friendIds = new LinkedHashSet<>();
+
+    // 添加朋友弹层的状态（弹层每次重建，这些引用跟着换）
+    private Ui.Sheet addSheet;
+    private LinearLayout addSearchWrap, addForm, addResults, addTagsRow;
+    private TextView addSwitch, addPeerName, addPeerUser;
+    private EditText addQuery, addGreeting, addRemark, addTagInput;
+    private Ui.AvatarView addPeerAvatar;
+    private Map<String, Object> addPeer;
+    private final List<String> addTags = new ArrayList<>();
     private LinearLayout dock;
     private LinearLayout meBody;
     private TextView dockBadge;
@@ -206,13 +218,13 @@ public class MainActivity extends Activity {
         pane.addView(bar);
         pane.addView(Ui.hLine(this));
 
-        // 搜索框：网页 .pane-search + .field（圆角 13、白底、1px line 描边）
-        LinearLayout box = Ui.column(this);
-        box.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 4));
+        // 搜索 + 添加朋友：网页 .pane-search-add —— 输入框占满，右侧一个 42 的加号方块
+        LinearLayout box = Ui.row(this);
+        box.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 6));
         query = new EditText(this);
         query.setSingleLine(true);
         query.setInputType(InputType.TYPE_CLASS_TEXT);
-        query.setHint("搜用户名，直接开聊");
+        query.setHint("搜联系人");
         query.setTextSize(15);
         query.setTextColor(Ui.TEXT);
         query.setHintTextColor(Ui.SUB);
@@ -230,16 +242,67 @@ public class MainActivity extends Activity {
 
             @Override
             public void afterTextChanged(Editable s) {
-                search(s.toString().trim());
+                loadFriends(s.toString().trim());
             }
         });
-        box.addView(query);
+        box.addView(query, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout addBtn = new LinearLayout(this);
+        addBtn.setGravity(Gravity.CENTER);
+        addBtn.setBackground(Ui.pressable(Ui.ACCENT_SOFT, 0xFFD7E5DD, 13, this));
+        addBtn.addView(Ui.icon(this, 1, 19, Ui.ACCENT));
+        addBtn.setClickable(true);
+        addBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openAddFriend();
+            }
+        });
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
+        abLp.leftMargin = Ui.dp(this, 8);
+        box.addView(addBtn, abLp);
         pane.addView(box);
+
+        // 新的朋友：与联系人同一套行语言，红点只在有待处理申请时出现
+        LinearLayout frRow = Ui.row(this);
+        frRow.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        frRow.setBackground(Ui.pressable(0x00000000, 0xFFF4F3EF, 12, this));
+        FrameLayout frIco = new FrameLayout(this);
+        frIco.setBackground(Ui.round(Ui.ACCENT_SOFT, 13, this));
+        frIco.addView(Ui.icon(this, 3, 20, Ui.ACCENT),
+                new FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
+        frRow.addView(frIco, new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38)));
+
+        TextView frLabel = Ui.text(this, "新的朋友", 14.5f, Ui.TEXT, Ui.W600);
+        LinearLayout.LayoutParams frLabelLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        frLabelLp.leftMargin = Ui.dp(this, 12);
+        frRow.addView(frLabel, frLabelLp);
+
+        frBadge = Ui.text(this, "0", 12, 0xFFFFFFFF, Ui.W700);
+        frBadge.setGravity(Gravity.CENTER);
+        frBadge.setBackground(Ui.round(0xFFE5484D, 10, this));
+        frBadge.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 6), 0);
+        frBadge.setMinWidth(Ui.dp(this, 20));
+        frBadge.setVisibility(View.GONE);
+        frRow.addView(frBadge);
+
+        frRow.setClickable(true);
+        frRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openFriendReqs();
+            }
+        });
+        LinearLayout.LayoutParams frLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        frLp.topMargin = Ui.dp(this, 2);
+        frLp.bottomMargin = Ui.dp(this, 4);
+        pane.addView(frRow, frLp);
 
         ScrollView sc = new ScrollView(this);
         sc.setFillViewport(true);
         resultBox = Ui.column(this);
-        resultBox.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 24));
+        resultBox.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 24));
         sc.addView(resultBox);
         pane.addView(sc, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -2019,6 +2082,10 @@ public class MainActivity extends Activity {
         chatPane.setVisibility(t == TAB_CHAT ? View.VISIBLE : View.GONE);
         peoplePane.setVisibility(t == TAB_PEOPLE ? View.VISIBLE : View.GONE);
         mePane.setVisibility(t == TAB_ME ? View.VISIBLE : View.GONE);
+        // 联系人页每次切过来都重读：好友、备注、申请角标都可能在这期间变了
+        if (t == TAB_PEOPLE && session != null) {
+            loadFriends(query == null ? "" : query.getText().toString().trim());
+        }
         for (int i = 0; i < dockViews.length; i++) {
             LinearLayout item = (LinearLayout) dockViews[i];
             boolean on = i == t;
@@ -2297,40 +2364,74 @@ public class MainActivity extends Activity {
 
     // ---------------- 联系人 ----------------
 
-    private void search(final String q) {
+    /** tags 存的是 JSON 字符串（["同学"]），这里只取来显示，做成「同学 · 初中」。 */
+    private static String tagsText(Object raw) {
+        String s = String.valueOf(raw == null ? "" : raw).trim();
+        if (s.isEmpty() || s.equals("[]")) return "";
+        s = s.replace("[", "").replace("]", "").replace("\"", "");
+        StringBuilder b = new StringBuilder();
+        for (String t : s.split(",")) {
+            String v = t.trim();
+            if (v.isEmpty()) continue;
+            if (b.length() > 0) b.append(" · ");
+            b.append(v);
+        }
+        return b.toString();
+    }
+
+    private void loadFriends(final String q) {
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
-                final List<Object> users = new ArrayList<>();
+                List<Object> list = new ArrayList<>();
+                List<Object> reqs = new ArrayList<>();
                 try {
                     ensureApi();
-                    // 网页 loadContacts 走的是 all=1：空查询时把所有人都列出来，而不是空屏
-                    users.addAll(api.searchUsers(q, true));
+                    list.addAll(api.friends(q));
                 } catch (Exception ignored) {
                 }
+                // 角标顺手一起刷，省一次切页时的空窗
+                try {
+                    reqs.addAll(api.friendRequests("in"));
+                } catch (Exception ignored) {
+                }
+                final List<Object> fl = list, rl = reqs;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        renderUsers(users, q);
+                        renderFriends(fl, q);
+                        applyFrBadge(rl);
                     }
                 });
             }
         });
     }
 
-    private void renderUsers(List<Object> users, String q) {
-        resultBox.removeAllViews();
-        List<Object> real = new ArrayList<>();
-        for (Object o : users) {
-            Map<String, Object> u = ImApi.asMap(o);
-            String id = Json.str(u.get("id"), "");
-            if (id.isEmpty() || id.equals(session.userId)) continue;   // 不给自己发消息
-            real.add(o);
+    private void applyFrBadge(List<Object> reqs) {
+        int n = 0;
+        for (Object o : reqs) {
+            if ("pending".equals(Json.str(ImApi.asMap(o).get("status"), ""))) n++;
         }
-        if (real.isEmpty()) {
+        if (frBadge == null) return;
+        if (n <= 0) {
+            frBadge.setVisibility(View.GONE);
+            return;
+        }
+        frBadge.setText(n > 99 ? "99+" : String.valueOf(n));
+        frBadge.setVisibility(View.VISIBLE);
+    }
+
+    private void renderFriends(List<Object> friends, String q) {
+        if (resultBox == null) return;
+        resultBox.removeAllViews();
+        if (q.isEmpty()) {
+            friendIds.clear();
+            for (Object o : friends) friendIds.add(Json.str(ImApi.asMap(o).get("id"), ""));
+        }
+        if (friends.isEmpty()) {
             TextView t = Ui.text(this, q.isEmpty()
-                            ? "还没有别人来过。\n把地址发给朋友，登录一次就会出现。"
-                            : "没找到这个人。",
+                            ? "还没有联系人。\n点右上角的加号，搜用户名发个申请。"
+                            : "没有匹配的联系人。",
                     14, Ui.SUB, Typeface.NORMAL);
             t.setGravity(Gravity.CENTER);
             t.setLineSpacing(Ui.dp(this, 4), 1.15f);
@@ -2338,32 +2439,46 @@ public class MainActivity extends Activity {
             resultBox.addView(t);
             return;
         }
-        for (Object o : real) {
-            final Map<String, Object> u = ImApi.asMap(o);
-            final String id = Json.str(u.get("id"), "");
-            final String un = Json.str(u.get("username"), "");
-            final String uavUrl = Json.str(u.get("avatar"), "");
-            String nick = Json.str(u.get("nickname"), "");
-            final String show = nick.isEmpty() ? un : nick;
+        for (Object o : friends) {
+            final Map<String, Object> f = ImApi.asMap(o);
+            final String id = Json.str(f.get("id"), "");
+            final String un = Json.str(f.get("username"), "");
+            final String nick = Json.str(f.get("nickname"), "");
+            final String remark = Json.str(f.get("remark"), "");
+            final String fAv = Json.str(f.get("avatar"), "");
+            final String show = remark.isEmpty() ? (nick.isEmpty() ? un : nick) : remark;
+            final String tags = tagsText(f.get("tags"));
 
             LinearLayout row = Ui.row(this);
             row.setBackground(Ui.pressable(0x00000000, 0xFFF4F3EF, 12, this));
             row.setPadding(Ui.dp(this, 8), Ui.dp(this, 9), Ui.dp(this, 8), Ui.dp(this, 9));
-            Ui.AvatarView uav = new Ui.AvatarView(this, show, Ui.dp(this, 38));
-            uav.setAvatar(uavUrl);
-            row.addView(uav);
+            Ui.AvatarView av = new Ui.AvatarView(this, show, Ui.dp(this, 38));
+            av.setAvatar(fAv);
+            row.addView(av);
+
             LinearLayout col = Ui.column(this);
             col.setPadding(Ui.dp(this, 10), 0, 0, 0);
-            col.addView(Ui.text(this, show, 15, Ui.TEXT, Typeface.BOLD));
-            TextView sub = Ui.text(this, "点击开始私聊", 12, Ui.SUB, Typeface.NORMAL);
+            LinearLayout titleRow = Ui.row(this);
+            titleRow.addView(Ui.text(this, show, 15, Ui.TEXT, Ui.W700));
+            if (!tags.isEmpty()) {
+                TextView tg = Ui.text(this, tags, 12, Ui.SUB, Typeface.NORMAL);
+                LinearLayout.LayoutParams tgLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tgLp.leftMargin = Ui.dp(this, 6);
+                titleRow.addView(tg, tgLp);
+            }
+            col.addView(titleRow);
+            String subText = remark.isEmpty() ? un : (nick.isEmpty() ? un : nick);
+            TextView sub = Ui.text(this, subText, 12, Ui.SUB, Typeface.NORMAL);
             sub.setPadding(0, Ui.dp(this, 2), 0, 0);
             col.addView(sub);
             row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
             row.setClickable(true);
             row.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    openWith(id, show, uavUrl);
+                    openWith(id, show, fAv);
                 }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -2371,6 +2486,528 @@ public class MainActivity extends Activity {
             lp.bottomMargin = Ui.dp(this, 2);
             resultBox.addView(row, lp);
         }
+    }
+
+    // ---------------- 添加朋友 ----------------
+
+    /** 网页 .field：白底、13 圆角、1px 描边、11/13 内边距。 */
+    private EditText styledField(String hint) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT);
+        e.setHint(hint);
+        e.setTextSize(15);
+        e.setTextColor(Ui.TEXT);
+        e.setHintTextColor(Ui.SUB);
+        e.setBackground(Ui.roundStroke(0xFFFFFFFF, Ui.LINE, 13, this));
+        e.setPadding(Ui.dp(this, 13), Ui.dp(this, 11), Ui.dp(this, 13), Ui.dp(this, 11));
+        e.setIncludeFontPadding(false);
+        return e;
+    }
+
+    /** 小节标题：网页 .me-sec（11.5sp、800、字距 .08em、muted）。 */
+    private TextView secLabel(String s) {
+        TextView t = Ui.text(this, s, 11.5f, Ui.SUB, Ui.W800);
+        t.setLetterSpacing(0.08f);
+        t.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        return t;
+    }
+
+    private void openAddFriend() {
+        addPeer = null;
+        addTags.clear();
+        final Ui.Sheet sh = Ui.newSheet(this);
+        addSheet = sh;
+
+        LinearLayout head = Ui.row(this);
+        TextView title = Ui.text(this, "添加朋友", 17.5f, Ui.TEXT, Ui.W800);
+        title.setLetterSpacing(-0.01f);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        addSwitch = Ui.text(this, "换个人", 13.5f, Ui.ACCENT, Ui.W700);
+        addSwitch.setVisibility(View.GONE);
+        addSwitch.setClickable(true);
+        addSwitch.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sh.dismiss();
+                openAddFriend();
+            }
+        });
+        head.addView(addSwitch);
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        headLp.bottomMargin = Ui.dp(this, 12);
+        sh.body.addView(head, headLp);
+
+        // ---- 第一步：搜索 ----
+        addSearchWrap = Ui.column(this);
+        addQuery = styledField("输入用户名或昵称");
+        addSearchWrap.addView(addQuery);
+        addResults = Ui.column(this);
+        addSearchWrap.addView(addResults);
+        TextView hint = Ui.text(this, "只能搜到登录过 IM 的账号。", 12, Ui.SUB, Typeface.NORMAL);
+        hint.setPadding(0, Ui.dp(this, 8), 0, 0);
+        addSearchWrap.addView(hint);
+        sh.body.addView(addSearchWrap);
+        addQuery.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                searchForAdd(s.toString().trim());
+            }
+        });
+
+        // ---- 第二步：申请表单 ----
+        addForm = Ui.column(this);
+        addForm.setVisibility(View.GONE);
+        sh.body.addView(addForm);
+
+        LinearLayout peerCard = Ui.row(this);
+        peerCard.setBackground(Ui.round(Ui.ACCENT_SOFT, 16, this));
+        peerCard.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        addPeerAvatar = new Ui.AvatarView(this, "?", Ui.dp(this, 44));
+        peerCard.addView(addPeerAvatar);
+        LinearLayout peerCol = Ui.column(this);
+        peerCol.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        addPeerName = Ui.text(this, "", 15, Ui.TEXT, Ui.W700);
+        addPeerUser = Ui.text(this, "", 12, Ui.SUB, Typeface.NORMAL);
+        addPeerUser.setPadding(0, Ui.dp(this, 2), 0, 0);
+        peerCol.addView(addPeerName);
+        peerCol.addView(addPeerUser);
+        peerCard.addView(peerCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams peerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        peerLp.bottomMargin = Ui.dp(this, 16);
+        addForm.addView(peerCard, peerLp);
+
+        addForm.addView(secLabel("打招呼内容"));
+        addGreeting = styledField("");
+        addGreeting.setSingleLine(false);
+        addGreeting.setMinLines(2);
+        addGreeting.setMaxLines(4);
+        addGreeting.setGravity(Gravity.TOP);
+        addForm.addView(addGreeting);
+
+        // 常用语：点一下填进去，省得手打
+        LinearLayout quick = Ui.row(this);
+        String[] quickWords = {"你好，我是", "在群里看到你", "想加你聊聊"};
+        for (int i = 0; i < quickWords.length; i++) {
+            final String word = quickWords[i];
+            TextView b = Ui.text(this, word, 12.5f, Ui.TEXT, Typeface.NORMAL);
+            b.setBackground(Ui.pressable(0xFFFFFFFF, Ui.ACCENT_SOFT, 10, this));
+            b.setPadding(Ui.dp(this, 11), Ui.dp(this, 6), Ui.dp(this, 11), Ui.dp(this, 6));
+            b.setClickable(true);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    addGreeting.setText(word);
+                    addGreeting.setSelection(addGreeting.getText().length());
+                }
+            });
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.rightMargin = Ui.dp(this, 8);
+            quick.addView(b, blp);
+        }
+        LinearLayout.LayoutParams quickLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        quickLp.topMargin = Ui.dp(this, 2);
+        quickLp.bottomMargin = Ui.dp(this, 14);
+        addForm.addView(quick, quickLp);
+
+        addForm.addView(secLabel("备注"));
+        addRemark = styledField("只你自己看得到");
+        addRemark.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
+        addForm.addView(addRemark);
+
+        addForm.addView(secLabel("标签"));
+        addTagsRow = Ui.row(this);
+        android.widget.HorizontalScrollView tagSc = new android.widget.HorizontalScrollView(this);
+        tagSc.setHorizontalScrollBarEnabled(false);
+        tagSc.addView(addTagsRow, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tsLp.bottomMargin = Ui.dp(this, 10);
+        addForm.addView(tagSc, tsLp);
+
+        addTagInput = styledField("输入后回车添加，最多 5 个");
+        addTagInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
+        addTagInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        addTagInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent e) {
+                commitTag();
+                return true;
+            }
+        });
+        addForm.addView(addTagInput);
+
+        TextView send = Ui.text(this, "发送", 15, 0xFFFFFFFF, Ui.W700);
+        send.setGravity(Gravity.CENTER);
+        send.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+        send.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        send.setClickable(true);
+        send.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendFriendReq();
+            }
+        });
+        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sendLp.topMargin = Ui.dp(this, 6);
+        addForm.addView(send, sendLp);
+
+        sh.show();
+        addQuery.requestFocus();
+    }
+
+    private void commitTag() {
+        if (addTagInput == null) return;
+        String v = addTagInput.getText().toString().trim();
+        if (v.isEmpty()) return;
+        if (addTags.size() >= 5) {
+            Ui.sheet(this, "标签最多 5 个", null, null, "知道了", null);
+            return;
+        }
+        if (!addTags.contains(v)) addTags.add(v);
+        addTagInput.setText("");
+        renderAddTags();
+    }
+
+    private void renderAddTags() {
+        if (addTagsRow == null) return;
+        addTagsRow.removeAllViews();
+        for (int i = 0; i < addTags.size(); i++) {
+            final String tag = addTags.get(i);
+            LinearLayout chip = Ui.row(this);
+            chip.setBackground(Ui.round(Ui.ACCENT_SOFT, 10, this));
+            chip.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
+            chip.addView(Ui.text(this, tag, 13, Ui.ACCENT, Ui.W600));
+            TextView x = Ui.text(this, "×", 15, Ui.ACCENT, Typeface.NORMAL);
+            x.setPadding(Ui.dp(this, 6), 0, 0, 0);
+            x.setClickable(true);
+            x.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    addTags.remove(tag);
+                    renderAddTags();
+                }
+            });
+            chip.addView(x);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = Ui.dp(this, 8);
+            addTagsRow.addView(chip, clp);
+        }
+    }
+
+    private void searchForAdd(final String q) {
+        if (addResults == null) return;
+        if (q.isEmpty()) {
+            addResults.removeAllViews();
+            return;
+        }
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                List<Object> users = new ArrayList<>();
+                try {
+                    ensureApi();
+                    users.addAll(api.searchUsers(q, false));
+                } catch (Exception ignored) {
+                }
+                final List<Object> us = users;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        renderAddResults(us);
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderAddResults(List<Object> users) {
+        if (addResults == null) return;
+        addResults.removeAllViews();
+        if (users.isEmpty()) {
+            TextView t = Ui.text(this, "没搜到这个人。", 13, Ui.SUB, Typeface.NORMAL);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 8));
+            addResults.addView(t);
+            return;
+        }
+        for (Object o : users) {
+            final Map<String, Object> u = ImApi.asMap(o);
+            final String id = Json.str(u.get("id"), "");
+            if (id.isEmpty() || id.equals(session.userId)) continue;
+            final String un = Json.str(u.get("username"), "");
+            final String nick = Json.str(u.get("nickname"), "");
+            final String show = nick.isEmpty() ? un : nick;
+            final boolean isFriend = friendIds.contains(id);
+
+            LinearLayout row = Ui.row(this);
+            row.setBackground(Ui.pressable(0x00000000, 0xFFF4F3EF, 12, this));
+            row.setPadding(Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8));
+            Ui.AvatarView av = new Ui.AvatarView(this, show, Ui.dp(this, 38));
+            av.setAvatar(Json.str(u.get("avatar"), ""));
+            row.addView(av);
+            LinearLayout col = Ui.column(this);
+            col.setPadding(Ui.dp(this, 10), 0, 0, 0);
+            col.addView(Ui.text(this, show, 15, Ui.TEXT, Ui.W700));
+            TextView sub = Ui.text(this, un, 12, Ui.SUB, Typeface.NORMAL);
+            sub.setPadding(0, Ui.dp(this, 2), 0, 0);
+            col.addView(sub);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (isFriend) {
+                row.addView(Ui.text(this, "已是好友", 12.5f, Ui.SUB, Typeface.NORMAL));
+            }
+            row.setClickable(true);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (isFriend) {
+                        Ui.sheet(MainActivity.this, "已经是好友了", null, null, "知道了", null);
+                        return;
+                    }
+                    pickAddPeer(u);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(this, 2);
+            addResults.addView(row, lp);
+        }
+    }
+
+    private void pickAddPeer(Map<String, Object> u) {
+        addPeer = u;
+        String un = Json.str(u.get("username"), "");
+        String nick = Json.str(u.get("nickname"), "");
+        String show = nick.isEmpty() ? un : nick;
+        addPeerAvatar.setName(show);
+        addPeerAvatar.setAvatar(Json.str(u.get("avatar"), ""));
+        addPeerName.setText(show);
+        addPeerUser.setText("@" + un);
+        String me = session.displayName == null || session.displayName.isEmpty()
+                ? session.username : session.displayName;
+        if (addGreeting.getText().toString().trim().isEmpty()) addGreeting.setText("我是" + me);
+        renderAddTags();
+        addSearchWrap.setVisibility(View.GONE);
+        addForm.setVisibility(View.VISIBLE);
+        addSwitch.setVisibility(View.VISIBLE);
+        addGreeting.requestFocus();
+    }
+
+    private void sendFriendReq() {
+        if (addPeer == null) return;
+        final String toId = Json.str(addPeer.get("id"), "");
+        final String greeting = addGreeting.getText().toString().trim();
+        final String remark = addRemark.getText().toString().trim();
+        final List<String> tags = new ArrayList<>(addTags);
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    ensureApi();
+                    err = api.sendFriendRequest(toId, greeting, remark, tags);
+                } catch (Exception e) {
+                    err = "发送失败，检查一下网络";
+                }
+                final String msg = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (msg != null) {
+                            Ui.sheet(MainActivity.this, "没能发出去", msg, null, "知道了", null);
+                            return;
+                        }
+                        if (addSheet != null) addSheet.dismiss();
+                        loadFriends("");
+                    }
+                });
+            }
+        });
+    }
+
+    // ---------------- 新的朋友 ----------------
+
+    private void openFriendReqs() {
+        final Ui.Sheet sh = Ui.newSheet(this);
+        TextView title = Ui.text(this, "新的朋友", 17.5f, Ui.TEXT, Ui.W800);
+        title.setLetterSpacing(-0.01f);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.bottomMargin = Ui.dp(this, 10);
+        sh.body.addView(title, tl);
+
+        final LinearLayout list = Ui.column(this);
+        TextView loading = Ui.text(this, "正在加载…", 13, Ui.SUB, Typeface.NORMAL);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 24));
+        list.addView(loading);
+        sh.body.addView(list);
+        sh.show();
+        reloadReqs(list, sh);
+    }
+
+    private void reloadReqs(final LinearLayout list, final Ui.Sheet sh) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                List<Object> in = new ArrayList<>();
+                List<Object> out = new ArrayList<>();
+                try {
+                    ensureApi();
+                    in.addAll(api.friendRequests("in"));
+                    out.addAll(api.friendRequests("out"));
+                } catch (Exception ignored) {
+                }
+                final List<Object> fi = in, fo = out;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        renderReqs(list, fi, fo, sh);
+                        applyFrBadge(fi);
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderReqs(LinearLayout list, List<Object> in, List<Object> out, final Ui.Sheet sh) {
+        list.removeAllViews();
+        List<Object> pend = new ArrayList<>();
+        List<Object> done = new ArrayList<>();
+        List<Object> outgoing = new ArrayList<>();
+        for (Object o : in) {
+            Map<String, Object> r = ImApi.asMap(o);
+            if ("pending".equals(Json.str(r.get("status"), ""))) pend.add(o);
+            else done.add(o);
+        }
+        for (Object o : out) {
+            Map<String, Object> r = ImApi.asMap(o);
+            if ("pending".equals(Json.str(r.get("status"), ""))) outgoing.add(o);
+        }
+        if (pend.isEmpty() && done.isEmpty() && outgoing.isEmpty()) {
+            TextView t = Ui.text(this, "还没有人申请加你。\n把用户名告诉朋友，让 TA 来搜你。", 13, Ui.SUB, Typeface.NORMAL);
+            t.setGravity(Gravity.CENTER);
+            t.setLineSpacing(Ui.dp(this, 3), 1.15f);
+            t.setPadding(0, Ui.dp(this, 28), 0, Ui.dp(this, 20));
+            list.addView(t);
+            return;
+        }
+        if (!pend.isEmpty()) {
+            list.addView(secLabel("待处理"));
+            for (Object o : pend) list.addView(reqRow(ImApi.asMap(o), true, list, sh));
+        }
+        if (!outgoing.isEmpty()) {
+            list.addView(secLabel("我发出的"));
+            for (Object o : outgoing) list.addView(reqRow(ImApi.asMap(o), false, list, sh));
+        }
+        if (!done.isEmpty()) {
+            list.addView(secLabel("已处理"));
+            for (Object o : done) list.addView(reqRow(ImApi.asMap(o), false, list, sh));
+        }
+    }
+
+    private View reqRow(final Map<String, Object> r, final boolean actionable,
+                        final LinearLayout list, final Ui.Sheet sh) {
+        String un = Json.str(r.get("username"), "");
+        String nick = Json.str(r.get("nickname"), "");
+        String show = nick.isEmpty() ? un : nick;
+        String greeting = Json.str(r.get("greeting"), "");
+        String status = Json.str(r.get("status"), "");
+
+        LinearLayout row = Ui.row(this);
+        row.setPadding(0, Ui.dp(this, 9), 0, Ui.dp(this, 9));
+        Ui.AvatarView av = new Ui.AvatarView(this, show, Ui.dp(this, 42));
+        av.setAvatar(Json.str(r.get("avatar"), ""));
+        row.addView(av);
+
+        LinearLayout col = Ui.column(this);
+        col.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
+        col.addView(Ui.text(this, show, 14.5f, Ui.TEXT, Ui.W700));
+        TextView sub = Ui.text(this, greeting.isEmpty() ? "请求加你为好友" : greeting,
+                12.5f, Ui.SUB, Typeface.NORMAL);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setPadding(0, Ui.dp(this, 2), 0, 0);
+        col.addView(sub);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (actionable) {
+            final String rid = Json.str(r.get("id"), "");
+            TextView ok = Ui.text(this, "接受", 13, 0xFFFFFFFF, Ui.W700);
+            ok.setGravity(Gravity.CENTER);
+            ok.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 10, this));
+            ok.setPadding(Ui.dp(this, 13), Ui.dp(this, 7), Ui.dp(this, 13), Ui.dp(this, 7));
+            ok.setClickable(true);
+            ok.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    handleReq(rid, "accept", list, sh);
+                }
+            });
+            TextView no = Ui.text(this, "拒绝", 13, Ui.TEXT, Ui.W700);
+            no.setGravity(Gravity.CENTER);
+            no.setBackground(Ui.pressable(Ui.FIELD, 0xFFE4E1DA, 10, this));
+            no.setPadding(Ui.dp(this, 13), Ui.dp(this, 7), Ui.dp(this, 13), Ui.dp(this, 7));
+            no.setClickable(true);
+            no.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    handleReq(rid, "reject", list, sh);
+                }
+            });
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.leftMargin = Ui.dp(this, 8);
+            row.addView(ok);
+            row.addView(no, nlp);
+        } else {
+            String tail = "accepted".equals(status) ? "已添加"
+                    : ("rejected".equals(status) ? "已拒绝" : "等待验证");
+            row.addView(Ui.text(this, tail, 12.5f, Ui.SUB, Typeface.NORMAL));
+        }
+        return row;
+    }
+
+    private void handleReq(final String rid, final String act,
+                           final LinearLayout list, final Ui.Sheet sh) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    err = api.handleFriendRequest(rid, act, "", new ArrayList<String>());
+                } catch (Exception e) {
+                    err = "操作失败，检查一下网络";
+                }
+                final String msg = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (msg != null) {
+                            Ui.sheet(MainActivity.this, "没能完成", msg, null, "知道了", null);
+                            return;
+                        }
+                        loadFriends("");
+                        reloadReqs(list, sh);
+                    }
+                });
+            }
+        });
     }
 
     private void openWith(String userId, String name) {

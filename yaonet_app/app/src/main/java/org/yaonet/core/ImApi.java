@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,10 @@ public final class ImApi {
 
     private Http.Resp post(String path, String json) throws Exception {
         return Http.postJson(IM_BASE + path, json, token);
+    }
+
+    private Http.Resp delete(String path) throws Exception {
+        return Http.delete(IM_BASE + path, token);
     }
 
     // ---------- 账号 ----------
@@ -469,6 +474,62 @@ public final class ImApi {
                 + java.net.URLEncoder.encode(q == null ? "" : q, "UTF-8");
         Http.Resp r = get(path);
         return r.ok() ? Json.arr(r.json().get("users")) : java.util.Collections.<Object>emptyList();
+    }
+
+    // ---------------- 好友 ----------------
+
+    /** 通讯录：我已添加的人（各自视角的备注与标签）。 */
+    public List<Object> friends(String q) throws Exception {
+        String path = "/api/friends";
+        if (q != null && !q.isEmpty()) path += "?q=" + java.net.URLEncoder.encode(q, "UTF-8");
+        Http.Resp r = get(path);
+        return r.ok() ? Json.arr(r.json().get("friends")) : java.util.Collections.<Object>emptyList();
+    }
+
+    /** box="in" 收到的申请，box="out" 我发出的。 */
+    public List<Object> friendRequests(String box) throws Exception {
+        Http.Resp r = get("/api/friends/requests?box=" + ("out".equals(box) ? "out" : "in"));
+        return r.ok() ? Json.arr(r.json().get("requests")) : java.util.Collections.<Object>emptyList();
+    }
+
+    /** 发好友申请。返回 null 表示成功，否则是给用户看的错误文案。 */
+    public String sendFriendRequest(String toId, String greeting, String remark, List<String> tags) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("to_id", toId);
+        body.put("greeting", greeting == null ? "" : greeting);
+        body.put("remark", remark == null ? "" : remark);
+        body.put("tags", tags == null ? new ArrayList<String>() : tags);
+        Http.Resp r = post("/api/friends/requests", Json.write(body));
+        if (r.ok()) return null;
+        if (r.code == 409) return "已经是好友了";
+        String msg = "";
+        try { msg = Json.str(r.json().get("error"), ""); } catch (Exception ignored) { }
+        return msg.isEmpty() ? "发送失败（" + r.code + "）" : msg;
+    }
+
+    /** 处理收到的申请。act = accept / reject。返回 null 表示成功。 */
+    public String handleFriendRequest(String reqId, String act, String remark, List<String> tags) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("remark", remark == null ? "" : remark);
+        body.put("tags", tags == null ? new ArrayList<String>() : tags);
+        Http.Resp r = post("/api/friends/requests/" + reqId + "/" + act, Json.write(body));
+        if (r.ok()) return null;
+        String msg = "";
+        try { msg = Json.str(r.json().get("error"), ""); } catch (Exception ignored) { }
+        return msg.isEmpty() ? "操作失败（" + r.code + "）" : msg;
+    }
+
+    /** 改自己视角的备注与标签。 */
+    public void updateFriend(String uid, String remark, List<String> tags) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("remark", remark == null ? "" : remark);
+        body.put("tags", tags == null ? new ArrayList<String>() : tags);
+        post("/api/friends/" + uid, Json.write(body));
+    }
+
+    /** 删好友：双向都删，对方那边的备注也一起没了。 */
+    public void removeFriend(String uid) throws Exception {
+        delete("/api/friends/" + uid);
     }
 
     /** 和某个人开单聊：服务端已有就复用，返回会话 id。 */
