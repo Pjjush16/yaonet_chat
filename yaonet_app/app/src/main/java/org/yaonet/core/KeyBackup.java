@@ -28,14 +28,47 @@ public final class KeyBackup {
         return new SecretKeySpec(Crypto.pbkdf2(secret + "|" + uid, salt, iters, 32), "AES");
     }
 
-    /** 上传一份新备份（覆盖同 kind 的旧行），返回备份里带了多少组会话密钥。 */
+    /**
+     * 上传一份新备份（覆盖同 kind 的旧行），返回包里带了多少组会话密钥。
+     *
+     * 覆盖之前先把服务器上那份旧包解开、把只有别的设备才有的会话密钥并进来，再整包传上去。
+     * 否则两台设备轮流上传会互相抹掉对方的密钥 —— 那是「换机后能登进去、但读不了某段历史」的来源。
+     * 合并时本机的值为准（同 convId:epoch 用本机那份），旧包解不开就退化成整包覆盖，不阻断。
+     */
     public static int save(ImApi api, String userId, Crypto.Identity dev, String secret) throws Exception {
+        Map<String, String> all = new LinkedHashMap<>();
+        try {
+            Map<String, Object> old = status(api);
+            if (old != null) {
+                byte[] osalt = Crypto.unb64(Json.str(old.get("salt"), ""));
+                byte[] oiv = Crypto.unb64(Json.str(old.get("iv"), ""));
+                byte[] oblob = Crypto.unb64(Json.str(old.get("blob"), ""));
+                int oit = (int) Json.num(old.get("iterations"), ITERS);
+                if (osalt.length > 0 && oiv.length > 0 && oblob.length > 0) {
+                    SecretKeySpec ok = kek(secret, userId, osalt, oit);
+                    byte[] opt = Crypto.aesGcmDecrypt(ok, oiv, oblob);
+                    Map<String, Object> obj = Json.obj(new String(opt, StandardCharsets.UTF_8));
+                    for (Object o : Json.arr(obj.get("keys"))) {
+                        Map<String, Object> it = ImApi.asMap(o);
+                        String c = Json.str(it.get("c"), "");
+                        String kk = Json.str(it.get("k"), "");
+                        long ep = Json.num(it.get("e"), 0);
+                        if (c.isEmpty() || kk.isEmpty() || ep <= 0) continue;
+                        all.put(c + ":" + ep, kk);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 旧包解不开（换过主密码、或那份不是这个账号的）就按本机整包上传
+        }
+        all.putAll(api.snapshotKeys());
+
         byte[] salt = Crypto.random(16);
         byte[] iv = Crypto.random(12);
         SecretKeySpec k = kek(secret, userId, salt, ITERS);
 
         List<Object> keys = new ArrayList<>();
-        for (Map.Entry<String, String> e : api.snapshotKeys().entrySet()) {
+        for (Map.Entry<String, String> e : all.entrySet()) {
             String kk = e.getKey();
             int cut = kk.lastIndexOf(':');
             if (cut <= 0) continue;

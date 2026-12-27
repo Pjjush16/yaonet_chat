@@ -25,6 +25,7 @@ import org.yaonet.core.Crypto;
 import org.yaonet.core.KeyBackup;
 import org.yaonet.core.ImApi;
 import org.yaonet.core.Json;
+import org.yaonet.core.AutoBackup;
 import org.yaonet.core.SecretBox;
 import org.yaonet.core.Session;
 
@@ -584,6 +585,7 @@ public class MainActivity extends Activity {
                                             SecretBox.clear(MainActivity.this);
                                             KEEP_READY = false;
                                             MASTER_SECRET = null;
+                                            AutoBackup.clear();
                                             toast("已清除本机记住的主密码");
                                             loadMe();
                                         }
@@ -755,6 +757,7 @@ public class MainActivity extends Activity {
                                 SecretBox.clear(MainActivity.this);   // 退登就把本机记住的主密码一起抹掉
                                 KEEP_READY = false;
                                 MASTER_SECRET = null;
+                                AutoBackup.clear();
                                 MsgService.stop(MainActivity.this);   // 登录态没了，别留着后台连接
                                 startActivity(new Intent(MainActivity.this, LoginActivity.class));
                                 finish();
@@ -1191,6 +1194,7 @@ public class MainActivity extends Activity {
                     n = KeyBackup.save(api, session.userId, identity, secret);
                     MASTER_SECRET = secret;
                     LAST_BACKUP_AT = System.currentTimeMillis();
+                    AutoBackup.setSecret(secret);
                     rememberMaster(secret);
                 } catch (Exception e) {
                     err = e.getMessage();
@@ -1257,6 +1261,7 @@ public class MainActivity extends Activity {
                         }
                         MASTER_SECRET = secret;
                         LAST_BACKUP_AT = System.currentTimeMillis();
+                        AutoBackup.setSecret(secret);
                         rememberMaster(secret);
                         api = null;
                         identity = null;
@@ -1289,7 +1294,10 @@ public class MainActivity extends Activity {
         if (MASTER_SECRET != null) return;
         if (!keepMaster()) return;
         String s = SecretBox.get(this);
-        if (s != null && !s.isEmpty()) MASTER_SECRET = s;
+        if (s != null && !s.isEmpty()) {
+            MASTER_SECRET = s;
+            AutoBackup.setSecret(s);
+        }
     }
 
     private boolean keepReady() {
@@ -1298,6 +1306,7 @@ public class MainActivity extends Activity {
     }
 
     private void rememberMaster(String secret) {
+        AutoBackup.setSecret(secret);
         if (!keepMaster()) return;
         SecretBox.put(this, secret);
         KEEP_READY = SecretBox.has(this);
@@ -1312,16 +1321,13 @@ public class MainActivity extends Activity {
     }
 
     private void autoRefreshBackup() {
-        final String secret = MASTER_SECRET;
-        if (secret == null) return;
-        if (System.currentTimeMillis() - LAST_BACKUP_AT < 300000) return;
-        LAST_BACKUP_AT = System.currentTimeMillis();
+        if (MASTER_SECRET == null && !AutoBackup.ready()) return;
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
                 try {
                     ensureApi();
-                    KeyBackup.save(api, session.userId, identity, secret);
+                    AutoBackup.flush(api, session.userId, identity);
                 } catch (Exception ignored) {
                 }
             }

@@ -8,7 +8,9 @@ import android.os.IBinder;
 
 import org.yaonet.core.Crypto;
 import org.yaonet.core.ImApi;
+import org.yaonet.core.AutoBackup;
 import org.yaonet.core.Json;
+import org.yaonet.core.SecretBox;
 import org.yaonet.core.Session;
 
 import java.util.Map;
@@ -106,7 +108,19 @@ public class MsgService extends Service {
         } catch (Exception ignored) {
         }
         session = Session.load();
+        unlockQuietly();
         syncNow();
+    }
+
+    /** 服务可能是被系统单独拉起来的（界面没开过），这里自己把主密码取回来。 */
+    private void unlockQuietly() {
+        if (AutoBackup.ready()) return;
+        try {
+            if (!prefs(this).getBoolean("keep_master", true)) return;
+            String s = SecretBox.get(this);
+            if (s != null && !s.isEmpty()) AutoBackup.setSecret(s);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -280,6 +294,15 @@ public class MsgService extends Service {
                 } catch (Exception ignored) {
                 }
                 Notifier.message(MsgService.this, convId, pz[0], pz[1]);
+                // 刚解出来的这条消息可能带着本机第一次见到的新 epoch 密钥，
+                // 边界就在这里：不解锁不上传，解锁了就在后台补一份，别等下次打开 App
+                try {
+                    unlockQuietly();
+                    if (AutoBackup.due()) {
+                        AutoBackup.flush(api, session.userId, Crypto.loadOrCreateIdentity());
+                    }
+                } catch (Exception ignored) {
+                }
             }
         });
     }
