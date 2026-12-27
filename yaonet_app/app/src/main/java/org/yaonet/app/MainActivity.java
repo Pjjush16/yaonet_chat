@@ -65,6 +65,11 @@ public class MainActivity extends Activity {
     private Ui.AvatarView addPeerAvatar;
     private Map<String, Object> addPeer;
     private final List<String> addTags = new ArrayList<>();
+
+    // 联系人设置（备注 / 标签 / 删除）
+    private String editUid = "";
+    private final List<String> editTags = new ArrayList<>();
+    private LinearLayout editTagsRow;
     private LinearLayout dock;
     private LinearLayout meBody;
     private TextView dockBadge;
@@ -2364,15 +2369,22 @@ public class MainActivity extends Activity {
 
     // ---------------- 联系人 ----------------
 
-    /** tags 存的是 JSON 字符串（["同学"]），这里只取来显示，做成「同学 · 初中」。 */
-    private static String tagsText(Object raw) {
+    /** tags 存的是 JSON 字符串（["同学"]），解析成一串。 */
+    private static List<String> splitTags(Object raw) {
+        List<String> out = new ArrayList<>();
         String s = String.valueOf(raw == null ? "" : raw).trim();
-        if (s.isEmpty() || s.equals("[]")) return "";
+        if (s.isEmpty() || s.equals("[]")) return out;
         s = s.replace("[", "").replace("]", "").replace("\"", "");
-        StringBuilder b = new StringBuilder();
         for (String t : s.split(",")) {
             String v = t.trim();
-            if (v.isEmpty()) continue;
+            if (!v.isEmpty()) out.add(v);
+        }
+        return out;
+    }
+
+    private static String tagsText(Object raw) {
+        StringBuilder b = new StringBuilder();
+        for (String v : splitTags(raw)) {
             if (b.length() > 0) b.append(" · ");
             b.append(v);
         }
@@ -2473,6 +2485,17 @@ public class MainActivity extends Activity {
             sub.setPadding(0, Ui.dp(this, 2), 0, 0);
             col.addView(sub);
             row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView more = Ui.text(this, "⋯", 18, Ui.SUB, Typeface.NORMAL);
+            more.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
+            more.setClickable(true);
+            more.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openFriendSettings(f, show);
+                }
+            });
+            row.addView(more);
 
             row.setClickable(true);
             row.setOnClickListener(new View.OnClickListener() {
@@ -2833,6 +2856,188 @@ public class MainActivity extends Activity {
                             return;
                         }
                         if (addSheet != null) addSheet.dismiss();
+                        loadFriends("");
+                    }
+                });
+            }
+        });
+    }
+
+    // ---------------- 联系人设置 ----------------
+
+    private void openFriendSettings(final Map<String, Object> f, String show) {
+        editUid = Json.str(f.get("id"), "");
+        editTags.clear();
+        editTags.addAll(splitTags(f.get("tags")));
+        final Ui.Sheet sh = Ui.newSheet(this);
+
+        TextView title = Ui.text(this, show, 17.5f, Ui.TEXT, Ui.W800);
+        title.setLetterSpacing(-0.01f);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.bottomMargin = Ui.dp(this, 4);
+        sh.body.addView(title, tl);
+
+        TextView uname = Ui.text(this, "设置备注和标签，只有你自己看得到。", 12, Ui.SUB, Typeface.NORMAL);
+        LinearLayout.LayoutParams ul = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ul.bottomMargin = Ui.dp(this, 14);
+        sh.body.addView(uname, ul);
+
+        sh.body.addView(secLabel("备注"));
+        final EditText remark = styledField("只你自己看得到");
+        remark.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
+        remark.setText(Json.str(f.get("remark"), ""));
+        sh.body.addView(remark);
+
+        sh.body.addView(secLabel("标签"));
+        editTagsRow = Ui.row(this);
+        android.widget.HorizontalScrollView tagSc = new android.widget.HorizontalScrollView(this);
+        tagSc.setHorizontalScrollBarEnabled(false);
+        tagSc.addView(editTagsRow, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tsLp.bottomMargin = Ui.dp(this, 10);
+        sh.body.addView(tagSc, tsLp);
+        renderEditTags();
+
+        final EditText tagInput = styledField("输入后回车添加，最多 5 个");
+        tagInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
+        tagInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        tagInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent e) {
+                String val = v.getText().toString().trim();
+                if (val.isEmpty()) return true;
+                if (editTags.size() >= 5) {
+                    Ui.sheet(MainActivity.this, "标签最多 5 个", null, null, "知道了", null);
+                    return true;
+                }
+                if (!editTags.contains(val)) editTags.add(val);
+                v.setText("");
+                renderEditTags();
+                return true;
+            }
+        });
+        sh.body.addView(tagInput);
+
+        TextView save = Ui.text(this, "保存", 15, 0xFFFFFFFF, Ui.W700);
+        save.setGravity(Gravity.CENTER);
+        save.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
+        save.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        save.setClickable(true);
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveFriendEdit(remark.getText().toString().trim(), new ArrayList<>(editTags), sh);
+            }
+        });
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        saveLp.topMargin = Ui.dp(this, 6);
+        sh.body.addView(save, saveLp);
+
+        TextView del = Ui.text(this, "删除好友", 15, 0xFFC5292F, Ui.W700);
+        del.setGravity(Gravity.CENTER);
+        del.setBackground(Ui.pressable(0xFFFDECED, 0xFFF7D8DA, 16, this));
+        del.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        del.setClickable(true);
+        del.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Ui.sheet(MainActivity.this, "删除这个联系人？", "对方的通讯录里也会消失。",
+                        "删除", "取消", new Runnable() {
+                            @Override
+                            public void run() {
+                                removeFriend(sh);
+                            }
+                        });
+            }
+        });
+        LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        delLp.topMargin = Ui.dp(this, 8);
+        sh.body.addView(del, delLp);
+
+        sh.show();
+    }
+
+    private void renderEditTags() {
+        if (editTagsRow == null) return;
+        editTagsRow.removeAllViews();
+        for (int i = 0; i < editTags.size(); i++) {
+            final String tag = editTags.get(i);
+            LinearLayout chip = Ui.row(this);
+            chip.setBackground(Ui.round(Ui.ACCENT_SOFT, 10, this));
+            chip.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
+            chip.addView(Ui.text(this, tag, 13, Ui.ACCENT, Ui.W600));
+            TextView x = Ui.text(this, "×", 15, Ui.ACCENT, Typeface.NORMAL);
+            x.setPadding(Ui.dp(this, 6), 0, 0, 0);
+            x.setClickable(true);
+            x.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    editTags.remove(tag);
+                    renderEditTags();
+                }
+            });
+            chip.addView(x);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = Ui.dp(this, 8);
+            editTagsRow.addView(chip, clp);
+        }
+    }
+
+    private void saveFriendEdit(final String remark, final List<String> tags, final Ui.Sheet sh) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    ensureApi();
+                    api.updateFriend(editUid, remark, tags);
+                } catch (Exception e) {
+                    err = "保存失败，检查一下网络";
+                }
+                final String msg = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (msg != null) {
+                            Ui.sheet(MainActivity.this, "没能保存", msg, null, "知道了", null);
+                            return;
+                        }
+                        sh.dismiss();
+                        loadFriends("");
+                    }
+                });
+            }
+        });
+    }
+
+    private void removeFriend(final Ui.Sheet sh) {
+        final String uid = editUid;
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    ensureApi();
+                    api.removeFriend(uid);
+                } catch (Exception e) {
+                    err = "删除失败，检查一下网络";
+                }
+                final String msg = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (msg != null) {
+                            Ui.sheet(MainActivity.this, "没能删除", msg, null, "知道了", null);
+                            return;
+                        }
+                        sh.dismiss();
                         loadFriends("");
                     }
                 });
