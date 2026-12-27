@@ -66,6 +66,9 @@ public class ChatInfoActivity extends Activity {
     private String invitedName = "";
     private boolean loaded;
     private boolean changed;
+    /** 服务端记着的置顶 / 免打扰。本地 kv 只当缓存，权威值以这里为准。 */
+    private boolean srvPinned;
+    private boolean srvMuted;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -154,8 +157,33 @@ public class ChatInfoActivity extends Activity {
                             String t = Json.str(c.get("title"), "");
                             if (t != null && !t.isEmpty()) title = t;
                             notice = Json.str(c.get("notice"), "");
+                            srvPinned = Json.num(c.get("pinned"), 0) == 1;
+                            srvMuted = Json.num(c.get("muted"), 0) == 1;
                             break;
                         }
+                    }
+                    // 置顶/免打扰以前只存本机。第一次升级上来要把老设置迁到服务端，
+                    // 之后一律以服务端为准——否则两边各自记一份，谁改都不生效。
+                    LocalStore ls = LocalStore.get(ChatInfoActivity.this);
+                    String flag = ls.getKv("prefsSync:" + convId);
+                    if (flag == null || flag.isEmpty()) {
+                        ls.putKv("prefsSync:" + convId, "1");
+                        String op = ls.getKv("pin:" + convId);
+                        String om = ls.getKv("mute:" + convId);
+                        try {
+                            if (!srvPinned && op != null && !op.isEmpty()) {
+                                apiOf().setPrefs(convId, true, null);
+                                srvPinned = true;
+                            }
+                            if (!srvMuted && om != null && !om.isEmpty()) {
+                                apiOf().setPrefs(convId, null, true);
+                                srvMuted = true;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    } else {
+                        ls.putKv("pin:" + convId, srvPinned ? "1" : "");
+                        ls.putKv("mute:" + convId, srvMuted ? "1" : "");
                     }
                 } catch (Exception e) {
                     err = e.getMessage();
@@ -516,27 +544,68 @@ public class ChatInfoActivity extends Activity {
 
     private View notifyCard() {
         LinearLayout card = card();
+        final LocalStore ls = LocalStore.get(ChatInfoActivity.this);
+
+        // 这两个开关现在存服务端（members.pinned / members.muted），换设备也带得走；
+        // 本地 kv 保留一份，只为出首屏和断网时还能显示上次的状态
         final String mk = "mute:" + convId;
-        final String mv = LocalStore.get(ChatInfoActivity.this).getKv(mk);
-        final boolean muted = mv != null && !mv.isEmpty();
+        final String pk = "pin:" + convId;
+        String mv = ls.getKv(mk);
+        String pv = ls.getKv(pk);
+        final boolean muted = srvMuted || (mv != null && !mv.isEmpty());
+        final boolean pinned = srvPinned || (pv != null && !pv.isEmpty());
+
         card.addView(switchRow("消息免打扰", muted, new SwitchCb() {
             @Override
             public void onSwitch(boolean on) {
-                LocalStore.get(ChatInfoActivity.this).putKv(mk, on ? "1" : "");
+                final boolean before = srvMuted;
+                srvMuted = on;
+                ls.putKv(mk, on ? "1" : "");
+                pushPrefs(null, on, before, mk);
             }
         }));
         card.addView(divider());
-        final String pk = "pin:" + convId;
-        final String pv = LocalStore.get(ChatInfoActivity.this).getKv(pk);
-        final boolean pinned = pv != null && !pv.isEmpty();
         card.addView(switchRow("置顶聊天", pinned, new SwitchCb() {
             @Override
             public void onSwitch(boolean on) {
-                LocalStore.get(ChatInfoActivity.this).putKv(pk, on ? "1" : "");
+                final boolean before = srvPinned;
+                srvPinned = on;
+                ls.putKv(pk, on ? "1" : "");
                 changed = true;
+                pushPrefs(on, null, before, pk);
             }
         }));
         return card;
+    }
+
+    /**
+     * 把一个开关推到服务端。失败就把本地状态退回去——宁可显示「没改成」，
+     * 也不要出现「界面开着、其实服务器没存」这种假状态。
+     */
+    private void pushPrefs(final Boolean pinned, final Boolean muted, final boolean before, final String kvKey) {
+        final LocalStore ls = LocalStore.get(ChatInfoActivity.this);
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    apiOf().setPrefs(convId, pinned, muted);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String fe = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (fe == null) return;
+                        if (pinned != null) srvPinned = before; else srvMuted = before;
+                        ls.putKv(kvKey, before ? "1" : "");
+                        toast("保存失败：" + fe);
+                        render();
+                    }
+                });
+            }
+        });
     }
 
     private View groupInfoCard() {

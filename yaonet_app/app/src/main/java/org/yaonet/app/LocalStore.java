@@ -37,6 +37,10 @@ final class LocalStore {
 
     /** 一条消息落盘。seq 为主键的一部分，重复写就是覆盖，天然幂等。 */
     void save(String convId, long seq, String sender, long at, boolean mine, String text) {
+        save(convId, seq, sender, at, mine, text, false);
+    }
+
+    void save(String convId, long seq, String sender, long at, boolean mine, String text, boolean rev) {
         if (convId == null || convId.isEmpty() || seq <= 0 || text == null) return;
         synchronized (this) {
             try {
@@ -47,7 +51,8 @@ final class LocalStore {
                 v.put("sender", sender == null ? "" : sender);
                 v.put("at", at);
                 v.put("mine", mine ? 1 : 0);
-                v.put("text", text);
+                v.put("text", text == null ? "" : text);
+                v.put("rev", rev ? 1 : 0);
                 db.insertWithOnConflict("msgs", null, v, SQLiteDatabase.CONFLICT_REPLACE);
             } catch (Exception ignored) {
             }
@@ -63,7 +68,7 @@ final class LocalStore {
             try {
                 SQLiteDatabase db = helper.getReadableDatabase();
                 cur = db.rawQuery(
-                        "SELECT seq, sender, at, mine, text FROM msgs WHERE conv_id = ? ORDER BY seq DESC LIMIT ?",
+                        "SELECT seq, sender, at, mine, text, rev FROM msgs WHERE conv_id = ? ORDER BY seq DESC LIMIT ?",
                         new String[]{convId, String.valueOf(limit)});
                 while (cur.moveToNext()) {
                     Map<String, Object> m = new LinkedHashMap<>();
@@ -72,6 +77,7 @@ final class LocalStore {
                     m.put("at", cur.getLong(2));
                     m.put("mine", cur.getInt(3) == 1);
                     m.put("text", cur.getString(4));
+                    m.put("rev", cur.getInt(5) == 1);
                     out.add(0, m);
                 }
             } catch (Exception ignored) {
@@ -80,6 +86,22 @@ final class LocalStore {
             }
         }
         return out;
+    }
+
+    /** 某条被撤回了：正文清掉，只留一个标记，重进会话时画成占位而不是空白气泡。 */
+    void revoke(String convId, long seq) {
+        if (convId == null || seq <= 0) return;
+        synchronized (this) {
+            try {
+                SQLiteDatabase db = helper.getWritableDatabase();
+                ContentValues v = new ContentValues();
+                v.put("text", "");
+                v.put("rev", 1);
+                db.update("msgs", v, "conv_id = ? AND seq = ?",
+                        new String[]{convId, String.valueOf(seq)});
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     /** 某个会话本地存到第几条了；没有就是 0。 */
@@ -277,7 +299,7 @@ final class LocalStore {
     private static final class Helper extends SQLiteOpenHelper {
 
         Helper(Context c) {
-            super(c, "msgs.db", null, 2);
+            super(c, "msgs.db", null, 3);
         }
 
         @Override
@@ -290,6 +312,10 @@ final class LocalStore {
         public void onUpgrade(SQLiteDatabase db, int oldV, int newV) {
             // 1 → 2：只多两张元信息表，msgs 原样不动，已有聊天记录不受影响。
             if (oldV < 2) createMeta(db);
+            // 2 → 3：消息多了「被撤回」这一位。老库只加一列，聊天记录不动。
+            if (oldV < 3) {
+                try { db.execSQL("ALTER TABLE msgs ADD COLUMN rev INTEGER NOT NULL DEFAULT 0"); } catch (Exception ignored) {}
+            }
         }
 
         private void createMeta(SQLiteDatabase db) {
@@ -311,6 +337,7 @@ final class LocalStore {
                     + "at INTEGER,"
                     + "mine INTEGER,"
                     + "text TEXT,"
+                    + "rev INTEGER NOT NULL DEFAULT 0,"
                     + "PRIMARY KEY(conv_id, seq))");
             db.execSQL("CREATE INDEX idx_msgs_conv ON msgs(conv_id, seq)");
         }

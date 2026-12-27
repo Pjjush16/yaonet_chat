@@ -87,6 +87,10 @@ public class ChatActivity extends Activity {
     private long prevAt = 0;
     /** 连续「解不开」的消息收成一条提示，避免整屏错误墙（网页 insertLockNote）。 */
     private LinearLayout lockNote;
+    /** seq → 服务端消息 id（撤回要带 id）、那一行 View、发送者。撤回要在原地换掉那一行。 */
+    private final java.util.Map<Long, String> msgIds = new java.util.HashMap<>();
+    private final java.util.Map<Long, View> msgRows = new java.util.HashMap<>();
+    private final java.util.Map<Long, String> msgSenders = new java.util.HashMap<>();
     private int lockCount = 0;
     private boolean emptyShown = false;
 
@@ -1121,6 +1125,15 @@ public class ChatActivity extends Activity {
                     renderServerMessage(msg);
                 }
             });
+        } else if ("revoked".equals(type)) {
+            final long seq = Json.num(ev.get("seq"), 0);
+            final String who = Json.str(ev.get("sender_id"), "");
+            Ui.ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    applyRevoked(seq, who, false);
+                }
+            });
         } else if ("presence".equals(type)) {
             List<Object> list = Json.arr(ev.get("online"));
             onlineCount = list.size();
@@ -1405,7 +1418,13 @@ public class ChatActivity extends Activity {
             long seq = Json.num(m.get("seq"), 0);
             if (seq <= 0 || seen.contains(seq)) continue;
             String text = Json.str(m.get("text"), null);
-            if (text == null) continue;
+            if (Boolean.TRUE.equals(m.get("rev"))) {
+                seen.add(seq);
+                if (seq > lastSeq) lastSeq = seq;
+                addRevokeLine(whoName(Json.str(m.get("sender"), "")), seq, -1);
+                continue;
+            }
+            if (text == null || text.isEmpty()) continue;
             seen.add(seq);
             if (seq > lastSeq) lastSeq = seq;
             addBubble(text, Boolean.TRUE.equals(m.get("mine")),
@@ -1429,6 +1448,91 @@ public class ChatActivity extends Activity {
         scrollToBottom();
     }
 
+    /** uid → 显示名。撤回占位要写「谁撤回了」，群里有昵称就用昵称。 */
+    private String whoName(String uid) {
+        if (uid == null || uid.isEmpty()) return "对方";
+        if (session != null && uid.equals(session.userId)) return "你";
+        for (Object o : cachedMembers) {
+            Map<String, Object> mm = ImApi.asMap(o);
+            if (uid.equals(Json.str(mm.get("id"), ""))) {
+                String nick = Json.str(mm.get("nickname"), "");
+                if (!nick.isEmpty()) return nick;
+                String un = Json.str(mm.get("username"), "");
+                if (!un.isEmpty()) return un;
+            }
+        }
+        return "对方";
+    }
+
+    /**
+     * 撤回后的占位：居中一行灰字，带删除线，和系统消息同一档重量但更淡。
+     * atIndex >= 0 时插回原位（撤回中段消息不能让它跳到最底）。
+     */
+    private void addRevokeLine(String who, long seq, int atIndex) {
+        if (feed == null) return;
+        TextView t = Ui.text(this, who + "撤回了一条消息", 11.5f, Ui.SUB, Typeface.NORMAL);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(this, 10), Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3));
+        t.getPaint().setFlags(t.getPaint().getFlags()
+                | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+        t.setBackground(Ui.round(0xFFF4F5F3, 9, this));
+        LinearLayout wrap = Ui.row(this);
+        wrap.setGravity(Gravity.CENTER);
+        wrap.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        wrap.addView(t);
+        wrap.setTag("rev");
+        if (atIndex >= 0 && atIndex <= feed.getChildCount()) feed.addView(wrap, atIndex);
+        else feed.addView(wrap);
+    }
+
+    /** 本机撤回成功、或 WS 收到别人撤回：把那一行就地换成占位。 */
+    private void applyRevoked(long seq, String sender, boolean scroll) {
+        if (feed == null || seq <= 0) return;
+        View row = msgRows.remove(seq);
+        int idx = row == null ? -1 : feed.indexOfChild(row);
+        if (row != null) feed.removeView(row);
+        addRevokeLine(whoName(sender), seq, idx);
+        LocalStore.get(this).revoke(convId, seq);
+        mineBubbles.remove(seq);
+        mineText.remove(seq);
+        mineAt.remove(seq);
+        pendingBubbles.remove(seq);
+        seen.add(seq);
+        if (scroll) scrollToBottom();
+    }
+
+    /** 撤回：先问服务端（5 分钟窗口由它判），成功才动界面。 */
+    private void doRevoke(final long seq) {
+        final String mid = msgIds.get(seq);
+        if (api == null) return;
+        if (mid == null || mid.isEmpty()) {
+            toast("这条还没和服务端对上号，稍等一下再试");
+            return;
+        }
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    api.revokeMessage(convId, mid);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            toast(e2);
+                            return;
+                        }
+                        applyRevoked(seq, session.userId, true);
+                    }
+                });
+            }
+        });
+    }
+
     private void renderServerMessage(Map<String, Object> m) {
         long seq = Json.num(m.get("seq"), 0);
         if (seq > 0 && seen.contains(seq)) return;
@@ -1439,6 +1543,8 @@ public class ChatActivity extends Activity {
         String sender = Json.str(m.get("sender_id"), "");
         long at = Json.num(m.get("created_at"), 0);
         String kind = Json.str(m.get("kind"), "text");
+        String mid = Json.str(m.get("id"), "");
+        if (seq > 0 && !mid.isEmpty()) msgIds.put(seq, mid);
         // 系统消息是明文（只有「谁进谁出」这种），不参与解密，也不落盘
         if ("system".equals(kind)) {
             if (seq > lastSeq) lastSeq = seq;
@@ -1499,6 +1605,15 @@ public class ChatActivity extends Activity {
                 String sender = Json.str(m.get("sender_id"), "");
                 long at = Json.num(m.get("created_at"), 0);
                 String kind = Json.str(m.get("kind"), "text");
+                String mid = Json.str(m.get("id"), "");
+                if (seq > 0 && !mid.isEmpty()) msgIds.put(seq, mid);
+                if (Json.num(m.get("revoked_at"), 0) > 0) {
+                    // 拉回来时这条已经撤回了：直接画占位，别去解密（密文已被清空）
+                    if (seq > lastSeq) lastSeq = seq;
+                    LocalStore.get(this).revoke(convId, seq);
+                    addRevokeLine(sender.equals(session.userId), seq);
+                    continue;
+                }
                 if ("system".equals(kind)) {
                     if (seq > lastSeq) lastSeq = seq;
                     addSystemLine(body == null ? "" : body);
@@ -1713,6 +1828,10 @@ public class ChatActivity extends Activity {
                 blp.topMargin = Ui.dp(ChatActivity.this, grouped ? -2 : 3);
                 rowWrap.addView(bubble, blp);
                 feed.addView(rowWrap);
+                if (seq > 0) {
+                    msgRows.put(seq, rowWrap);
+                    msgSenders.put(seq, sender == null ? "" : sender);
+                }
 
                 if (mine && seq > 0) {
                     mineBubbles.put(seq, bubble);
@@ -1754,6 +1873,19 @@ public class ChatActivity extends Activity {
             }
         });
         card.addView(copy);
+        boolean mine = session != null && session.userId.equals(msgSenders.get(seq));
+        boolean within = at > 0 && (System.currentTimeMillis() - at) <= 5 * 60 * 1000L;
+        if (mine && seq > 0 && within && msgIds.containsKey(seq)) {
+            TextView revoke = menuItem("撤回", 0xFFB4453C, true);
+            revoke.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    d.dismiss();
+                    doRevoke(seq);
+                }
+            });
+            card.addView(revoke);
+        }
         TextView tip = menuItem(seq > 0 ? "第 " + seq + " 条 · " + Ui.fullStamp(at) : Ui.fullStamp(at),
                 Ui.SUB, false);
         tip.setOnClickListener(new View.OnClickListener() {

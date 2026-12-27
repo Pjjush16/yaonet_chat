@@ -689,6 +689,28 @@ public final class ImApi {
         if (!r.ok()) throw new IllegalStateException("保存失败：" + r);
     }
 
+    /** 撤回自己 5 分钟内发的消息。服务端会把密文清空，只留占位。 */
+    public void revokeMessage(String convId, String msgId) throws Exception {
+        Http.Resp r = Http.postJson(IM_BASE + "/api/conversations/" + convId
+                + "/messages/" + msgId + "/revoke", "{}", token);
+        if (!r.ok()) {
+            String err = "";
+            try { err = Json.str(r.json().get("error"), ""); } catch (Exception ignored) {}
+            if (err.isEmpty()) err = r.code == 409 ? "超过 5 分钟了，撤不回" : "撤回失败";
+            throw new IllegalStateException(err);
+        }
+    }
+
+    /** 我对这条会话的置顶 / 免打扰。存服务端 members 上，换设备也带得走。 */
+    public Map<String, Object> setPrefs(String convId, Boolean pinned, Boolean muted) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (pinned != null) body.put("pinned", pinned);
+        if (muted != null) body.put("muted", muted);
+        Http.Resp r = Http.patchJson(IM_BASE + "/api/conversations/" + convId + "/prefs", Json.write(body), token);
+        if (!r.ok()) throw new IllegalStateException("保存失败：" + r);
+        return r.json();
+    }
+
     /** 我在群里的昵称：只改自己那一条，不需要群主权限。 */
     public void setMyAlias(String convId, String alias) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();

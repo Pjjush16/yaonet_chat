@@ -2891,6 +2891,15 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 置顶：服务端 members.pinned 为准，本地 kv 是首屏/离线的兜底。 */
+    private boolean pinnedOf(Map<String, Object> c) {
+        if (Json.num(c.get("pinned"), 0) == 1) return true;
+        String cid = Json.str(c.get("id"), "");
+        if (cid.isEmpty() || store == null) return false;
+        String pv = store.getKv("pin:" + cid);
+        return pv != null && !pv.isEmpty();
+    }
+
     private void render(List<Object> convs) {
         listBox.removeAllViews();
         stateText = null;
@@ -2909,13 +2918,11 @@ public class MainActivity extends Activity {
         // 置顶的排到最前面。服务端已按最后一条消息时间倒序回来，这里只做一层稳定分组，
         // 不动组内相对顺序。
         List<Object> ordered = convs;
-        if (store != null) {
+        {
             List<Object> pin = new ArrayList<>();
             List<Object> rest = new ArrayList<>();
             for (Object o : convs) {
-                String cid = Json.str(ImApi.asMap(o).get("id"), "");
-                String pv = cid.isEmpty() ? null : store.getKv("pin:" + cid);
-                if (pv != null && !pv.isEmpty()) pin.add(o);
+                if (pinnedOf(ImApi.asMap(o))) pin.add(o);
                 else rest.add(o);
             }
             if (!pin.isEmpty()) {
@@ -2940,8 +2947,12 @@ public class MainActivity extends Activity {
             final int memberN = Json.arr(c.get("members")).size();
 
             // 行：padding 11/10、圆角 14、按压变 --accent-soft（.conv）
+            // 置顶的行底色比别的深一档，跟网页 .conv.pinned 一个意思：
+            // 不靠位置说话，靠底色让人一眼认出这条是被钉住的
+            final boolean pinnedRow = pinnedOf(c);
             LinearLayout card = Ui.row(this);
-            card.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 14, this));
+            card.setBackground(Ui.pressable(pinnedRow ? 0xFFEBEBE4 : 0x00000000,
+                    Ui.ACCENT_SOFT, 14, this));
             card.setPadding(Ui.dp(this, 10), Ui.dp(this, 11), Ui.dp(this, 10), Ui.dp(this, 11));
 
             final Ui.AvatarView av = new Ui.AvatarView(this, head, Ui.dp(this, 38));
