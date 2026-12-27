@@ -90,6 +90,16 @@ public class MainActivity extends Activity {
     private long lastReloadAt = 0;
     private int tab = TAB_CHAT;
 
+    // 左上角品牌位的「加载中 → YAONET」转场
+    private LocalStore store;
+    private FrameLayout brandSlot;
+    private TextView brandLoading;
+    private LinearLayout brandView;
+    private android.animation.ObjectAnimator brandBreath;
+    private boolean brandReady = false;
+    /** 首屏要等两件事：会话列表画出来、自己的资料拿到。任何一个先到都不切。 */
+    private int brandPending = 2;
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -100,8 +110,17 @@ public class MainActivity extends Activity {
             finish();
             return;
         }
+        store = LocalStore.get(this);
         buildUi();
         CURRENT = this;
+        primeFromCache();
+        // 兜底：网络一直不回也不能永远停在「加载中」
+        Ui.ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                revealBrand();
+            }
+        }, 6000);
         unlockRemembered();
         handlePairIntent(getIntent());
         requireIdentity();
@@ -385,7 +404,32 @@ public class MainActivity extends Activity {
         // 顶栏：网页是沉浸式 68px，左品牌、右「+」
         LinearLayout bar = Ui.headerBar(this);
         bar.setBackgroundColor(Ui.CARD);
-        bar.addView(Ui.brand(this, 20.8f), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.setClipChildren(false);
+
+        // 品牌位：先是一条「加载中」，等首屏真的齐了再向上滑出、YAONET 从下方顶上来。
+        // 两段位移都只有 14dp，40dp 的槽足够容纳，所以不会看到文字被裁半截。
+        brandSlot = new FrameLayout(this);
+        brandSlot.setClipChildren(false);
+        brandLoading = Ui.text(this, "加载中", 13.5f, Ui.SUB, Typeface.NORMAL);
+        brandLoading.setLetterSpacing(0.04f);
+        brandView = Ui.brand(this, 20.8f);
+        brandView.setAlpha(0f);
+        brandView.setTranslationY(Ui.dp(this, 14));
+
+        FrameLayout.LayoutParams slotLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL);
+        brandSlot.addView(brandLoading, slotLp);
+        brandSlot.addView(brandView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL));
+        bar.addView(brandSlot, new LinearLayout.LayoutParams(0, Ui.dp(this, 40), 1f));
+
+        brandBreath = android.animation.ObjectAnimator.ofFloat(brandLoading, "alpha", 0.45f, 1f);
+        brandBreath.setDuration(780);
+        brandBreath.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        brandBreath.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        brandBreath.start();
 
         FrameLayout add = new FrameLayout(this);
         add.setBackground(Ui.pressable(Ui.ACCENT_SOFT, 0xFFD8E5DD, 12, this));
@@ -551,11 +595,13 @@ public class MainActivity extends Activity {
                     me = api.me();
                 } catch (Exception ignored) {
                 }
+                if (me != null && store != null && session != null) store.saveMe(session.userId, me);
                 final Map<String, Object> got = me;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (got != null) renderMe(got);
+                        if (got != null && !isFinishing()) renderMe(got);
+                        brandDone();
                     }
                 });
             }
@@ -2678,6 +2724,62 @@ public class MainActivity extends Activity {
 
     // ---------------- 数据 ----------------
 
+    /**
+     * 冷启动先用手上的东西画一屏：会话列表、自己的资料都是上一次成功拉取的快照。
+     * 列表能在一帧内出来，剩下的（未读、预览、真实头像）等网络回来再覆盖。
+     */
+    private void primeFromCache() {
+        if (store == null || session == null) return;
+        final String uid = session.userId;
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                final List<Object> convs = store.loadConvs(uid);
+                final Map<String, Object> me = store.loadMe(uid);
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (!convs.isEmpty()) render(convs);
+                        if (me != null) {
+                            renderMe(me);
+                            // 资料从缓存出来了，就算「已知信息」里的一半到位
+                            brandDone();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /** 首屏某一项齐了。两项都到才把「加载中」滑走，只到一项会显得很突兀。 */
+    private void brandDone() {
+        if (brandPending > 0) brandPending--;
+        if (brandPending == 0) revealBrand();
+    }
+
+    /** 「加载中」向上滑出、YAONET 从下方 14dp 顶上来。 */
+    private void revealBrand() {
+        if (brandReady || brandLoading == null || brandView == null) return;
+        brandReady = true;
+        if (brandBreath != null) brandBreath.cancel();
+        brandLoading.animate().translationY(Ui.dp(this, -13)).alpha(0f)
+                .setDuration(150)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        brandLoading.setVisibility(View.GONE);
+                    }
+                })
+                .start();
+        brandView.animate().translationY(0f).alpha(1f)
+                .setDuration(230)
+                .setStartDelay(45)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f))
+                .start();
+    }
+
     private void reload() {
         Ui.io.execute(new Runnable() {
             @Override
@@ -2685,10 +2787,20 @@ public class MainActivity extends Activity {
                 try {
                     ensureApi();
                     final List<Object> convs = api.conversations();
+                    if (store != null) {
+                        store.saveConvs(session.userId, convs);
+                        // 顺手把这一批成员资料落盘：聊天页、添加朋友页都能少一次请求
+                        List<Object> people = new ArrayList<>();
+                        for (Object o : convs) {
+                            people.addAll(Json.arr(ImApi.asMap(o).get("members")));
+                        }
+                        store.savePeople(people);
+                    }
                     Ui.ui.post(new Runnable() {
                         @Override
                         public void run() {
                             if (!isFinishing()) render(convs);
+                            brandDone();
                         }
                     });
                 } catch (final Exception e) {
@@ -2696,6 +2808,7 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             if (stateText != null) stateText.setText("读取失败：" + e.getMessage());
+                            brandDone();
                         }
                     });
                 }
@@ -2707,6 +2820,8 @@ public class MainActivity extends Activity {
         listBox.removeAllViews();
         stateText = null;
         long totalUnread = 0;
+        // 本地已有的最后一条明文，一次查全：首帧就有预览，不必等每个会话各自解密
+        final Map<String, String> cachedPreviews = store == null ? null : store.lastTexts();
         if (convs.isEmpty()) {
             setDockBadge(0);
             TextView empty = Ui.text(this, "这里还很安静。\n点右上角 + 找个人说说话。", 14, Ui.SUB, Typeface.NORMAL);
@@ -2751,6 +2866,10 @@ public class MainActivity extends Activity {
             // 网页 convSub()：有明文预览就给预览，只有密文给「🔒 加密消息」，群给人数，空会话给「还没有消息」
             String sub0 = Json.str(c.get("last_body"), null) != null ? "🔒 加密消息"
                     : (isGroup ? memberN + " 人" : "还没有消息");
+            if (cachedPreviews != null) {
+                String hit = cachedPreviews.get(convId);
+                if (hit != null && !hit.isEmpty()) sub0 = hit;
+            }
             final TextView previewView = Ui.text(this, sub0, 13, Ui.SUB, Typeface.NORMAL);
             previewView.setSingleLine(true);
             previewView.setEllipsize(TextUtils.TruncateAt.END);

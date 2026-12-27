@@ -225,25 +225,63 @@ final class Ui {
             setName(name);
         }
 
-        /** 传 data:image/...;base64,xxx；传空字符串或非图片则回落到首字母。 */
+        /** 当前挂着的头像 data URL，异步解码回来时用来确认这张图还该不该画。 */
+        private String url = "";
+
+        /**
+         * 传 data:image/...;base64,xxx；传空字符串或非图片则回落到首字母。
+         *
+         * 解码放到后台：一张 10KB 的头像 base64 在主线程 Base64+BitmapFactory 大约 1–3ms，
+         * 一屏十个会话就是几十毫秒，冷启动时这段全压在首帧上。缓存命中仍走同步，
+         * 未命中先画首字母、解完再 invalidate 补图，视觉上是「渐变底先出来，头像随后贴上」。
+         */
         void setAvatar(String dataUrl) {
-            android.graphics.Bitmap b = null;
-            if (dataUrl != null && dataUrl.startsWith("data:image/")) {
-                b = CACHE.get(dataUrl);
-                if (b == null) {
-                    int i = dataUrl.indexOf("base64,");
+            String u = dataUrl == null ? "" : dataUrl;
+            if (!u.startsWith("data:image/")) {
+                this.url = "";
+                this.bmp = null;
+                invalidate();
+                return;
+            }
+            android.graphics.Bitmap hit = CACHE.get(u);
+            this.url = u;
+            if (hit != null) {
+                this.bmp = hit;
+                invalidate();
+                return;
+            }
+            this.bmp = null;
+            invalidate();
+            final String key = u;
+            final java.lang.ref.WeakReference<AvatarView> ref = new java.lang.ref.WeakReference<>(this);
+            io.execute(new Runnable() {
+                @Override
+                public void run() {
+                    android.graphics.Bitmap b = null;
+                    int i = key.indexOf("base64,");
                     if (i > 0) {
                         try {
-                            byte[] raw = android.util.Base64.decode(dataUrl.substring(i + 7), android.util.Base64.DEFAULT);
+                            byte[] raw = android.util.Base64.decode(key.substring(i + 7), android.util.Base64.DEFAULT);
                             b = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.length);
-                            if (b != null) CACHE.put(dataUrl, b);
                         } catch (Throwable ignored) {
                         }
                     }
+                    if (b == null) return;
+                    CACHE.put(key, b);
+                    final android.graphics.Bitmap got = b;
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            AvatarView v = ref.get();
+                            // 期间可能已被复用成另一个人的头像，只有还是这张图才贴上去
+                            if (v != null && key.equals(v.url)) {
+                                v.bmp = got;
+                                v.invalidate();
+                            }
+                        }
+                    });
                 }
-            }
-            this.bmp = b;
-            invalidate();
+            });
         }
 
         void setName(String name) {
