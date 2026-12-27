@@ -339,7 +339,8 @@ public class MainActivity extends Activity {
         unlockRemembered();
         autoRefreshBackup();
         askNotifyPermission();
-        resumeUpdate();   // 先恢复上次没下完的，再判断要不要查新版本
+        restoreUpdate();  // 上次发现的新版本先摆出来，不用等网络
+        resumeUpdate();   // 再接上次没下完的下载
         checkUpdate();
     }
 
@@ -3032,22 +3033,83 @@ public class MainActivity extends Activity {
         return bar;
     }
 
+    /**
+     * 冷启动先把上次发现的新版本摆出来。
+     *
+     * 之前绿条只活在内存里，进程一被杀就得重新「发现」一次，而检查又有十分钟节流，
+     * 于是杀掉重开必然看不到——发现过的新版本应该一直提示到真的升上去为止。
+     * 所以把 latest.json 原文存进本地，回来先照着它画，网络结果随后再覆盖。
+     */
+    private void restoreUpdate() {
+        if (updateBar == null) return;
+        SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
+        String raw = sp.getString("upd_latest", "");
+        if (raw == null || raw.isEmpty()) return;
+        Map<String, Object> m;
+        try {
+            m = Json.obj(raw);
+        } catch (Exception e) {
+            sp.edit().remove("upd_latest").apply();
+            return;
+        }
+        long code = Json.num(m.get("versionCode"), 0);
+        if (code <= 0 || code <= Updater.localCode(this)) {
+            // 已经装上了（或这份记录对当前版本已无意义），提醒和下载记录一起清掉
+            sp.edit().remove("upd_latest").remove("upd_id").apply();
+            hideUpdateBar();
+            return;
+        }
+        if (updId > 0) return;   // 正在下载，界面维持下载态，别被覆盖成「发现新版本」
+        showUpdateBar(m);
+    }
+
+    /** 撤掉绿条。它占着 34dp，没新版本时不该留在那儿。 */
+    private void hideUpdateBar() {
+        if (updateBar == null || updateBar.getVisibility() != View.VISIBLE) return;
+        updateBar.animate().alpha(0f).translationY(Ui.dp(this, 34))
+                .setDuration(160)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        updateBar.setVisibility(View.GONE);
+                        updateBar.setAlpha(1f);
+                        updateBar.setTranslationY(0f);
+                    }
+                })
+                .start();
+    }
+
     private void checkUpdate() {
         if (updId > 0) return;   // 正在下载，别再查
         final SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
         long now = System.currentTimeMillis();
-        // 十分钟一次：版本文件只有一个 JSON，但没必要每次回到前台都打一发
-        if (now - sp.getLong("upd_check_at", 0) < 10 * 60 * 1000L) return;
+        // 只用来挡「回到前台就发一发」的重复请求，不再决定绿条显不显示
+        if (now - sp.getLong("upd_check_at", 0) < 60 * 1000L) return;
         sp.edit().putLong("upd_check_at", now).apply();
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
-                final Map<String, Object> m = Updater.latest(MainActivity.this);
-                if (m == null) return;
+                Map<String, Object> m = null;
+                boolean answered = true;
+                try {
+                    m = Updater.latest(MainActivity.this);
+                } catch (Exception e) {
+                    answered = false;   // 没问着：什么都不动，保留上次的提示
+                }
+                final Map<String, Object> got = m;
+                final boolean ok = answered;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (!isFinishing() && !isDestroyed()) showUpdateBar(m);
+                        if (isFinishing() || isDestroyed()) return;
+                        if (!ok) return;
+                        if (got != null) {
+                            showUpdateBar(got);
+                        } else {
+                            // 服务器明确说「不比本机新」：撤提示
+                            sp.edit().remove("upd_latest").apply();
+                            if (updId <= 0) hideUpdateBar();
+                        }
                     }
                 });
             }
@@ -3061,6 +3123,9 @@ public class MainActivity extends Activity {
         updVer = ver;
         updUrl = url;
         updSize = Json.num(m.get("size"), Json.num(m.get("sizeBytes"), 0));
+        // 落盘：下次冷启动不用等网络就能把这条提示画出来
+        getSharedPreferences("yaonet_prefs", 0).edit()
+                .putString("upd_latest", Json.write(m)).apply();
         updateText.setText(updateTip());
         ensureUpdateBarVisible();
     }

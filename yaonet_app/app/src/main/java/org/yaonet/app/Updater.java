@@ -54,28 +54,27 @@ final class Updater {
     }
 
     /**
-     * 拉最新版本。只有确实比本机新才返回，否则返回 null。
-     * 这个文件里只有一个版本号、一个体积和包地址，没有账号信息，所以不需要登录态。
+     * 拉最新版本。只有确实比本机新才返回对象，否则返回 null。
+     *
+     * 网络/解析失败**抛异常**而不是也返回 null：调用方要能区分
+     * 「服务器说没有新版」和「这次没问着」。前者应该撤掉提示，
+     * 后者必须留着上次的提示，否则一断网绿条就消失了。
      */
-    static Map<String, Object> latest(Context c) {
-        try {
-            String url = ImApi.IM_BASE + LATEST_URL + "?t=" + System.currentTimeMillis();
-            Http.Resp r = Http.get(url, null);
-            if (!r.ok()) return null;
-            Map<String, Object> m = r.json();
-            long code = Json.num(m.get("versionCode"), 0);
-            long size = Json.num(m.get("size"), 0);
-            String name = Json.str(m.get("versionName"), "");
-            String pkg = Json.str(m.get("url"), "");
-            if (code <= 0 || name.isEmpty() || pkg.isEmpty()) return null;
-            if (code <= localCode(c)) return null;
-            // 服务器给的是相对路径，拼成绝对地址，DownloadManager 只认绝对的
-            if (pkg.startsWith("/")) m.put("url", ImApi.IM_BASE + pkg);
-            if (size <= 0) m.put("size", 0L);
-            return m;
-        } catch (Exception e) {
-            return null;
-        }
+    static Map<String, Object> latest(Context c) throws Exception {
+        String url = ImApi.IM_BASE + LATEST_URL + "?t=" + System.currentTimeMillis();
+        Http.Resp r = Http.get(url, null);
+        if (!r.ok()) throw new IllegalStateException("HTTP " + r.code);
+        Map<String, Object> m = r.json();
+        long code = Json.num(m.get("versionCode"), 0);
+        long size = Json.num(m.get("size"), 0);
+        String name = Json.str(m.get("versionName"), "");
+        String pkg = Json.str(m.get("url"), "");
+        if (code <= 0 || name.isEmpty() || pkg.isEmpty()) return null;
+        if (code <= localCode(c)) return null;
+        // 服务器给的是相对路径，拼成绝对地址，DownloadManager 只认绝对的
+        if (pkg.startsWith("/")) m.put("url", ImApi.IM_BASE + pkg);
+        if (size <= 0) m.put("size", 0L);
+        return m;
     }
 
     /** 「20.1 MB」：安装包体积给一位小数就够，多了没意义。 */
