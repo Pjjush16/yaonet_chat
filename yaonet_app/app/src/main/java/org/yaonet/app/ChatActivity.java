@@ -7,7 +7,10 @@ import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Editable;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.text.SpannableStringBuilder;
+import android.text.style.ReplacementSpan;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -64,6 +67,8 @@ public class ChatActivity extends Activity {
     private TextView nameView;
 
     private final Set<Long> seen = new HashSet<>();
+    /** 还没拿到服务器序号的气泡（key 是负的临时 seq）。 */
+    private final Map<Long, TextView> pendingBubbles = new LinkedHashMap<>();
     private final Map<Long, TextView> mineBubbles = new LinkedHashMap<>();
     private final Map<Long, String> mineText = new LinkedHashMap<>();
     private final Map<Long, Long> mineAt = new LinkedHashMap<>();
@@ -1335,37 +1340,97 @@ public class ChatActivity extends Activity {
 
     // ---------------- 收发 ----------------
 
+    /**
+     * 乐观发送：先把气泡挂上去（右侧小表盘表示「正在发」），服务器回序号后再升级成单勾。
+     * 以前是发完什么都不显示，等 WS 推回来才有消息——网差的时候会以为没发出去。
+     */
     private void doSend() {
         final String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
         input.setText("");
+        final long tmp = -Math.abs(System.nanoTime());
+        addBubble(text, true, System.currentTimeMillis(), tmp, session.userId);
         sendBox.setAlpha(0.55f);
         sendBox.setEnabled(false);
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
+                String err = null;
+                long seq = 0;
+                long at = 0;
                 try {
-                    api.sendText(convId, 0, text);
-                    if (ws == null || !ws.isOpen()) fetch(false);
-                } catch (final Exception e) {
-                    Ui.ui.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (input.getText().toString().trim().isEmpty()) input.setText(text);
-                            toast("发送失败：" + e.getMessage());
-                        }
-                    });
-                } finally {
-                    Ui.ui.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            sendBox.setAlpha(1f);
-                            sendBox.setEnabled(true);
-                        }
-                    });
+                    Map<String, Object> out = api.sendText(convId, 0, text);
+                    Map<String, Object> msg = ImApi.asMap(out.get("message"));
+                    seq = Json.num(msg.get("seq"), 0);
+                    at = Json.num(msg.get("created_at"), System.currentTimeMillis());
+                } catch (Exception e) {
+                    err = e.getMessage();
                 }
+                final long fs = seq;
+                final long fa = at;
+                final String fe = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        sendBox.setAlpha(1f);
+                        sendBox.setEnabled(true);
+                        if (fe != null) {
+                            dropPending(tmp);
+                            if (input.getText().toString().trim().isEmpty()) input.setText(text);
+                            toast("发送失败：" + fe);
+                            return;
+                        }
+                        settlePending(tmp, fs, fa, text);
+                        // WS 没连上时没有推送会把这条带回来，主动补拉一次
+                        if (ws == null || !ws.isOpen()) fetch(false);
+                    }
+                });
             }
         });
+    }
+
+    /** 服务器给了真实序号：把临时气泡就地升级，不重新插一条（否则会闪一下）。 */
+    private void settlePending(long tmp, long seq, long at, String text) {
+        TextView tv = pendingBubbles.remove(tmp);
+        if (tv == null || seq <= 0) return;   // 已被 WS 抢先认领
+        seen.add(seq);
+        if (seq > lastSeq) lastSeq = seq;
+        mineBubbles.put(seq, tv);
+        mineText.put(seq, text);
+        mineAt.put(seq, at);
+        tv.setText(metaText(text, at, true, readSeqs.contains(seq), false));
+        LocalStore.get(this).save(convId, seq, session.userId, at, true, text);
+    }
+
+    /** 发失败：把那条表盘气泡摘掉，输入框内容还回去。 */
+    private void dropPending(long tmp) {
+        TextView tv = pendingBubbles.remove(tmp);
+        if (tv == null) return;
+        android.view.ViewParent p = tv.getParent();
+        if (p instanceof android.view.View) feed.removeView((android.view.View) p);
+    }
+
+    /**
+     * WS 先把这条推回来了：找到还在转表盘的同一个气泡直接升级成单勾，
+     * 不再插第二条（网页 appendMessage 的「认领」同一套逻辑）。
+     */
+    private boolean claimPending(long seq, String text, long at) {
+        for (Long k : new ArrayList<>(pendingBubbles.keySet())) {
+            TextView tv = pendingBubbles.get(k);
+            if (tv == null) continue;
+            Object tag = tv.getTag();
+            if (tag == null || !tag.equals(text)) continue;
+            pendingBubbles.remove(k);
+            seen.add(seq);
+            if (seq > lastSeq) lastSeq = seq;
+            mineBubbles.put(seq, tv);
+            mineText.put(seq, text);
+            mineAt.put(seq, at);
+            tv.setText(metaText(text, at, true, readSeqs.contains(seq), false));
+            LocalStore.get(this).save(convId, seq, session.userId, at, true, text);
+            return true;
+        }
+        return false;
     }
 
     /** 把本地缓存的消息先铺到屏幕上，网络回来再补增量。 */
@@ -1428,6 +1493,10 @@ public class ChatActivity extends Activity {
         if (text != null) {
             LocalStore.get(this).save(convId, seq, sender, at, sender.equals(session.userId), text);
         }
+        if (text != null && sender.equals(session.userId) && claimPending(seq, text, at)) {
+            markReadSoft();
+            return;
+        }
         addBubble(text, sender.equals(session.userId), at, seq, sender);
         if (text != null) markReadSoft();
         if (!sender.equals(session.userId)) {
@@ -1479,6 +1548,8 @@ public class ChatActivity extends Activity {
                 if (text != null) {
                     LocalStore.get(this).save(convId, seq, sender, at, sender.equals(session.userId), text);
                 }
+                // 补拉时撞上「还在转表盘」的自己：就地升级，别插第二条
+                if (text != null && sender.equals(session.userId) && claimPending(seq, text, at)) continue;
                 addBubble(text, sender.equals(session.userId), at, seq, sender);
             }
             api.markRead(convId, lastSeq);
@@ -1525,29 +1596,72 @@ public class ChatActivity extends Activity {
                 String base = mineText.get(e.getKey());
                 Long at = mineAt.get(e.getKey());
                 if (base == null) continue;
-                e.getValue().setText(metaText(base, at == null ? 0 : at, true, true));
+                e.getValue().setText(metaText(base, at == null ? 0 : at, true, true, false));
             }
         }
     }
 
-    /** 气泡内文字 + 右下时间（+自己的勾）。网页 meta 是 11px、透明度 .62。 */
-    private SpannableStringBuilder metaText(String text, long at, boolean mine, boolean read) {
+    /**
+     * 气泡内文字 + 右下时间（+自己的勾）。网页 meta 是 11px、透明度 .62。
+     * 三态，形状全部沿用网页 SVG：表盘（发送中）/ 单勾（已送达）/ 双勾（已读）。
+     * 以前是文本字符「✓」，字形随字体变、单勾双勾瞬间闪换，和网页对不上。
+     */
+    private SpannableStringBuilder metaText(String text, long at, boolean mine, boolean read, boolean sending) {
         SpannableStringBuilder sb = new SpannableStringBuilder(text);
         int start = sb.length();
         sb.append("   ");
         int tickStart = sb.length();
-        if (mine) sb.append(read ? "✓✓" : "✓");
+        if (mine) sb.append("  ");   // 占位，下面用 ImageSpan 盖掉
         int tickEnd = sb.length();
         sb.append(" ").append(Ui.stamp(at));
         sb.setSpan(new ForegroundColorSpan(mine ? 0x99E9F4EE : 0xFFA8A49D), start, sb.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         sb.setSpan(new RelativeSizeSpan(0.74f), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if (mine && tickEnd > tickStart) {
-            // 已读用网页 .ticks.read 那种淡绿，未读保持气泡内的浅色
-            sb.setSpan(new ForegroundColorSpan(read ? 0xFFA7E8C4 : 0x99E9F4EE),
+            int res = sending ? R.drawable.ic_tick_sending
+                    : (read ? R.drawable.ic_tick2 : R.drawable.ic_tick);
+            android.graphics.drawable.Drawable d = getResources().getDrawable(res, null).mutate();
+            // 已读用网页 .ticks.read 那种淡绿，其余保持气泡内浅色
+            d.setTint(read && !sending ? 0xFFA7E8C4 : 0x99E9F4EE);
+            sb.setSpan(new TickSpan(d, Ui.dp(this, sending ? 9.5f : 15f),
+                            Ui.dp(this, sending ? 9.5f : 8.2f)),
                     tickStart, tickEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;
+    }
+
+    /**
+     * 勾/表盘在文字行里的占位。用 ReplacementSpan 而不是 ImageSpan：ImageSpan 的图片
+     * 不参与排版，会直接压在后面的时间上；这里由 getSize 给出真实宽度。
+     */
+    private static final class TickSpan extends ReplacementSpan {
+        private final android.graphics.drawable.Drawable d;
+        private final int w;
+        private final int h;
+
+        TickSpan(android.graphics.drawable.Drawable d, int w, int h) {
+            this.d = d;
+            this.w = w;
+            this.h = h;
+        }
+
+        @Override
+        public int getSize(Paint p, CharSequence t, int start, int end, Paint.FontMetricsInt fm) {
+            if (fm != null) {
+                int half = h / 2;
+                if (fm.ascent > -half) fm.ascent = -half;
+                if (fm.descent < half) fm.descent = half;
+            }
+            return w + Math.round(p.getTextSize() * 0.18f);
+        }
+
+        @Override
+        public void draw(Canvas c, CharSequence t, int start, int end, float x, Paint p,
+                         int top, int y, int bottom, Paint.FontMetricsInt fm) {
+            int cy = (top + bottom) / 2;
+            d.setBounds((int) x, cy - h / 2, (int) x + w, cy + h / 2 + 1);
+            d.draw(c);
+        }
     }
 
     private boolean nearBottom() {
@@ -1601,8 +1715,10 @@ public class ChatActivity extends Activity {
                 lockNote = null;
                 lockCount = 0;
 
+                // seq < 0 = 本机刚发出、服务器还没回序号：右侧先挂表盘
+                boolean sending = mine && seq < 0;
                 TextView bubble = new TextView(ChatActivity.this);
-                bubble.setText(metaText(text, at, mine, mine && (seq <= 0 || readSeqs.contains(seq))));
+                bubble.setText(metaText(text, at, mine, mine && !sending && readSeqs.contains(seq), sending));
                 bubble.setTextSize(15);
                 bubble.setTextColor(mine ? Ui.BUBBLE_ME_INK : Ui.TEXT);
                 bubble.setLineSpacing(Ui.dp(ChatActivity.this, 2), 1f);
@@ -1634,6 +1750,8 @@ public class ChatActivity extends Activity {
                     mineBubbles.put(seq, bubble);
                     mineText.put(seq, text);
                     mineAt.put(seq, at);
+                } else if (mine && seq < 0) {
+                    pendingBubbles.put(seq, bubble);
                 }
                 scrollToBottom();
             }

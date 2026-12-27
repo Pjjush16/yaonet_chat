@@ -1,7 +1,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-  <path android:pathData="M14.5 5.5a4.5 4.5 0 1 0-3.6 7.2L4 19.6V21h3v-2h2v-2h1.9l1.6-1.6" android:fillColor="#00000000"
-      android:strokeColor="#FF000000" android:strokeWidth="1.7"
+  <!-- 环在左下、杆沿 45° 向右上、齿垂直于杆。
+       旧版把环画成 233° 的 C 形钩子（起点悬空、缺口 127°），再挂一段轴向不一致的阶梯，
+       渲染出来是「一个 C 接一段楼梯」。 -->
+  <path android:pathData="M8,10.5a4.7,4.7 0 1,0 0,9.4a4.7,4.7 0 1,0 0,-9.4"
+      android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.7"
+      android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M11.3,11.9L19.6,3.6"
+      android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.7"
+      android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M15,8.2l3,3l3,-3l-3,-3"
+      android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.7"
       android:strokeLineCap="round" android:strokeLineJoin="round"/>
 </vector>

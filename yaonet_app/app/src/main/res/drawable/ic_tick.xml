@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp" android:height="12dp"
+    android:viewportWidth="22" android:viewportHeight="12">
+  <!-- 网页 .ticks 的第一笔，单勾。几何逐点照抄：M1.6 6.4L5 9.8l7-8.2 -->
+  <path android:pathData="M1.6,6.4L5,9.8L12,1.6"
+      android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.6"
+      android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>
