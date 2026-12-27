@@ -2886,8 +2886,11 @@ public class MainActivity extends Activity {
             mid.addView(titleView);
 
             // 网页 convSub()：有明文预览就给预览，只有密文给「🔒 加密消息」，群给人数，空会话给「还没有消息」
-            String sub0 = Json.str(c.get("last_body"), null) != null ? "🔒 加密消息"
-                    : (isGroup ? memberN + " 人" : "还没有消息");
+            String lastBody = Json.str(c.get("last_body"), null);
+            String lastKind = Json.str(c.get("last_kind"), "");
+            // 系统消息本身是明文，列表里直接显示「X 加入了群聊」，不必套「加密消息」
+            String sub0 = lastBody == null ? (isGroup ? memberN + " 人" : "还没有消息")
+                    : ("system".equals(lastKind) ? lastBody : "🔒 加密消息");
             if (cachedPreviews != null) {
                 String hit = cachedPreviews.get(convId);
                 if (hit != null && !hit.isEmpty()) sub0 = hit;
@@ -4251,16 +4254,29 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 String convId = null;
+                String err = null;
                 try {
                     ensureApi();
                     convId = api.openDm(userId);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    err = e.getMessage();
                 }
                 final String cid = convId;
+                final String e2 = err;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (cid == null || cid.isEmpty()) return;
+                        if (cid == null || cid.isEmpty()) {
+                            // 唯一会失败的正常情况：还不是好友（服务端拦的）
+                            if (e2 != null && !e2.isEmpty()) {
+                                new android.app.AlertDialog.Builder(MainActivity.this)
+                                        .setMessage(e2.contains("好友") ? "还不是好友，先在通讯录发个好友申请。"
+                                                : "打不开这个会话：" + e2)
+                                        .setPositiveButton("知道了", null)
+                                        .show();
+                            }
+                            return;
+                        }
                         Intent i = new Intent(MainActivity.this, ChatActivity.class);
                         i.putExtra("conv", cid);
                         i.putExtra("title", name);

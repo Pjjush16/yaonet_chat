@@ -636,18 +636,56 @@ public final class ImApi {
         return Json.str(r.json().get("id"), "");
     }
 
-    /** 群加人：服务端会换到新一轮密钥，新成员此后才解得开。 */
-    public void addMember(String convId, String userId) throws Exception {
+    /**
+     * 群加人：服务端会换到新一轮密钥，新成员此后才解得开。
+     * 返回 true 表示「进了待审队列」，还没真正入群（群主开了邀请确认）。
+     */
+    public boolean addMember(String convId, String userId) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("user_id", userId);
         Http.Resp r = post("/api/conversations/" + convId + "/members", Json.write(body));
         if (!r.ok()) throw new IllegalStateException("加人失败：" + r);
+        return Boolean.TRUE.equals(r.json().get("pending"));
     }
 
     /** 群移出成员：同样会换一轮密钥，被移出的人以后的消息解不开。 */
     public void removeMember(String convId, String userId) throws Exception {
         Http.Resp r = Http.delete(IM_BASE + "/api/conversations/" + convId + "/members/" + userId, token);
         if (!r.ok()) throw new IllegalStateException("移出失败：" + r);
+    }
+
+    /** 退群。群主自己退会让位给最早加入的人；只剩自己时群直接没了。 */
+    public void leaveGroup(String convId) throws Exception {
+        Http.Resp r = Http.delete(IM_BASE + "/api/conversations/" + convId + "/members/" + dev.id, token);
+        if (!r.ok()) throw new IllegalStateException("退群失败：" + r);
+    }
+
+    /** 解散群（仅群主）。所有成员都会收到 conv_gone，列表里这条就消失了。 */
+    public void disbandGroup(String convId) throws Exception {
+        Http.Resp r = Http.delete(IM_BASE + "/api/conversations/" + convId, token);
+        if (!r.ok()) throw new IllegalStateException("解散失败：" + r);
+    }
+
+    /** 改群名 / 开关「拉人需群主确认」。两个参数都可以只传一个。 */
+    public void patchGroup(String convId, String title, Boolean joinApproval) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (title != null) body.put("title", title);
+        if (joinApproval != null) body.put("join_approval", joinApproval ? 1 : 0);
+        Http.Resp r = Http.patchJson(IM_BASE + "/api/conversations/" + convId, Json.write(body), token);
+        if (!r.ok()) throw new IllegalStateException("保存失败：" + r);
+    }
+
+    /** 待审的进群邀请 + 本群是否开着邀请确认。群主拿到全部，其他人只拿到自己发出的。 */
+    public Map<String, Object> groupInvites(String convId) throws Exception {
+        Http.Resp r = get("/api/conversations/" + convId + "/invites");
+        if (!r.ok()) return new LinkedHashMap<>();
+        return r.json();
+    }
+
+    /** 群主审核一条进群邀请。 */
+    public void reviewInvite(String convId, String invId, boolean accept) throws Exception {
+        Http.Resp r = post("/api/conversations/" + convId + "/invites/" + invId + "/" + (accept ? "accept" : "reject"), "{}");
+        if (!r.ok()) throw new IllegalStateException("审核失败：" + r);
     }
 
     /** 服务端当前这一轮的序号（网页 serverEpoch）。 */

@@ -1385,6 +1385,21 @@ public class ChatActivity extends Activity {
         scrollToBottom();
     }
 
+    /** 系统消息：居中的灰胶囊小字。它不属于任何人，所以不画气泡。 */
+    private void addSystemLine(String text) {
+        if (text == null || text.isEmpty() || feed == null) return;
+        TextView t = Ui.text(this, text, 11.5f, Ui.SUB, Typeface.NORMAL);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(this, 10), Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3));
+        t.setBackground(Ui.round(0xFFF1F3F1, 9, this));
+        LinearLayout wrap = Ui.row(this);
+        wrap.setGravity(Gravity.CENTER);
+        wrap.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        wrap.addView(t);
+        feed.addView(wrap);
+        scrollToBottom();
+    }
+
     private void renderServerMessage(Map<String, Object> m) {
         long seq = Json.num(m.get("seq"), 0);
         if (seq > 0 && seen.contains(seq)) return;
@@ -1395,6 +1410,12 @@ public class ChatActivity extends Activity {
         String sender = Json.str(m.get("sender_id"), "");
         long at = Json.num(m.get("created_at"), 0);
         String kind = Json.str(m.get("kind"), "text");
+        // 系统消息是明文（只有「谁进谁出」这种），不参与解密，也不落盘
+        if ("system".equals(kind)) {
+            if (seq > lastSeq) lastSeq = seq;
+            addSystemLine(body == null ? "" : body);
+            return;
+        }
         String text = null;
         if ("text".equals(kind) && body != null && iv != null) {
             try {
@@ -1441,6 +1462,11 @@ public class ChatActivity extends Activity {
                 String sender = Json.str(m.get("sender_id"), "");
                 long at = Json.num(m.get("created_at"), 0);
                 String kind = Json.str(m.get("kind"), "text");
+                if ("system".equals(kind)) {
+                    if (seq > lastSeq) lastSeq = seq;
+                    addSystemLine(body == null ? "" : body);
+                    continue;
+                }
                 String text = null;
                 if ("text".equals(kind) && body != null && iv != null) {
                     try {
@@ -1734,7 +1760,18 @@ public class ChatActivity extends Activity {
         });
     }
 
-    private void showGroupSheet(final List<Object> members, long epoch) {
+    private void showGroupSheet(final List<Object> members, final long epoch) {
+        final String myId = session.userId;
+        boolean owner = false;
+        for (Object o : members) {
+            Map<String, Object> m = ImApi.asMap(o);
+            if (myId.equals(Json.str(m.get("id"), "")) && "owner".equals(Json.str(m.get("role"), ""))) {
+                owner = true;
+                break;
+            }
+        }
+        final boolean iAmOwner = owner;
+
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
 
@@ -1742,15 +1779,30 @@ public class ChatActivity extends Activity {
         card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
         card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
 
-        TextView h = Ui.text(this, title == null || title.isEmpty() ? "群详情" : title, 17.5f, Ui.TEXT, Typeface.BOLD);
+        LinearLayout headRow = Ui.row(this);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView h = Ui.text(this, title == null || title.isEmpty() ? "群聊" : title,
+                17.5f, Ui.TEXT, Typeface.BOLD);
         h.setLetterSpacing(-0.01f);
         h.setSingleLine(true);
         h.setEllipsize(TextUtils.TruncateAt.END);
-        card.addView(h);
+        headRow.addView(h, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (iAmOwner) {
+            TextView ren = Ui.text(this, "改名", 12.5f, Ui.ACCENT, Ui.W700);
+            ren.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+            ren.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    askRename(h.getText().toString(), d);
+                }
+            });
+            headRow.addView(ren);
+        }
+        card.addView(headRow);
 
         final TextView meta = Ui.text(this, "第 " + (epoch > 0 ? epoch : 1) + " 轮密钥 · " + members.size() + " 人",
                 12, Ui.SUB, Typeface.NORMAL);
-        meta.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
+        meta.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 8));
         card.addView(meta);
 
         ScrollView sc = new ScrollView(this);
@@ -1759,7 +1811,14 @@ public class ChatActivity extends Activity {
         sc.addView(body);
         card.addView(sc, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 成员
+        // 群主的两个开关与待审队列；非群主这块整体不出现
+        final LinearLayout settingSlot = Ui.column(this);
+        final LinearLayout inviteSlot = Ui.column(this);
+        if (iAmOwner) {
+            body.addView(settingSlot);
+            body.addView(inviteSlot);
+        }
+
         body.addView(groupHead("成员"));
         for (Object o : members) {
             Map<String, Object> m = ImApi.asMap(o);
@@ -1767,18 +1826,15 @@ public class ChatActivity extends Activity {
             String un = Json.str(m.get("username"), "");
             String nick = Json.str(m.get("nickname"), "");
             String show = nick.isEmpty() ? un : nick;
-            boolean me = uid.equals(session.userId);
-            boolean owner = "owner".equals(Json.str(m.get("role"), ""));
+            String avatar = Json.str(m.get("avatar"), "");
+            boolean me = uid.equals(myId);
+            boolean isOwnerRow = "owner".equals(Json.str(m.get("role"), ""));
             String tag = (me ? "我" : null);
-            if (owner) tag = tag == null ? "群主" : tag + " · 群主";
+            if (isOwnerRow) tag = tag == null ? "群主" : tag + " · 群主";
 
-            LinearLayout row = groupRow(show, tag);
-            if (!me) {
-                TextView kick = new TextView(this);
-                kick.setText("移出");
-                kick.setTextSize(12.5f);
-                kick.setTextColor(0xFFB4453C);
-                kick.setTypeface(Ui.face(this, Ui.W700));
+            LinearLayout row = memberRow(show, avatar, tag);
+            if (!me && iAmOwner) {
+                TextView kick = Ui.text(this, "移出", 12.5f, 0xFFB4453C, Ui.W700);
                 kick.setPadding(Ui.dp(this, 9), Ui.dp(this, 3), Ui.dp(this, 9), Ui.dp(this, 3));
                 kick.setBackground(Ui.pressable(0x00000000, 0xFFF6E3DF, 8, this));
                 kick.setOnClickListener(new View.OnClickListener() {
@@ -1800,10 +1856,9 @@ public class ChatActivity extends Activity {
             body.addView(row);
         }
 
-        // 加人
-        body.addView(groupHead("加人"));
+        body.addView(groupHead("邀请成员"));
         final EditText q = new EditText(this);
-        q.setHint("搜用户名或昵称");
+        q.setHint("搜昵称或用户名");
         q.setHintTextColor(Ui.SUB);
         q.setTextColor(Ui.TEXT);
         q.setTextSize(14);
@@ -1813,7 +1868,6 @@ public class ChatActivity extends Activity {
         body.addView(q);
         final LinearLayout addBox = Ui.column(this);
         body.addView(addBox);
-
         final List<Object> memRef = members;
         q.addTextChangedListener(new TextWatcher() {
             @Override
@@ -1849,16 +1903,11 @@ public class ChatActivity extends Activity {
                                     String un = Json.str(u.get("username"), "");
                                     String nick = Json.str(u.get("nickname"), "");
                                     final String show = nick.isEmpty() ? un : nick;
-                                    LinearLayout row = groupRow(show, null);
-                                    TextView add = new TextView(ChatActivity.this);
-                                    add.setText("加入");
-                                    add.setTextSize(12.5f);
-                                    add.setTextColor(Ui.ACCENT);
-                                    add.setTypeface(Ui.face(ChatActivity.this, Ui.W700));
+                                    LinearLayout row = memberRow(show, Json.str(u.get("avatar"), ""), null);
+                                    TextView add = Ui.text(ChatActivity.this, "加入", 12.5f, Ui.ACCENT, Ui.W700);
                                     add.setPadding(Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3),
                                             Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3));
-                                    add.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 8,
-                                            ChatActivity.this));
+                                    add.setBackground(Ui.pressable(0x00000000, Ui.ACCENT_SOFT, 8, ChatActivity.this));
                                     add.setOnClickListener(new View.OnClickListener() {
                                         @Override
                                         public void onClick(View v) {
@@ -1883,9 +1932,56 @@ public class ChatActivity extends Activity {
             }
         });
 
+        // 底部的两个破坏性动作：退出人人都能，解散只有群主
+        View line = Ui.hLine(this);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        llp.topMargin = Ui.dp(this, 12);
+        card.addView(line, llp);
+
+        TextView leave = Ui.text(this, "退出群聊", 14f, 0xFFB4453C, Ui.W700);
+        leave.setGravity(Gravity.CENTER);
+        leave.setPadding(0, Ui.dp(this, 11), 0, Ui.dp(this, 5));
+        leave.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+                Ui.sheet(ChatActivity.this, "退出这个群？",
+                        iAmOwner ? "你是群主，退出后群主会交给最早加入的成员；只剩你一个人时群直接解散。"
+                                : "退出后这个群不再出现在你的列表里，历史记录也读不到了。",
+                        "退出", "取消", new Runnable() {
+                            @Override
+                            public void run() {
+                                leaveGroupNow();
+                            }
+                        });
+            }
+        });
+        card.addView(leave);
+
+        if (iAmOwner) {
+            TextView gone = Ui.text(this, "解散群聊", 14f, 0xFFB4453C, Ui.W700);
+            gone.setGravity(Gravity.CENTER);
+            gone.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 5));
+            gone.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    d.dismiss();
+                    Ui.sheet(ChatActivity.this, "解散这个群？",
+                            "所有人都不能再发消息，群从每个人的列表里消失。这一步不可撤销。",
+                            "解散", "取消", new Runnable() {
+                                @Override
+                                public void run() {
+                                    disbandGroupNow();
+                                }
+                            });
+                }
+            });
+            card.addView(gone);
+        }
+
         TextView close = Ui.text(this, "关闭", 14.5f, Ui.SUB, Typeface.BOLD);
         close.setGravity(Gravity.CENTER);
-        close.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
+        close.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 6));
         close.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1898,11 +1994,314 @@ public class ChatActivity extends Activity {
         android.view.Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
-            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
-            w.setLayout((int) (m.widthPixels * 0.92f), (int) (m.heightPixels * 0.8f));
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            w.setLayout((int) (dm.widthPixels * 0.92f), (int) (dm.heightPixels * 0.84f));
         }
         d.setCanceledOnTouchOutside(true);
         d.show();
+
+        if (iAmOwner) loadGroupSettings(settingSlot, inviteSlot, meta, members.size(), epoch, d);
+    }
+
+    /** 群主那一块：邀请确认开关 + 待审的进群申请。单独拉一次，进群后不重开会话也要看到。 */
+    private void loadGroupSettings(final LinearLayout settingSlot, final LinearLayout inviteSlot,
+                                   final TextView meta, final int count, final long epoch,
+                                   final android.app.Dialog sheet) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                Map<String, Object> info = new LinkedHashMap<>();
+                try {
+                    info = api.groupInvites(convId);
+                } catch (Exception ignored) {
+                }
+                final Map<String, Object> got = info;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (sheet == null || !sheet.isShowing()) return;
+                        final boolean approval = Json.num(got.get("join_approval"), 0) == 1;
+                        meta.setText("第 " + (epoch > 0 ? epoch : 1) + " 轮密钥 · " + count + " 人"
+                                + (approval ? " · 进群需群主确认" : ""));
+
+                        settingSlot.removeAllViews();
+                        LinearLayout row = Ui.row(ChatActivity.this);
+                        row.setGravity(Gravity.CENTER_VERTICAL);
+                        row.setPadding(Ui.dp(ChatActivity.this, 4), Ui.dp(ChatActivity.this, 10),
+                                Ui.dp(ChatActivity.this, 4), Ui.dp(ChatActivity.this, 10));
+                        TextView label = Ui.text(ChatActivity.this, "进群需我确认", 14f, Ui.TEXT, Ui.W600);
+                        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                        final TextView state = Ui.text(ChatActivity.this, approval ? "开" : "关", 13f,
+                                approval ? Ui.ACCENT : Ui.SUB, Ui.W700);
+                        state.setPadding(Ui.dp(ChatActivity.this, 10), Ui.dp(ChatActivity.this, 3),
+                                Ui.dp(ChatActivity.this, 10), Ui.dp(ChatActivity.this, 3));
+                        state.setBackground(Ui.round(approval ? Ui.ACCENT_SOFT : 0xFFF1F3F1, 8, ChatActivity.this));
+                        row.addView(state);
+                        row.setOnClickListener(new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                Ui.io.execute(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        String err = null;
+                                        try {
+                                            api.patchGroup(convId, null, !approval);
+                                        } catch (Exception e) {
+                                            err = e.getMessage();
+                                        }
+                                        final String e2 = err;
+                                        Ui.ui.post(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (e2 != null) {
+                                                    toast("保存失败：" + e2);
+                                                    return;
+                                                }
+                                                toast(!approval ? "已开启：成员拉人要经你同意" : "已关闭：成员拉人直接进群");
+                                                sheet.dismiss();
+                                                openGroupSheet();
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+                        });
+                        settingSlot.addView(row);
+
+                        inviteSlot.removeAllViews();
+                        List<Object> invites = Json.arr(got.get("invites"));
+                        if (invites.isEmpty()) return;
+                        inviteSlot.addView(groupHead("待确认的进群申请"));
+                        for (Object o : invites) {
+                            Map<String, Object> inv = ImApi.asMap(o);
+                            final String invId = Json.str(inv.get("id"), "");
+                            String un = Json.str(inv.get("username"), "");
+                            String nick = Json.str(inv.get("nickname"), "");
+                            String show = nick.isEmpty() ? un : nick;
+                            LinearLayout r = memberRow(show, Json.str(inv.get("avatar"), ""), "待确认");
+                            TextView yes = Ui.text(ChatActivity.this, "同意", 12.5f, Ui.ACCENT, Ui.W700);
+                            yes.setPadding(Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3),
+                                    Ui.dp(ChatActivity.this, 9), Ui.dp(ChatActivity.this, 3));
+                            yes.setOnClickListener(new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    review(invId, true, show, sheet);
+                                }
+                            });
+                            TextView no = Ui.text(ChatActivity.this, "拒绝", 12.5f, Ui.SUB, Ui.W600);
+                            no.setPadding(Ui.dp(ChatActivity.this, 8), Ui.dp(ChatActivity.this, 3),
+                                    Ui.dp(ChatActivity.this, 4), Ui.dp(ChatActivity.this, 3));
+                            no.setOnClickListener(new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    review(invId, false, show, sheet);
+                                }
+                            });
+                            r.addView(no);
+                            r.addView(yes);
+                            inviteSlot.addView(r);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void review(final String invId, final boolean accept, final String name,
+                        final android.app.Dialog sheet) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    api.reviewInvite(convId, invId, accept);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            toast("失败：" + e2);
+                            return;
+                        }
+                        toast(accept ? name + " 已进群" : "已拒绝 " + name);
+                        if (sheet != null) sheet.dismiss();
+                        openGroupSheet();
+                        Ui.io.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                cachedMembers = new ArrayList<>();
+                                fetch(false);
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    /** 改群名：一个小输入框，不走系统 AlertDialog（那套在深色模式和圆角上跟我们不搭）。 */
+    private void askRename(final String old, final android.app.Dialog parent) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
+
+        card.addView(Ui.text(this, "修改群名", 17f, Ui.TEXT, Typeface.BOLD));
+        final EditText t = new EditText(this);
+        t.setText(old);
+        t.setSingleLine(true);
+        t.setTextSize(15);
+        t.setTextColor(Ui.TEXT);
+        t.setBackground(Ui.roundStroke(0xFFFFFFFF, Ui.LINE, 12, this));
+        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Ui.dp(this, 12);
+        card.addView(t, tlp);
+
+        TextView save = Ui.text(this, "保存", 14.5f, 0xFFFFFFFF, Ui.W700);
+        save.setGravity(Gravity.CENTER);
+        save.setBackground(Ui.round(Ui.ACCENT, 12, this));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+        slp.topMargin = Ui.dp(this, 14);
+        card.addView(save, slp);
+        TextView cancel = Ui.text(this, "取消", 14f, Ui.SUB, Ui.W600);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        card.addView(cancel);
+
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String name = t.getText().toString().trim();
+                if (name.isEmpty()) {
+                    toast("群名不能为空");
+                    return;
+                }
+                d.dismiss();
+                Ui.io.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        String err = null;
+                        try {
+                            api.patchGroup(convId, name, null);
+                        } catch (Exception e) {
+                            err = e.getMessage();
+                        }
+                        final String e2 = err;
+                        Ui.ui.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (e2 != null) {
+                                    toast("改名失败：" + e2);
+                                    return;
+                                }
+                                title = name;
+                                if (nameView != null) nameView.setText(name);
+                                toast("群名已改");
+                                if (parent != null) parent.dismiss();
+                                openGroupSheet();
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        d.setContentView(card);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            w.setLayout((int) (dm.widthPixels * 0.9f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
+    }
+
+    private void leaveGroupNow() {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    api.leaveGroup(convId);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            toast("退群失败：" + e2);
+                            return;
+                        }
+                        setResult(RESULT_OK);
+                        finish();
+                    }
+                });
+            }
+        });
+    }
+
+    private void disbandGroupNow() {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    api.disbandGroup(convId);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            toast("解散失败：" + e2);
+                            return;
+                        }
+                        toast("群已解散");
+                        setResult(RESULT_OK);
+                        finish();
+                    }
+                });
+            }
+        });
+    }
+
+    /** 成员行：头像 + 名字 + 角色，右侧留给调用方塞按钮。 */
+    private LinearLayout memberRow(String name, String avatar, String tag) {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 4), Ui.dp(this, 7), Ui.dp(this, 4), Ui.dp(this, 7));
+        Ui.AvatarView av = new Ui.AvatarView(this, name, Ui.dp(this, 32));
+        av.setAvatar(avatar);
+        row.addView(av);
+        TextView n = Ui.text(this, name, 14.5f, Ui.TEXT, Typeface.BOLD);
+        n.setSingleLine(true);
+        n.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp.leftMargin = Ui.dp(this, 10);
+        row.addView(n, nlp);
+        if (tag != null && !tag.isEmpty()) {
+            TextView t = Ui.text(this, tag, 11.5f, Ui.SUB, Typeface.NORMAL);
+            t.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 6), 0);
+            row.addView(t);
+        }
+        return row;
     }
 
     private TextView groupHead(String s) {
@@ -1934,13 +2333,15 @@ public class ChatActivity extends Activity {
             @Override
             public void run() {
                 String err = null;
+                boolean pending = false;
                 try {
-                    if (add) api.addMember(convId, uid);
+                    if (add) pending = api.addMember(convId, uid);
                     else api.removeMember(convId, uid);
                 } catch (Exception e) {
                     err = e.getMessage();
                 }
                 final String e2 = err;
+                final boolean pend = pending;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -1948,7 +2349,9 @@ public class ChatActivity extends Activity {
                             toast("失败：" + e2);
                             return;
                         }
-                        toast((add ? "已加入 " : "已移出 ") + name + "，密钥已换新一轮");
+                        // 群主开了邀请确认：人还没进群，只是排到了群主那边
+                        toast(pend ? "已发出邀请，" + name + " 等群主确认后才进群"
+                                : (add ? "已加入 " : "已移出 ") + name + "，密钥已换新一轮");
                         // 回来后重新拉成员与密钥，别拿旧轮次继续发
                         Ui.io.execute(new Runnable() {
                             @Override
