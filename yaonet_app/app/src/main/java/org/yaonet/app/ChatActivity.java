@@ -97,6 +97,8 @@ public class ChatActivity extends Activity {
     private boolean online = false;
     private int onlineCount = 0;
     private int memberCount = 0;
+    /** 会话类型：列表页带进来的权威值，比「成员数 > 2」可靠——刚进会话时成员还没拉到，那个判断会一律当成单聊。 */
+    private String convKind = "";
 
     private Ws ws;
     private String deviceId = "";
@@ -162,6 +164,13 @@ public class ChatActivity extends Activity {
         convId = getIntent().getStringExtra("conv");
         title = getIntent().getStringExtra("title");
         avatarUrl = getIntent().getStringExtra("avatar");
+        String ck = getIntent().getStringExtra("kind");
+        if (ck != null && !ck.isEmpty()) convKind = ck;
+        // 从通知点进来时 intent 里没有 kind：用上次进这个会话记下来的
+        if (convKind.isEmpty()) {
+            String cached = LocalStore.get(this).getKv("kind:" + convId);
+            if (cached != null && !cached.isEmpty()) convKind = cached;
+        }
         if (title == null || title.isEmpty()) title = "会话";
         clearedSeq = readCleared();
         buildUi();
@@ -263,7 +272,7 @@ public class ChatActivity extends Activity {
         View.OnClickListener openGroup = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (memberCount > 2) openGroupSheet();
+                if (isGroup()) openGroupSheet();
             }
         };
         nameBox.setOnClickListener(openGroup);
@@ -297,7 +306,7 @@ public class ChatActivity extends Activity {
                 i.putExtra("conv", convId);
                 i.putExtra("title", title);
                 i.putExtra("avatar", avatarUrl);
-                i.putExtra("kind", memberCount > 2 ? "group" : "dm");
+                i.putExtra("kind", isGroup() ? "group" : "dm");
                 startActivityForResult(i, 1002);
             }
         });
@@ -1205,10 +1214,17 @@ public class ChatActivity extends Activity {
         }
     }
 
+    /** 群聊判定：先信 intent 带的 kind，成员数只作为没带 kind 时的兜底。 */
+    private boolean isGroup() {
+        if ("group".equals(convKind)) return true;
+        if ("dm".equals(convKind)) return false;
+        return memberCount > 2;
+    }
+
     /** 副标题：单聊「在线/离线 · 端到端加密」，群聊「N 人 · X 人在线 · 端到端加密」。 */
     private void paintSub() {
         if (statusLabel == null) return;
-        if (memberCount > 2) {
+        if (isGroup()) {
             // 网页：`N 人 · M 人在线 · 端到端加密`，只有真的有人在线才带绿点
             statusDot.setVisibility(onlineCount > 0 ? View.VISIBLE : View.GONE);
             statusDot.setBackground(dotDrawable(Ui.ONLINE));
@@ -1614,6 +1630,9 @@ public class ChatActivity extends Activity {
             List<Object> members = api.members(convId);
             cachedMembers = members;
             memberCount = members.size();
+            // 记下来给没有 kind 的入口（通知）兜底用
+            LocalStore.get(this).putKv("kind:" + convId,
+                    convKind.isEmpty() ? (members.size() > 2 ? "group" : "dm") : convKind);
             for (Object o : msgs) {
                 Map<String, Object> m = ImApi.asMap(o);
                 long seq = Json.num(m.get("seq"), 0);

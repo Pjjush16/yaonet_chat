@@ -168,6 +168,8 @@ public class ChatInfoActivity extends Activity {
                             toast("读取失败：" + fe);
                             return;
                         }
+                        // 传进来的 kind 可能是猜的（刚进会话时成员还没拉到），成员一回来就以它为准
+                        if (!group && members.size() > 2) group = true;
                         parseMe();
                         loaded = true;
                         render();
@@ -217,15 +219,15 @@ public class ChatInfoActivity extends Activity {
 
         if (group) {
             body.addView(membersCard());
-            if (iAmOwner || "admin".equals(myRole)) body.addView(adminCard());
-            renderGroupRows();
+            if (loaded && (iAmOwner || "admin".equals(myRole))) body.addView(adminCard());
+            if (loaded) renderGroupRows();
         } else {
             body.addView(dmHeadCard());
         }
         body.addView(notifyCard());
-        if (group) body.addView(groupInfoCard());
+        if (group && loaded) body.addView(groupInfoCard());
         body.addView(clearCard());
-        if (group) body.addView(dangerCard());
+        if (group && loaded) body.addView(dangerCard());
     }
 
     /** 群管理入口：只有群主和管理员看得到，普通成员连这一行都不出现。 */
@@ -266,9 +268,37 @@ public class ChatInfoActivity extends Activity {
         if (req == 1003) load();
     }
 
+    /** 成员还没回来时先把格子占住：一屏骨头总好过整页从「群」跳成空白再跳回来。 */
+    private View skeletonGrid() {
+        LinearLayout grid = Ui.column(this);
+        grid.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 12));
+        LinearLayout line = Ui.row(this);
+        for (int i = 0; i < 5; i++) {
+            LinearLayout c = Ui.column(this);
+            c.setGravity(Gravity.CENTER_HORIZONTAL);
+            c.setPadding(0, 0, 0, Ui.dp(this, 12));
+            View dot = new View(this);
+            dot.setBackground(Ui.round(0xFFE9EBE7, 22, this));
+            c.addView(dot, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+            View bar = new View(this);
+            bar.setBackground(Ui.round(0xFFE9EBE7, 3, this));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 26), Ui.dp(this, 8));
+            blp.topMargin = Ui.dp(this, 7);
+            c.addView(bar, blp);
+            line.addView(c, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        grid.addView(line);
+        return grid;
+    }
+
     /** 群成员网格：一行 5 个，最后一个是虚线加号。 */
     private View membersCard() {
         LinearLayout card = card();
+        if (members.isEmpty()) {
+            card.addView(skeletonGrid());
+            return card;
+        }
         LinearLayout grid = Ui.column(this);
         grid.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 6));
 

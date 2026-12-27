@@ -1939,18 +1939,19 @@ public class MainActivity extends Activity {
                         if (newDlg != null) newDlg.dismiss();
                         reload();
                         openConv(cid, dm ? pname : (gtitle.isEmpty() ? "新群聊" : gtitle),
-                                dm ? pavatar : "");
+                                dm ? pavatar : "", dm ? "dm" : "group");
                     }
                 });
             }
         });
     }
 
-    private void openConv(String convId, String title, String avatar) {
+    private void openConv(String convId, String title, String avatar, String kind) {
         Intent it = new Intent(this, ChatActivity.class);
         it.putExtra("conv", convId);
         it.putExtra("title", title);
         it.putExtra("avatar", avatar);
+        it.putExtra("kind", kind);
         startActivity(it);
     }
 
@@ -2969,6 +2970,7 @@ public class MainActivity extends Activity {
                     i.putExtra("conv", convId);
                     i.putExtra("title", titleView.getText().toString());
                     i.putExtra("avatar", peerAvatar(c));
+                    i.putExtra("kind", isGroup ? "group" : "dm");
                     startActivity(i);
                 }
             });
@@ -4323,6 +4325,7 @@ public class MainActivity extends Activity {
                         i.putExtra("conv", cid);
                         i.putExtra("title", name);
                         i.putExtra("avatar", avatarUrl);
+                        i.putExtra("kind", "dm");
                         startActivity(i);
                         selectTab(TAB_CHAT);
                         reload();
