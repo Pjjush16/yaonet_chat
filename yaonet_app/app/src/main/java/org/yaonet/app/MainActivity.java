@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
     private View[] dockViews = new View[3];
     private Ws hubWs;
     private long lastReloadAt = 0;
+    private long lastNotifyAt = 0;
     private int tab = TAB_CHAT;
 
     @Override
@@ -141,12 +142,31 @@ public class MainActivity extends Activity {
         loadMe();
         connectHub();
         autoRefreshBackup();
+        askNotifyPermission();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        // 故意不关 hub：切进会话、或切到别的 App 时，还得靠它把「别的会话来消息」
+        // 送进通知栏。连接只在 Activity 销毁时断。
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
         closeHub();
+    }
+
+    /** Android 13 起通知要用户点同意，第一次进列表页就问一次。 */
+    private void askNotifyPermission() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        try {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1001);
+        } catch (Exception ignored) {
+        }
     }
 
     // ---------------- 骨架 ----------------
@@ -2147,6 +2167,19 @@ public class MainActivity extends Activity {
                         });
                         return;
                     }
+                    // 这条轻信号只说「某会话有新消息」，正文得自己去拉再解密
+                    if (text != null && text.contains("message")) {
+                        Map<String, Object> ev = null;
+                        try {
+                            ev = Json.obj(text);
+                        } catch (Exception ignored) {
+                        }
+                        if (ev != null && "message".equals(Json.str(ev.get("type"), ""))) {
+                            notifyIncoming(Json.str(ev.get("conversation_id"), ""),
+                                    Json.str(ev.get("sender_id"), ""),
+                                    Json.num(ev.get("seq"), 0));
+                        }
+                    }
                     long now = System.currentTimeMillis();
                     if (now - lastReloadAt < 2000) return;
                     lastReloadAt = now;
@@ -2169,6 +2202,65 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             hubWs = null;
         }
+    }
+
+    /**
+     * 别人发来消息 → 弹系统通知。
+     * 正在看这个会话、或者这条是自己发的（同账号其它设备同步过来）都不弹。
+     */
+    private void notifyIncoming(final String convId, final String senderId, final long seq) {
+        if (convId == null || convId.isEmpty() || session == null) return;
+        if (senderId != null && senderId.equals(session.userId)) return;
+        if (convId.equals(ChatActivity.VISIBLE_CONV)) return;
+        long now = System.currentTimeMillis();
+        if (now - lastNotifyAt < 1500) return;   // 同一条消息可能被多路推到
+        lastNotifyAt = now;
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String title = "新消息";
+                String body = "发来一条消息";
+                try {
+                    ensureApi();
+                    List<Object> members = api.members(convId);
+                    if (members.size() == 2) {
+                        for (Object o : members) {
+                            Map<String, Object> m = ImApi.asMap(o);
+                            String uid = Json.str(m.get("id"), Json.str(m.get("user_id"), ""));
+                            if (uid.isEmpty() || uid.equals(session.userId)) continue;
+                            String nick = Json.str(m.get("nickname"), "");
+                            String un = Json.str(m.get("username"), "");
+                            title = !nick.isEmpty() ? nick : (!un.isEmpty() ? un : title);
+                            break;
+                        }
+                    } else {
+                        title = "群聊";
+                    }
+                    if (seq > 0) {
+                        List<Object> msgs = api.messages(convId, seq - 1);
+                        for (Object o : msgs) {
+                            Map<String, Object> m = ImApi.asMap(o);
+                            if (Json.num(m.get("seq"), 0) != seq) continue;
+                            String kind = Json.str(m.get("kind"), "text");
+                            if (!"text".equals(kind)) {
+                                body = "[非文字消息]";
+                                break;
+                            }
+                            String raw = Json.str(m.get("body"), null);
+                            String iv = Json.str(m.get("iv"), null);
+                            if (raw != null && iv != null) {
+                                long epoch = Json.num(m.get("epoch"), 0);
+                                api.ensureConvKey(convId, epoch, members);
+                                body = api.decryptText(convId, epoch, raw, iv);
+                            }
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                Notifier.show(MainActivity.this, convId, title, body);
+            }
+        });
     }
 
     private void closeHub() {

@@ -70,6 +70,9 @@ public class ChatActivity extends Activity {
     private final Set<Long> readSeqs = new HashSet<>();
 
     private long lastSeq = 0;
+
+    /** 现在前台正在看哪个会话。列表页收到消息信号时靠它决定要不要弹通知。 */
+    static volatile String VISIBLE_CONV = null;
     private String lastDay = "";
     private String prevSender = "";
     private long prevAt = 0;
@@ -164,7 +167,9 @@ public class ChatActivity extends Activity {
                     } catch (Exception ignored) {
                     }
                     askPresence();
-                    fetch(true);
+                    // 先把上次缓存的画出来（离线也有内容），再去拉新的；有缓存就只拉增量
+                    restoreLocal();
+                    fetch(lastSeq == 0);
                 } catch (Exception e) {
                     toast("打开会话失败：" + e.getMessage());
                 }
@@ -176,6 +181,8 @@ public class ChatActivity extends Activity {
     protected void onResume() {
         super.onResume();
         polling = true;
+        VISIBLE_CONV = convId;
+        Notifier.clear(this, convId);
         connectWs();
         scheduleFallback();
     }
@@ -184,6 +191,7 @@ public class ChatActivity extends Activity {
     protected void onPause() {
         super.onPause();
         polling = false;
+        if (convId != null && convId.equals(VISIBLE_CONV)) VISIBLE_CONV = null;
         closeWs();
     }
 
@@ -1357,6 +1365,23 @@ public class ChatActivity extends Activity {
         });
     }
 
+    /** 把本地缓存的消息先铺到屏幕上，网络回来再补增量。 */
+    private void restoreLocal() {
+        List<Map<String, Object>> local = LocalStore.get(this).recent(convId, 300);
+        if (local.isEmpty()) return;
+        for (Map<String, Object> m : local) {
+            long seq = Json.num(m.get("seq"), 0);
+            if (seq <= 0 || seen.contains(seq)) continue;
+            String text = Json.str(m.get("text"), null);
+            if (text == null) continue;
+            seen.add(seq);
+            if (seq > lastSeq) lastSeq = seq;
+            addBubble(text, Boolean.TRUE.equals(m.get("mine")),
+                    Json.num(m.get("at"), 0), seq, Json.str(m.get("sender"), ""));
+        }
+        scrollToBottom();
+    }
+
     private void renderServerMessage(Map<String, Object> m) {
         long seq = Json.num(m.get("seq"), 0);
         if (seq > 0 && seen.contains(seq)) return;
@@ -1376,6 +1401,9 @@ public class ChatActivity extends Activity {
             }
         }
         if (seq > lastSeq) lastSeq = seq;
+        if (text != null) {
+            LocalStore.get(this).save(convId, seq, sender, at, sender.equals(session.userId), text);
+        }
         addBubble(text, sender.equals(session.userId), at, seq, sender);
         if (text != null) markReadSoft();
         if (!sender.equals(session.userId)) {
@@ -1419,6 +1447,9 @@ public class ChatActivity extends Activity {
                     }
                 }
                 if (seq > lastSeq) lastSeq = seq;
+                if (text != null) {
+                    LocalStore.get(this).save(convId, seq, sender, at, sender.equals(session.userId), text);
+                }
                 addBubble(text, sender.equals(session.userId), at, seq, sender);
             }
             api.markRead(convId, lastSeq);
