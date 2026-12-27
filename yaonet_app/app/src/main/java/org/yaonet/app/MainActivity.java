@@ -672,17 +672,9 @@ public class MainActivity extends Activity {
         // ---- 连接 ----
         meBody.addView(sectionLabel("连接"));
         LinearLayout g4 = groupBox();
-        LinearLayout pairRow = meRow3(Ui.IC_QR, "配对新设备",
-                "把这台的会话密钥打包成一条链接", "生成配对码", Ui.TEXT,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openPairSheet();
-                    }
-                });
-        TextView pairVal = rightOf(pairRow);
-        if (pairVal != null) pairVal.setTextColor(Ui.ACCENT);
-        g4.addView(pairRow);
+        g4.addView(meRow3(Ui.IC_KEY, "密钥迁移",
+                "换机时由旧设备一键同意，不用扫码", "请求 + 同意", Ui.TEXT, null));
+        g4.addView(Ui.hLine(this));
         g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把密钥", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));
@@ -1663,8 +1655,6 @@ public class MainActivity extends Activity {
         return e;
     }
 
-    // ---------------- 配对新设备（网页 #sheetPair） ----------------
-
     // ---------------- 下载中心（网页 dlInfo / renderDlState 的安卓等价物） ----------------
     //
     // 上一版有三个坑，都是「点了像没反应」的来源：
@@ -2165,145 +2155,6 @@ public class MainActivity extends Activity {
                 });
             }
         });
-    }
-
-    private void openPairSheet() {
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                String link = null, err = null;
-                int count = 0;
-                try {
-                    ensureApi();
-                    Map<String, String> keys = api.snapshotKeys();
-                    if (keys.isEmpty()) throw new IllegalStateException("这台手机还没有会话密钥，先聊两句再来");
-                    List<Object> bundle = new ArrayList<>();
-                    for (Map.Entry<String, String> e : keys.entrySet()) {
-                        int p = e.getKey().indexOf(':');
-                        if (p <= 0) continue;
-                        Map<String, Object> it = new LinkedHashMap<>();
-                        it.put("c", e.getKey().substring(0, p));
-                        try {
-                            it.put("e", Long.parseLong(e.getKey().substring(p + 1)));
-                        } catch (Exception bad) {
-                            continue;
-                        }
-                        it.put("k", e.getValue());
-                        bundle.add(it);
-                    }
-                    byte[] K = Crypto.random(32);
-                    String id = Crypto.b64url(Crypto.random(12));
-                    byte[] iv = Crypto.random(12);
-                    byte[] blob = Crypto.aesGcmEncrypt(new SecretKeySpec(K, "AES"), iv,
-                            Json.write(bundle).getBytes("UTF-8"));
-                    api.createTransfer(id, Crypto.b64(blob), Crypto.b64(iv));
-                    link = ImApi.IM_BASE + "/#pair=" + id + "." + Crypto.b64url(K);
-                    count = bundle.size();
-                } catch (Exception e) {
-                    err = e.getMessage();
-                }
-                final String l = link;
-                final String e2 = err;
-                final int n = count;
-                Ui.ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        showPair(l, n, e2);
-                    }
-                });
-            }
-        });
-    }
-
-    private void showPair(String link, int count, String err) {
-        LinearLayout card = Ui.column(this);
-        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
-        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 14));
-        TextView t = Ui.text(this, "配对新设备", 17.5f, Ui.TEXT, Typeface.BOLD);
-        t.setLetterSpacing(-0.01f);
-        card.addView(t);
-        TextView note = Ui.text(this,
-                err != null ? err
-                        : "在新设备上打开这条链接，那边的网页会把密钥接过去。链接只能用一次，用过就作废。",
-                12.5f, Ui.SUB, Typeface.NORMAL);
-        note.setLineSpacing(Ui.dp(this, 3), 1.12f);
-        note.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 12));
-        card.addView(note);
-
-        final android.app.Dialog d = new android.app.Dialog(this);
-        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        if (err == null && link != null) {
-            // 二维码：用网页同一份 qrcode.min.js 在本地 WebView 里画，链接不过网
-            FrameLayout qrWrap = new FrameLayout(this);
-            qrWrap.setBackground(Ui.round(0xFFFFFFFF, 14, this));
-            android.graphics.drawable.GradientDrawable ring = Ui.round(0xFFFFFFFF, 14, this);
-            ring.setStroke(Math.max(1, Ui.dp(this, 1)), Ui.LINE);
-            qrWrap.setBackground(ring);
-            qrWrap.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
-            android.webkit.WebView wv = new android.webkit.WebView(this);
-            wv.setBackgroundColor(0x00000000);
-            wv.setVerticalScrollBarEnabled(false);
-            wv.setHorizontalScrollBarEnabled(false);
-            wv.getSettings().setJavaScriptEnabled(true);
-            wv.loadUrl("file:///android_asset/qr.html#" + android.net.Uri.encode(link));
-            qrWrap.addView(wv, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(Ui.dp(this, 208), Ui.dp(this, 208));
-            qlp.gravity = Gravity.CENTER_HORIZONTAL;
-            qlp.bottomMargin = Ui.dp(this, 12);
-            card.addView(qrWrap, qlp);
-
-            TextView box = Ui.text(this, link, 11, Ui.ACCENT, Typeface.NORMAL);
-            box.setTextIsSelectable(true);
-            box.setTypeface(Typeface.MONOSPACE);
-            box.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-            box.setBackground(Ui.round(Ui.ACCENT_SOFT, 12, this));
-            card.addView(box);
-            TextView meta = Ui.text(this, "含 " + count + " 组会话密钥", 11.5f, Ui.SUB, Typeface.NORMAL);
-            meta.setPadding(0, Ui.dp(this, 8), 0, 0);
-            card.addView(meta);
-
-            TextView copy = Ui.text(this, "复制配对链接", 15, 0xFFFFFFFF, Typeface.BOLD);
-            copy.setGravity(Gravity.CENTER);
-            copy.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 16, this));
-            copy.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            clp.topMargin = Ui.dp(this, 14);
-            copy.setLayoutParams(clp);
-            final String linkFinal = link;
-            copy.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(ClipData.newPlainText("YAONET pair", linkFinal));
-                    toast("配对链接已复制，去新设备打开");
-                    d.dismiss();
-                }
-            });
-            card.addView(copy);
-        }
-
-        TextView close = Ui.text(this, err == null ? "关闭" : "知道了", 14.5f, Ui.SUB, Typeface.BOLD);
-        close.setGravity(Gravity.CENTER);
-        close.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 8));
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                d.dismiss();
-            }
-        });
-        card.addView(close);
-
-        d.setContentView(card);
-        android.view.Window w = d.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
-            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
-            w.setLayout((int) (m.widthPixels * 0.92f), ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-        d.setCanceledOnTouchOutside(true);
-        d.show();
     }
 
     private TextView sectionLabel(String s) {
