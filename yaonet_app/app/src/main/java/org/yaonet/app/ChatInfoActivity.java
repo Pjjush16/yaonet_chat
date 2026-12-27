@@ -389,22 +389,22 @@ public class ChatInfoActivity extends Activity {
     private View notifyCard() {
         LinearLayout card = card();
         final String mk = "mute:" + convId;
-        final String mv = LocalStore.get(this).getKv(mk);
+        final String mv = LocalStore.get(ChatInfoActivity.this).getKv(mk);
         final boolean muted = mv != null && !mv.isEmpty();
         card.addView(switchRow("消息免打扰", muted, new SwitchCb() {
             @Override
             public void onSwitch(boolean on) {
-                LocalStore.get(this).putKv(mk, on ? "1" : "");
+                LocalStore.get(ChatInfoActivity.this).putKv(mk, on ? "1" : "");
             }
         }));
         card.addView(divider());
         final String pk = "pin:" + convId;
-        final String pv = LocalStore.get(this).getKv(pk);
+        final String pv = LocalStore.get(ChatInfoActivity.this).getKv(pk);
         final boolean pinned = pv != null && !pv.isEmpty();
         card.addView(switchRow("置顶聊天", pinned, new SwitchCb() {
             @Override
             public void onSwitch(boolean on) {
-                LocalStore.get(this).putKv(pk, on ? "1" : "");
+                LocalStore.get(ChatInfoActivity.this).putKv(pk, on ? "1" : "");
                 changed = true;
             }
         }));
@@ -943,7 +943,7 @@ public class ChatInfoActivity extends Activity {
                      View.OnClickListener click) {
         LinearLayout r = Ui.row(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setMinHeight(Ui.dp(this, 54));
+        r.setMinimumHeight(Ui.dp(this, 54));
         r.setPadding(Ui.dp(this, 15), Ui.dp(this, 14), Ui.dp(this, 13), Ui.dp(this, 14));
         if (click != null) r.setBackground(Ui.pressable(0x00000000, 0x0D000000, 0, this));
         TextView l = Ui.text(this, label, 15.5f, danger ? 0xFFD93A3A : Ui.TEXT, Typeface.NORMAL);
@@ -968,7 +968,7 @@ public class ChatInfoActivity extends Activity {
     private View switchRow(String label, boolean on, final SwitchCb cb) {
         LinearLayout r = Ui.row(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setMinHeight(Ui.dp(this, 54));
+        r.setMinimumHeight(Ui.dp(this, 54));
         r.setPadding(Ui.dp(this, 15), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
         TextView l = Ui.text(this, label, 15.5f, Ui.TEXT, Typeface.NORMAL);
         r.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
