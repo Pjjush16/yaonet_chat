@@ -220,14 +220,59 @@ public class ChatInfoActivity extends Activity {
         if (group) {
             body.addView(membersCard());
             if (loaded && (iAmOwner || "admin".equals(myRole))) body.addView(adminCard());
+            // 加密那行原来挂在聊天页顶栏的锁按钮上，现在挪到这儿：
+            // 人员区（成员网格 + 成员管理）下、群资料与免打扰这些设置上
+            body.addView(encryptionCard());
             if (loaded) renderGroupRows();
         } else {
             body.addView(dmHeadCard());
+            body.addView(encryptionCard());
         }
         body.addView(notifyCard());
         if (group && loaded) body.addView(groupInfoCard());
         body.addView(clearCard());
         if (group && loaded) body.addView(dangerCard());
+    }
+
+    /**
+     * 端到端加密：群聊和单聊都有，位置固定在人员区下面、其它设置上面。
+     * 点进去是安全码（原来聊天页顶栏那个锁按钮干的事），副标题顺带告诉你核对过没有。
+     */
+    private View encryptionCard() {
+        LinearLayout card = card();
+        LinearLayout r = Ui.row(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui.dp(this, 15), Ui.dp(this, 12), Ui.dp(this, 13), Ui.dp(this, 12));
+        r.setBackground(Ui.pressable(0x00000000, 0x0D000000, 0, this));
+
+        FrameLayout ico = new FrameLayout(this);
+        ico.setBackground(Ui.round(Ui.ACCENT_SOFT, 9, this));
+        ico.addView(Ui.icon(this, Ui.IC_LOCK, 15, Ui.ACCENT),
+                new FrameLayout.LayoutParams(Ui.dp(this, 15), Ui.dp(this, 15), Gravity.CENTER));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 30), Ui.dp(this, 30));
+        ilp.rightMargin = Ui.dp(this, 11);
+        r.addView(ico, ilp);
+
+        LinearLayout mid = Ui.column(this);
+        mid.addView(Ui.text(this, "端到端加密", 15.5f, Ui.TEXT, Typeface.NORMAL));
+        TextView sub = Ui.text(this, SecuritySheet.marked(this, convId)
+                        ? "消息只有收发两端能解 · 安全码已核对"
+                        : "消息只有收发两端能解 · 点开核对安全码",
+                11.5f, Ui.SUB, Typeface.NORMAL);
+        sub.setPadding(0, Ui.dp(this, 3), 0, 0);
+        mid.addView(sub);
+        r.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        r.addView(chevron());
+
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SecuritySheet.open(ChatInfoActivity.this, apiOf(), convId);
+            }
+        });
+        card.addView(r);
+        return card;
     }
 
     /** 群管理入口：只有群主和管理员看得到，普通成员连这一行都不出现。 */
