@@ -137,8 +137,35 @@ public class MainActivity extends Activity {
         unlockRemembered();
         handlePairIntent(getIntent());
         requireIdentity();
+        upgradeSession();
         // 拉起后台连接服务：它的常驻通知就是「当前没有新消息」那条
         MsgService.start(this);
+    }
+
+    /**
+     * 老版本把 ONE 的短效 access_token 当登录态存着，十几分钟就被踢回登录页。
+     * 升级后只要手上那张票还没过期，就静默换一张 30 天的，用户不必再登一次。
+     * 已经过期的救不回来——那种情况只能重新登录。
+     */
+    private void upgradeSession() {
+        if (session == null || session.accessToken == null || session.accessToken.isEmpty()) return;
+        long left = session.expiresAt - System.currentTimeMillis() / 1000;
+        if (left <= 0 || left > 86400) return;   // 已经是长期票，或者早就过期了
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    org.yaonet.core.NativeSession.Result ns =
+                            org.yaonet.core.NativeSession.exchange(session.accessToken);
+                    if (ns.sid != null && !ns.sid.equals(session.accessToken)) {
+                        session.accessToken = ns.sid;
+                        if (ns.expiresAt > 0) session.expiresAt = ns.expiresAt;
+                        session.save();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        });
     }
 
     /**
@@ -2786,10 +2813,14 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         if (isFinishing() || isDestroyed()) return;
-                        if (!convs.isEmpty()) render(convs);
+                        // 两件事各算一次，谁先到谁先减——之前会话从缓存画出来了却没记账，
+                        // 结果缓存明明齐全，界面还是卡在「加载中」等网络
+                        if (!convs.isEmpty()) {
+                            render(convs);
+                            brandDone();
+                        }
                         if (me != null) {
                             renderMe(me);
-                            // 资料从缓存出来了，就算「已知信息」里的一半到位
                             brandDone();
                         }
                     }

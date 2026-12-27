@@ -154,9 +154,20 @@ public class LoginActivity extends Activity {
             public void run() {
                 try {
                     OneAuth.Result r = OneAuth.exchangeCode(code, verifier, REDIRECT);
+                    // ONE 的 access_token 只活十几分钟，拿它当登录态会隔一会儿就被踢回登录页。
+                    // 先换成本服务的 30 天会话票；换不到（网络抽风）才退回旧的做法。
+                    String bearer = r.accessToken;
+                    long expAt = r.expiresAt;
+                    try {
+                        org.yaonet.core.NativeSession.Result ns =
+                                org.yaonet.core.NativeSession.exchange(r.accessToken);
+                        bearer = ns.sid;
+                        if (ns.expiresAt > 0) expAt = ns.expiresAt;
+                    } catch (Exception ignored) {
+                    }
                     Session s = new Session();
-                    s.accessToken = r.accessToken;
-                    s.expiresAt = r.expiresAt;
+                    s.accessToken = bearer;
+                    s.expiresAt = expAt;
                     Map<String, Object> u = r.user;
                     s.userId = Json.str(u.get("sub"), Json.str(u.get("id"), null));
                     s.username = Json.str(u.get("preferred_username"), Json.str(u.get("username"), null));
