@@ -199,6 +199,7 @@ public class MemberAdminActivity extends Activity {
         final String role = Json.str(m.get("role"), "member");
         String nick = Json.str(m.get("nickname"), "");
         if (nick.isEmpty()) nick = Json.str(m.get("username"), "");
+        final String fnick = nick;
         String alias = Json.str(m.get("alias"), "");
 
         LinearLayout r = Ui.row(this);
@@ -252,7 +253,7 @@ public class MemberAdminActivity extends Activity {
             acts.addView(actBtn("移出", 0xFFD93A3A, 0xFFFBECEC, new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    confirmKick(uid, nick);
+                    confirmKick(uid, fnick);
                 }
             }));
         }
