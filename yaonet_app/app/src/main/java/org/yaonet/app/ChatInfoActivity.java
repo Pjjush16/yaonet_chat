@@ -217,6 +217,7 @@ public class ChatInfoActivity extends Activity {
 
         if (group) {
             body.addView(membersCard());
+            if (iAmOwner || "admin".equals(myRole)) body.addView(adminCard());
             renderGroupRows();
         } else {
             body.addView(dmHeadCard());
@@ -225,6 +226,44 @@ public class ChatInfoActivity extends Activity {
         if (group) body.addView(groupInfoCard());
         body.addView(clearCard());
         if (group) body.addView(dangerCard());
+    }
+
+    /** 群管理入口：只有群主和管理员看得到，普通成员连这一行都不出现。 */
+    private View adminCard() {
+        LinearLayout card = card();
+        LinearLayout r = Ui.row(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui.dp(this, 15), Ui.dp(this, 13), Ui.dp(this, 13), Ui.dp(this, 13));
+        r.setBackground(Ui.pressable(0x00000000, 0x0D000000, 0, this));
+
+        LinearLayout mid = Ui.column(this);
+        mid.addView(Ui.text(this, "成员管理", 15.5f, Ui.TEXT, Typeface.NORMAL));
+        TextView sub = Ui.text(this,
+                iAmOwner ? "设管理员、取消管理员、移出成员" : "把普通成员移出群聊",
+                11.5f, Ui.SUB, Typeface.NORMAL);
+        sub.setPadding(0, Ui.dp(this, 3), 0, 0);
+        mid.addView(sub);
+        r.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        r.addView(chevron());
+
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent i = new Intent(ChatInfoActivity.this, MemberAdminActivity.class);
+                i.putExtra("conv", convId);
+                i.putExtra("role", myRole);
+                startActivityForResult(i, 1003);
+            }
+        });
+        card.addView(r);
+        return card;
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        // 成员可能被踢掉或改了角色，回来重拉一次
+        if (req == 1003) load();
     }
 
     /** 群成员网格：一行 5 个，最后一个是虚线加号。 */
@@ -289,7 +328,21 @@ public class ChatInfoActivity extends Activity {
 
         Ui.AvatarView a = new Ui.AvatarView(this, show, Ui.dp(this, 44));
         a.setAvatar(av);
-        c.addView(a);
+        String role = Json.str(m.get("role"), "member");
+        if ("owner".equals(role) || "admin".equals(role)) {
+            // 群主 / 管理员在头像右上角挂一个小角标，不占名字那一行
+            FrameLayout wrap = new FrameLayout(this);
+            wrap.addView(a, new FrameLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+            TextView tag = Ui.text(this, "owner".equals(role) ? "主" : "管", 9.5f, 0xFF6B5210, Ui.W700);
+            tag.setGravity(Gravity.CENTER);
+            tag.setBackground(Ui.round(0xFFF6E1A8, 8, this));
+            FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
+                    Ui.dp(this, 16), Ui.dp(this, 16), Gravity.END | Gravity.TOP);
+            wrap.addView(tag, tlp);
+            c.addView(wrap, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+        } else {
+            c.addView(a);
+        }
 
         TextView n = Ui.text(this, show, 11, Ui.SUB, Typeface.NORMAL);
         n.setSingleLine(true);

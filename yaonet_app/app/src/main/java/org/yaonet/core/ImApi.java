@@ -697,6 +697,15 @@ public final class ImApi {
         if (!r.ok()) throw new IllegalStateException("保存失败：" + r);
     }
 
+    /** 设 / 取消管理员（仅群主）。role 只接受 "admin" 或 "member"。 */
+    public void setMemberRole(String convId, String userId, String role) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("role", role);
+        Http.Resp r = Http.patchJson(IM_BASE + "/api/conversations/" + convId + "/members/" + userId + "/role",
+                Json.write(body), token);
+        if (!r.ok()) throw new IllegalStateException("设置失败：" + r);
+    }
+
     /** 待审的进群邀请 + 本群是否开着邀请确认。群主拿到全部，其他人只拿到自己发出的。 */
     public Map<String, Object> groupInvites(String convId) throws Exception {
         Http.Resp r = get("/api/conversations/" + convId + "/invites");
