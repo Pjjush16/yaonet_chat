@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private LinearLayout dock;
     private LinearLayout meBody;
     private TextView dockBadge;
+    private View dockRing;
     private String myAvatar = "";
     /** 只在进程内保存：主密码绝不落盘。有它才能自动续备份。 */
     private static String MASTER_SECRET = null;
@@ -2507,6 +2508,8 @@ public class MainActivity extends Activity {
         wrap.addView(Ui.hLine(this));
         dock = Ui.row(this);
         dock.setBackgroundColor(Ui.CARD);
+        // 徽章悬在图标右上角外侧，不能被容器裁
+        dock.setClipChildren(false);
         dock.setPadding(Ui.dp(this, 8), Ui.dp(this, 7), Ui.dp(this, 8), Ui.dp(this, 9));
         String[] labels = {"聊天", "联系人", "我"};
         int[] icons = {Ui.IC_CHAT, Ui.IC_PEOPLE, Ui.IC_ME};
@@ -2515,22 +2518,42 @@ public class MainActivity extends Activity {
             LinearLayout item = Ui.column(this);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
             item.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
+            item.setClipChildren(false);
             Ui.Icon ic = Ui.icon(this, icons[i], 22, 0xFF7D837F);   // 网页 .dock-btn 未选中色
             ic.setLayoutParams(new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
             // 图标外面套一层，是为了放网页 .dock-badge 那个未读总数小徽章
             FrameLayout icoBox = new FrameLayout(this);
+            // 网页 .dock-badge 是 position:absolute 悬在图标右上角外，靠 CSS 溢出可见。
+            // FrameLayout 默认 clipChildren=true 会把溢出的部分连同数字一起裁掉，
+            // 只剩一块直角碎片——所以这里每一层都要显式关掉裁剪。
+            icoBox.setClipChildren(false);
+            icoBox.setClipToPadding(false);
             icoBox.addView(ic, new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
             if (i == 0) {
+                // 网页 .dock-badge 有 box-shadow:0 0 0 2px var(--panel)，让徽章和图标分开。
+                // 安卓这边等价成底下垫一圈面板色的圆角块，徽章盖在中间。
+                View ring = new View(this);
+                ring.setBackground(Ui.round(Ui.CARD, 11, this));
+                ring.setVisibility(View.GONE);
+                FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
+                        Ui.dp(this, 21), Ui.dp(this, 21), Gravity.TOP | Gravity.END);
+                rlp.topMargin = -Ui.dp(this, 9);
+                rlp.rightMargin = -Ui.dp(this, 10);
+                icoBox.addView(ring, rlp);
+                dockRing = ring;
+
                 dockBadge = Ui.text(this, "", 10.5f, 0xFFFFFFFF, Typeface.BOLD);
                 dockBadge.setGravity(Gravity.CENTER);
+                dockBadge.setIncludeFontPadding(false);
                 dockBadge.setBackground(Ui.round(Ui.ACCENT, 9, this));
                 dockBadge.setPadding(Ui.dp(this, 5), 0, Ui.dp(this, 5), 0);
                 dockBadge.setMinWidth(Ui.dp(this, 17));
                 dockBadge.setVisibility(View.GONE);
                 FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 17), Gravity.TOP | Gravity.END);
-                blp.topMargin = -Ui.dp(this, 6);
-                blp.rightMargin = -Ui.dp(this, 10);
+                // 网页 .dock-badge 是 left:13px / top:-7px（图标 22px 宽），换算成右边距
+                blp.topMargin = -Ui.dp(this, 7);
+                blp.rightMargin = -Ui.dp(this, 8);
                 icoBox.addView(dockBadge, blp);
             }
             icoBox.setLayoutParams(new LinearLayout.LayoutParams(
@@ -2985,6 +3008,7 @@ public class MainActivity extends Activity {
     /** 网页 .dock-badge：dock 上「聊天」那一格右上角的未读总数，超过 99 显示 99+。 */
     private void setDockBadge(long n) {
         if (dockBadge == null) return;
+        if (dockRing != null) dockRing.setVisibility(n <= 0 ? View.GONE : View.VISIBLE);
         if (n <= 0) {
             dockBadge.setVisibility(View.GONE);
             return;
