@@ -83,6 +83,8 @@ public class MainActivity extends Activity {
     private static MainActivity CURRENT = null;
     /** 本机是否已记住主密码的缓存，避免每次渲染都查一次系统密钥库。 */
     private static Boolean KEEP_READY = null;
+    /** 新设备第一道门：盖住整个界面，不选完不让用。 */
+    private View identityOverlay = null;
     private View[] dockViews = new View[3];
     private Ws hubWs;
     private long lastReloadAt = 0;
@@ -102,9 +104,163 @@ public class MainActivity extends Activity {
         CURRENT = this;
         unlockRemembered();
         handlePairIntent(getIntent());
-        maybeOfferRestore();
+        requireIdentity();
         // 拉起后台连接服务：它的常驻通知就是「当前没有新消息」那条
         MsgService.start(this);
+    }
+
+    /**
+     * 新设备的第一道门。本机没有 device.json 时不给「先跳过」：
+     * 跳过就又多生出一个身份，前面做的合并、迁移、推送统一全都白搭。
+     * 已有身份的老用户完全不经过这里，行为不变。
+     */
+    private void requireIdentity() {
+        if (Crypto.hasIdentity()) {
+            maybeOfferRestore();
+            return;
+        }
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                Map<String, Object> info = null;
+                try {
+                    ensureApi();
+                    info = KeyBackup.status(api);
+                } catch (Exception ignored) {
+                }
+                final Map<String, Object> b = info;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        showIdentityGate(b);
+                    }
+                });
+            }
+        });
+    }
+
+    private void closeIdentityGate() {
+        View v = identityOverlay;
+        identityOverlay = null;
+        if (v == null) return;
+        if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
+    }
+
+    private void showIdentityGate(final Map<String, Object> backup) {
+        if (identityOverlay != null) return;
+        final FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(0xFFFFFFFF);
+        overlay.setClickable(true);
+
+        LinearLayout card = Ui.column(this);
+        card.addView(sheetTitle(backup != null ? "装回你原来的身份" : "先设一个主密码"));
+
+        if (backup != null) {
+            card.addView(sheetNote("这个账号在服务器上有一份主密码备份。输一次主密码，这台就变成和你其它设备同一个身份 ——"
+                    + "历史消息立刻能读，以后换机、上网页也都是它。\n\n"
+                    + "主密码不是登录密码，只在你自己的设备之间用。"));
+            final EditText f = backupField("主密码", true);
+            card.addView(f);
+            card.addView(primaryButton("用主密码装回来", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    String sec = f.getText().toString();
+                    if (sec.length() < 6) {
+                        toast("主密码至少 6 位");
+                        return;
+                    }
+                    runRestore(sec);   // 成功后会重启界面，这层门自然消失
+                }
+            }));
+            card.addView(ghostButton("我不记得了，重新开始", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    confirmForget();
+                }
+            }));
+        } else {
+            card.addView(sheetNote("这个账号还没有主密码备份。设一个，这台设备就是账号的身份原点；"
+                    + "以后换机、开网页，输同一个主密码就是同一个「你」。\n\n"
+                    + "它不是登录密码，我们也不存明文 —— 忘了就真的解不开了。"));
+            final EditText f1 = backupField("主密码（至少 6 位）", true);
+            final EditText f2 = backupField("再输一次", false);
+            card.addView(f1);
+            card.addView(f2);
+            card.addView(primaryButton("设好并继续", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    String a = f1.getText().toString();
+                    String b = f2.getText().toString();
+                    if (a.length() < 6) {
+                        toast("主密码至少 6 位");
+                        return;
+                    }
+                    if (!a.equals(b)) {
+                        toast("两次输入不一致");
+                        return;
+                    }
+                    gateCreate(a);
+                }
+            }));
+        }
+
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.9f),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.gravity = Gravity.CENTER;
+        overlay.addView(card, clp);
+
+        identityOverlay = overlay;
+        ViewGroup root = findViewById(android.R.id.content);
+        root.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void confirmForget() {
+        Ui.sheet(this, "确认放弃旧消息？",
+                "没有主密码就解不开服务器上那份备份。继续的话，这台会变成一个全新的身份，"
+                        + "以前的消息永久读不了，也没有任何找回的可能。",
+                "我确定，重新开始", "返回", new Runnable() {
+                    @Override
+                    public void run() {
+                        closeIdentityGate();
+                        toast("已按新身份继续，建议去「恢复与备份」补设主密码");
+                    }
+                });
+    }
+
+    private void gateCreate(final String secret) {
+        toast("正在拉伸密钥并上传…");
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                int n = 0;
+                try {
+                    ensureApi();
+                    n = KeyBackup.save(api, session.userId, identity, secret);
+                    MASTER_SECRET = secret;
+                    AutoBackup.setSecret(secret);
+                    rememberMaster(secret);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String e2 = err;
+                final int n2 = n;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null) {
+                            toast("失败：" + e2);
+                            return;
+                        }
+                        closeIdentityGate();
+                        toast("主密码已设好，含 " + n2 + " 组会话密钥");
+                        loadMe();
+                    }
+                });
+            }
+        });
     }
 
     /**
@@ -721,23 +877,13 @@ public class MainActivity extends Activity {
         // ---- 连接 ----
         meBody.addView(sectionLabel("连接"));
         LinearLayout g4 = groupBox();
-        g4.addView(meRow3(Ui.IC_KEY, "密钥迁移",
-                "换机时由旧设备一键同意，不用扫码", "请求 + 同意", Ui.TEXT, null));
+        g4.addView(meRow3(Ui.IC_KEY, "身份", null, "账号唯一 · 主密码派生", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));
         g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把密钥", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_CLOUD, "服务器", null, "chat.yaonet.de5.net", Ui.TEXT, null));
 
-        LinearLayout recvRow = meRow3(Ui.IC_DOWN, "从旧设备接收",
-                "旧手机还在手上时，一次搬完全部会话密钥", "开始", Ui.TEXT,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openReceiveSheet();
-                    }
-                });
-        g4.addView(recvRow);
         meBody.addView(g4);
 
         // ---- 退出登录 ----

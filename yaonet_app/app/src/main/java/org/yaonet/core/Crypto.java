@@ -156,6 +156,12 @@ public final class Crypto {
         return Cfg.file("device.json");
     }
 
+    /** 本机有没有设备身份（device.json）。有一条不落盘的检查，用来决定是否需要走主密码。 */
+    public static boolean hasIdentity() {
+        File f = idFile();
+        return f.isFile() && f.length() > 0;
+    }
+
     public static Identity loadOrCreateIdentity() throws Exception {
         File f = idFile();
         if (f.isFile()) {
