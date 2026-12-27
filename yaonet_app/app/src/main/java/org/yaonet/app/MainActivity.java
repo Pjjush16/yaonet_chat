@@ -101,6 +101,8 @@ public class MainActivity extends Activity {
     private String updVer = "";
     private String updUrl = "";
     private long updSize = 0;
+    /** 上一次版本请求还没回来：避免连续 onResume 叠着发。 */
+    private boolean updChecking = false;
 
     private FrameLayout brandSlot;
     private TextView brandLoading;
@@ -3079,13 +3081,20 @@ public class MainActivity extends Activity {
                 .start();
     }
 
+    /**
+     * 每次回到前台都问一次，不做时间节流。
+     *
+     * latest.json 是静态资源，由 Cloudflare 的资源层直接返回，不经过 Worker、
+     * 不吃 Workers 调用配额，也不产生 D1/DO 费用——为一个 200 字节的 JSON
+     * 去做「十分钟一次」纯属自己给自己找 bug（之前正是它让绿条在重开后消失）。
+     * 只留两道防止重复请求的闸：正在下载不查、上一次还没回来不叠发。
+     */
     private void checkUpdate() {
-        if (updId > 0) return;   // 正在下载，别再查
+        if (updId > 0) return;      // 正在下载，界面归下载态
+        if (updChecking) return;    // 上一次请求还在路上
+        updChecking = true;
         final SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
-        long now = System.currentTimeMillis();
-        // 只用来挡「回到前台就发一发」的重复请求，不再决定绿条显不显示
-        if (now - sp.getLong("upd_check_at", 0) < 60 * 1000L) return;
-        sp.edit().putLong("upd_check_at", now).apply();
+        sp.edit().remove("upd_check_at").apply();   // 旧版本留下的节流戳，清掉
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
@@ -3101,6 +3110,7 @@ public class MainActivity extends Activity {
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
+                        updChecking = false;
                         if (isFinishing() || isDestroyed()) return;
                         if (!ok) return;
                         if (got != null) {
@@ -3123,9 +3133,13 @@ public class MainActivity extends Activity {
         updVer = ver;
         updUrl = url;
         updSize = Json.num(m.get("size"), Json.num(m.get("sizeBytes"), 0));
-        // 落盘：下次冷启动不用等网络就能把这条提示画出来
-        getSharedPreferences("yaonet_prefs", 0).edit()
-                .putString("upd_latest", Json.write(m)).apply();
+        // 落盘：下次冷启动不用等网络就能把这条提示画出来。
+        // 内容没变就不写——现在每次回前台都会查，稳定态下这一行每几秒会跑一次。
+        final String raw = Json.write(m);
+        final SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
+        if (!raw.equals(sp.getString("upd_latest", ""))) {
+            sp.edit().putString("upd_latest", raw).apply();
+        }
         updateText.setText(updateTip());
         ensureUpdateBarVisible();
     }

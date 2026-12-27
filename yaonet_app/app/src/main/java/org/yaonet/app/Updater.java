@@ -61,7 +61,9 @@ final class Updater {
      * 后者必须留着上次的提示，否则一断网绿条就消失了。
      */
     static Map<String, Object> latest(Context c) throws Exception {
-        String url = ImApi.IM_BASE + LATEST_URL + "?t=" + System.currentTimeMillis();
+        // 查询串按分钟取整：既保证最多一分钟就能看见刚发的版本，也不会让每次请求
+        // 都变成一个新 URL 把边缘缓存打成筛子。不节流之后这个粒度刚好。
+        String url = ImApi.IM_BASE + LATEST_URL + "?t=" + (System.currentTimeMillis() / 60000L);
         Http.Resp r = Http.get(url, null);
         if (!r.ok()) throw new IllegalStateException("HTTP " + r.code);
         Map<String, Object> m = r.json();
