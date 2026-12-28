@@ -238,6 +238,25 @@ public class MsgService extends Service {
 
     private void handleSignal(String text) {
         if (text == null || session == null) return;
+        // 通话信令：界面不在前台时，这条连接才是唯一入口，来电要能响出来
+        if (text.contains("\"call\"")) {
+            try {
+                final Map<String, Object> cev = Json.obj(text);
+                if (cev != null && "call".equals(Json.str(cev.get("type"), ""))) {
+                    final String t = Json.str(cev.get("t"), "");
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            CallCenter cc = CallCenter.get(MsgService.this);
+                            cc.onHubEvent(cev);
+                            if (!"invite".equals(t)) Notifier.cancelCall(MsgService.this);
+                        }
+                    });
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+        }
         if (text.contains("keyreq")) {
             runIo(new Runnable() {
                 @Override

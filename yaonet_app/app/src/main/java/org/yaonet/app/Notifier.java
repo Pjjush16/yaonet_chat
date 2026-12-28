@@ -27,6 +27,10 @@ final class Notifier {
     static final String CH_BG = "yaonet-bg";
     /** 有消息：响铃震动。 */
     static final String CH_MSG = "yaonet-msg";
+    /** 来电：最高优先级 + 全屏意图，锁屏也能看到是谁打来的。 */
+    static final String CH_CALL = "yaonet-call";
+    /** 来电那条是独立的一条，不能和常驻通知抢同一个 id。 */
+    static final int ID_CALL = 1002;
 
     /** 唯一的那条通知。服务用它做 startForeground，消息也更新它。 */
     static final int ID = 1001;
@@ -51,6 +55,15 @@ final class Notifier {
             bg.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
             nm.createNotificationChannel(bg);
         }
+        if (nm.getNotificationChannel(CH_CALL) == null) {
+            NotificationChannel call = new NotificationChannel(CH_CALL, "来电", NotificationManager.IMPORTANCE_HIGH);
+            call.setDescription("有人给你打语音或视频电话");
+            call.enableVibration(true);
+            call.setShowBadge(true);
+            call.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            call.setBypassDnd(true);
+            nm.createNotificationChannel(call);
+        }
         if (nm.getNotificationChannel(CH_MSG) == null) {
             NotificationChannel msg = new NotificationChannel(CH_MSG, "新消息", NotificationManager.IMPORTANCE_HIGH);
             msg.setDescription("有人给你发消息时提醒");
@@ -58,6 +71,53 @@ final class Notifier {
             msg.setShowBadge(true);
             msg.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
             nm.createNotificationChannel(msg);
+        }
+    }
+
+    /** 来电：独立一条，点了直接进通话界面。 */
+    static void incomingCall(Context c, String name, String media) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        ensureChannels(c);
+        boolean video = "video".equals(media);
+        Intent i = new Intent(c, CallActivity.class);
+        i.putExtra("mode", "in");
+        i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pi = PendingIntent.getActivity(c, 77, i, flags);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            b = new Notification.Builder(c, CH_CALL);
+        } else {
+            b = new Notification.Builder(c);
+        }
+        String title = (name == null || name.isEmpty() ? "有人" : name) + (video ? " 邀请视频通话" : " 邀请语音通话");
+        b.setSmallIcon(SMALL_ICON)
+                .setContentTitle(title)
+                .setContentText("点一下接听")
+                .setColor(Ui.ACCENT)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setPriority(Notification.PRIORITY_MAX)
+                .setDefaults(Notification.DEFAULT_ALL);
+        // 全屏意图：锁屏/熄屏时直接把通话界面顶上来（系统可能拒绝，那就退回横幅）
+        try {
+            b.setFullScreenIntent(pi, true);
+        } catch (Exception ignored) {
+        }
+        try {
+            nm.notify(ID_CALL, b.build());
+        } catch (Exception ignored) {
+        }
+    }
+
+    static void cancelCall(Context c) {
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(ID_CALL);
+        } catch (Exception ignored) {
         }
     }
 

@@ -79,6 +79,26 @@ public final class ImApi {
         return Http.delete(IM_BASE + path, token);
     }
 
+    // ---------- 通话 ----------
+
+    /** ICE 服务器：默认只下发 STUN，relay=true 时才去后端要 TURN 凭据（打洞失败后的兜底）。 */
+    public Map<String, Object> ice(boolean relay) throws Exception {
+        Http.Resp r = get("/api/ice" + (relay ? "?relay=1" : ""));
+        if (!r.ok()) throw new IllegalStateException("取 ICE 失败：" + r);
+        return r.json();
+    }
+
+    /** 通话信令：type ∈ invite/accept/reject/cancel/end/desc/ice，服务端只转发不落库。 */
+    public void callSignal(String to, String call, String type, Map<String, Object> extra) throws Exception {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("to", to);
+        b.put("call", call);
+        b.put("type", type);
+        if (extra != null) b.putAll(extra);
+        Http.Resp r = post("/api/call/signal", Json.write(b));
+        if (!r.ok()) throw new IllegalStateException("信令失败：" + r);
+    }
+
     // ---------- 账号 ----------
 
     public Map<String, Object> me() throws Exception {

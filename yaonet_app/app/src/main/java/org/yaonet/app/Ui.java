@@ -495,6 +495,7 @@ final class Ui {
     static final int IC_USER = 7, IC_PHONE = 8, IC_KEY = 9, IC_SAVE = 10, IC_REFRESH = 11;
     static final int IC_QR = 12, IC_CLOUD = 13, IC_SEND = 14, IC_DOWN = 15, IC_CHECK = 16;
     static final int IC_MIC = 17, IC_STOP = 18, IC_TRASH = 19, IC_SPIN = 20, IC_MORE = 21;
+    static final int IC_CALL = 22, IC_VIDEO = 23;
 
     private static final int[] IC_RES = {
             0,
@@ -503,7 +504,7 @@ final class Ui {
             R.drawable.ic_key, R.drawable.ic_save, R.drawable.ic_refresh, R.drawable.ic_qr,
             R.drawable.ic_cloud, R.drawable.ic_send, R.drawable.ic_down, R.drawable.ic_check,
             R.drawable.ic_mic, R.drawable.ic_stop, R.drawable.ic_trash, R.drawable.ic_spin,
-            R.drawable.ic_more,
+            R.drawable.ic_more, R.drawable.ic_call, R.drawable.ic_video,
     };
 
     /** 线性图标：直接渲染 drawable，颜色用 tint 盖掉，形状和粗细都跟网页一致。 */

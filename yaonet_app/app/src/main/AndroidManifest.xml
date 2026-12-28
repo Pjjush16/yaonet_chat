@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 语音输入：本地录音 + 本地 whisper 转写，音频不出设备 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 视频通话 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 来电在锁屏上直接顶出接听界面（系统可能不给，那就退回横幅通知） -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- 新消息的系统通知（Android 13 起要用户授权） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 后台连接就是个前台服务：没有它，进程一被回收就收不到消息 -->
@@ -32,6 +36,8 @@
             <data android:scheme="https" />
         </intent>
     </queries>
+
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:name="org.yaonet.app.YaonetApp"
@@ -90,5 +96,15 @@
             android:name="org.yaonet.app.MsgService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 通话界面：1:1 语音/视频，libwebrtc 点对点 -->
+        <activity
+            android:name="org.yaonet.app.CallActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>
