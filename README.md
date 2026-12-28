@@ -60,7 +60,9 @@ cd yaonet_im/worker
 ./deploy.sh                       # 内部就是 wrangler deploy --config wrangler.toml
 ```
 
-需要 `CLOUDFLARE_API_TOKEN`（Workers Scripts:Edit + D1:Edit）和 `CLOUDFLARE_ACCOUNT_ID`。
+需要 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。
+
+令牌按最小权限给：**Workers Scripts:Edit + D1:Read** 就够部署了——部署只把 `wrangler.toml` 里的绑定写进脚本元数据，不往库里写任何东西，不需要 `D1:Edit`（那是给 `wrangler d1 execute` / migrations 用的，建表和迁移请在本地手工跑）。如果 wrangler 报「绑定无权限」，再补一条 `D1:Edit` 即可。
 
 ### 4. 下载区（`/dl`）
 
