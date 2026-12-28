@@ -25,13 +25,27 @@ final class PushPreview {
      * 任何一步失败都退回「新消息 / 发来一条消息」，不抛异常 —— 通知不该因为
      * 拉不到内容就不出现。
      */
-    static String[] resolve(ImApi api, Session session, String convId, long seq) {
+    static String[] resolve(ImApi api, Session session, String convId, long seq, String senderId) {
         String title = "新消息";
         String body = "发来一条消息";
         if (api == null || session == null || convId == null || convId.isEmpty()) {
             return new String[]{title, body};
         }
         try {
+            // 群聊：标题给群名、正文给「发送者：内容」，这样通知栏一眼能分清是哪个群、谁在说
+            String convTitle = "";
+            boolean group = false;
+            try {
+                for (Object o : api.conversations()) {
+                    Map<String, Object> c = ImApi.asMap(o);
+                    if (!convId.equals(Json.str(c.get("id"), ""))) continue;
+                    convTitle = Json.str(c.get("title"), "");
+                    group = "group".equals(Json.str(c.get("kind"), ""));
+                    break;
+                }
+            } catch (Exception ignored) {
+            }
+            String senderName = "";
             List<Object> members = api.members(convId);
             if (members != null && members.size() == 2) {
                 for (Object o : members) {
@@ -44,7 +58,18 @@ final class PushPreview {
                     break;
                 }
             } else if (members != null && members.size() > 2) {
-                title = "群聊";
+                title = convTitle.isEmpty() ? "群聊" : convTitle;
+            }
+            if (group && senderId != null && !senderId.isEmpty() && members != null) {
+                for (Object o : members) {
+                    Map<String, Object> m = ImApi.asMap(o);
+                    String uid = Json.str(m.get("id"), Json.str(m.get("user_id"), ""));
+                    if (!senderId.equals(uid)) continue;
+                    String nick = Json.str(m.get("nickname"), "");
+                    String un = Json.str(m.get("username"), "");
+                    senderName = !nick.isEmpty() ? nick : un;
+                    break;
+                }
             }
             if (seq > 0) {
                 List<Object> msgs = api.messages(convId, seq - 1);
@@ -71,6 +96,7 @@ final class PushPreview {
             }
         } catch (Exception ignored) {
         }
+        if (!senderName.isEmpty() && !"新消息".equals(title)) body = senderName + "：" + body;
         return new String[]{title, body};
     }
 }

@@ -32,8 +32,19 @@ final class Notifier {
     /** 来电那条是独立的一条，不能和常驻通知抢同一个 id。 */
     static final int ID_CALL = 1002;
 
-    /** 唯一的那条通知。服务用它做 startForeground，消息也更新它。 */
+    /** 前台服务那条（「当前没有新消息」）。只给它自己用。 */
     static final int ID = 1001;
+    /** 消息通知的号段：每个会话一个独立 id，不然会互相顶掉、还顶掉前台服务那条。 */
+    static final int ID_MSG_BASE = 2000;
+    /** 不属于任何会话的临时通知（群邀请等）。 */
+    static final int ID_MISC = 1990;
+    /** 新设备请求密钥。以前它也占 1001，会把消息和前台通知一起顶掉。 */
+    static final int ID_PAIR = 1991;
+
+    private static int convId(String convId) {
+        if (convId == null || convId.isEmpty()) return ID_MISC;
+        return ID_MSG_BASE + (Math.abs(convId.hashCode()) % 1000);
+    }
 
     private static final int SMALL_ICON = R.drawable.ic_chat;
 
@@ -122,7 +133,7 @@ final class Notifier {
     }
 
     static Notification idleNotification(Context c) {
-        return build(c, CH_BG, "YAONET", "当前没有新消息", null, false);
+        return build(c, CH_BG, "YAONET", "当前没有新消息", null, false, true);
     }
 
     /** 空闲态：没消息，或者用户已经进会话看了。 */
@@ -136,7 +147,7 @@ final class Notifier {
         }
     }
 
-    /** 有消息：把那条常驻通知的文案换掉。 */
+    /** 有消息：一个会话一条独立通知（微信也是这么分的）。 */
     static void message(Context c, String convId, String title, String body) {
         // 聊天信息页里给这个会话开了「消息免打扰」就不弹，消息本身照常收发
         String mv = LocalStore.get(c).getKv("mute:" + convId);
@@ -145,7 +156,18 @@ final class Notifier {
         if (nm == null) return;
         ensureChannels(c);
         try {
-            nm.notify(ID, build(c, CH_MSG, title, body, convId, true));
+            // 同一个会话连发几条：同 id 更新同一条（文案换成最新那条），但每次都重新响
+            nm.notify(convId(convId), build(c, CH_MSG, title, body, convId, true, false));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 进了这个会话：它那条通知就该消失（微信划开就清了）。 */
+    static void clearConv(Context c, String convId) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        try {
+            nm.cancel(convId(convId));
         } catch (Exception ignored) {
         }
     }
@@ -182,7 +204,7 @@ final class Notifier {
             b.setDefaults(Notification.DEFAULT_ALL);
         }
         try {
-            nm.notify(ID, b.build());
+            nm.notify(ID_PAIR, b.build());
         } catch (Exception ignored) {
         }
     }
@@ -198,7 +220,7 @@ final class Notifier {
     }
 
     private static Notification build(Context c, String channel, String title, String text,
-                                      String convId, boolean alert) {
+                                      String convId, boolean alert, boolean ongoing) {
         boolean toChat = convId != null && !convId.isEmpty();
         Intent i = toChat ? new Intent(c, ChatActivity.class) : new Intent(c, MainActivity.class);
         if (toChat) {
@@ -223,9 +245,9 @@ final class Notifier {
                 .setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text))
                 .setColor(Ui.ACCENT)
                 .setContentIntent(pi)
-                // 常驻：它是前台服务的凭证，划掉服务就失去了合法性外衣
-                .setOngoing(true)
-                .setAutoCancel(false)
+                // 前台服务那条必须常驻（它是服务合法性的凭证）；消息通知要能被划掉
+                .setOngoing(ongoing)
+                .setAutoCancel(!ongoing)
                 .setOnlyAlertOnce(!alert);
         if (!alert) {
             b.setPriority(Notification.PRIORITY_LOW);
@@ -238,9 +260,14 @@ final class Notifier {
             }
         } else {
             b.setPriority(Notification.PRIORITY_HIGH);
+            // 高优先级频道本身有声，但部分 ROM 只在显式给了 defaults 才震动/亮屏
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 b.setDefaults(Notification.DEFAULT_ALL);
+            } else {
+                b.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
             }
+            b.setCategory(Notification.CATEGORY_MESSAGE);
+            b.setGroup("yaonet-msg");
         }
         return b.build();
     }

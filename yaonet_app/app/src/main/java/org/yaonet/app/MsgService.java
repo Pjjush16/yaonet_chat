@@ -336,7 +336,7 @@ public class MsgService extends Service {
                 final String[] pz = {"新消息", "发来一条消息"};
                 try {
                     ensureApi();
-                    String[] p = PushPreview.resolve(api, session, convId, seq);
+                    String[] p = PushPreview.resolve(api, session, convId, seq, senderId);
                     pz[0] = p[0];
                     pz[1] = p[1];
                 } catch (Exception ignored) {
