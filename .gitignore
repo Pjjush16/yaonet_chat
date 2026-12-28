@@ -9,3 +9,11 @@ local.properties
 *.apk
 *.jks
 *.keystore
+
+# 下载区（/dl）是发布产物：由 tools/publish_dl.sh 在部署前重建，
+# 只保留最新版，不进仓库、也不在本地留历史包
+yaonet_im/web/dl/
+
+# wrangler 本地缓存（含账号 id 与邮箱，不能入库）
+.wrangler/
+node_modules/

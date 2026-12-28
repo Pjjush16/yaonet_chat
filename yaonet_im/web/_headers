@@ -1,0 +1,3 @@
+# latest.json 一变就必须立刻生效，不能让边缘缓存把旧版本顶回来
+/dl/latest.json
+  Cache-Control: no-store

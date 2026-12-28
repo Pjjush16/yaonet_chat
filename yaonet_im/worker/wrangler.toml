@@ -1,0 +1,58 @@
+name = "im"                      # 内部 worker 名保持 im，对外域名是 chat
+main = "index.js"
+compatibility_date = "2026-11-21"
+
+# 只暴露在自有域名
+workers_dev = false
+routes = [
+  { pattern = "chat.yaonet.de5.net", custom_domain = true }
+]
+
+[observability]
+enabled = true
+
+# 静态页面由同一个 Worker 一起提供
+[assets]
+directory = "../web"
+binding = "ASSETS"
+# 未命中就真 404，别兜底成 index.html 200：否则 /dl/xxx.APK 拼错会下到一个 HTML 当安装包
+not_found_handling = "none"
+# 接口和 WebSocket 必须先经过 Worker，其余静态资源由资源层直接返回（不吃 Worker 配额）
+run_worker_first = ["/api/*", "/ws/*", "/oauth/app", "/.well-known/assetlinks.json", "/models/whisper-tiny/onnx/decoder_model_merged_int8.onnx", "/models/paraformer/model.int8.onnx"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "yaonet_im"
+database_id = "930dc8c6-e653-4f34-a74e-02425efec61f"
+
+# 每个会话一个 DO：序号分配 + WebSocket 扇出
+[[durable_objects.bindings]]
+name = "CONV"
+class_name = "Conversation"
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "UserHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Conversation"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["UserHub"]
+
+[vars]
+ONE_BASE = "https://one.yaonet.de5.net"
+PUBLIC_ORIGIN = "https://chat.yaonet.de5.net"
+# 明文变量（不是机密，写进仓库没问题）。必须在 toml 里声明：
+# wrangler 部署时按 toml 重建绑定，只在面板里手加的明文变量会被清掉。
+ONE_CLIENT_ID = "app_cb1a732632af29ef"
+# 原生客户端（安卓 / 桌面）用 Authorization: Bearer <ONE access_token> 调 /api/* 和 /ws/*，
+# 令牌由 IM 拿去问 ONE 的 /oauth/userinfo 校验（过期、撤销、停用都会当场失效）。
+# 不需要在这里登记 aud：身份即 ONE 的用户，撤销依然是全局生效的。
+
+# 机密：全部用 wrangler secret put 写入（重新 deploy 不会覆盖）
+#   ONE_CLIENT_SECRET  —— 同上给出的 client_secret
+#   SESSION_SECRET     —— 给会话 cookie 签名，随便一串 32 字节以上随机值
+# 没有前两个，登录会明确报「ONE_CLIENT_ID 未配置」，不会静默失败。

@@ -1,0 +1,4293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#f7f6f3">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>YAONET · 聊天</title>
+<link rel="stylesheet" href="https://yaonet.de5.net/fonts/manrope/manrope.css">
+<!-- YAONET 全站公共顶栏（统一维护在根域名 /assets/） -->
+<link rel="stylesheet" href="https://yaonet.de5.net/assets/yaonet-ui.css">
+<link rel="icon" href="./favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="./icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="manifest" href="./manifest.webmanifest">
+<style>
+  :root{
+    --bg:#f7f6f3; --panel:#fffefc; --ink:#1a1a1a; --muted:#8a8781;
+    --accent:#2d5a4a; --accent-soft:#e6efe9; --line:rgba(0,0,0,.07);
+    --bubble-me:#2d5a4a; --bubble-me-ink:#f4f8f5; --bubble-you:#fff;
+    --font:'Manrope',system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);
+    font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;overscroll-behavior:none;
+  }
+  button{font-family:inherit;font-size:inherit;cursor:pointer;border:0;background:none;color:inherit}
+  input,textarea{font-family:inherit;font-size:inherit}
+
+  #app{height:100dvh;display:flex;overflow:hidden}
+  .list-pane{width:100%;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--line);min-width:0}
+  .chat-pane{flex:1;display:none;flex-direction:column;min-width:0;background:var(--bg);position:relative}
+  @media (min-width:900px){
+    .list-pane{width:340px;flex:0 0 340px}
+    .chat-pane{display:flex}
+    body.no-conv .chat-pane{display:flex}
+  }
+  body.chat-open .chat-pane{display:flex;position:fixed;inset:0;z-index:40}
+  @media (min-width:900px){
+    body.chat-open .chat-pane{position:relative;inset:auto}
+    body.chat-open #btnBack{display:none !important}
+  }
+
+  /* 顶栏直接用 yaonet-ui.css 的「沉浸式」变体（它本来就是给全屏应用准备的）：
+     body 上加 .yn-immersive，骨架/高度/通栏/间距全由公共文件决定，
+     这里只映射站点变量，不再抄布局，也不用 header-inner 的 1120 容器。 */
+  .site-header{
+    /* 公共文件里标准版式给顶栏留了 z-index:1000，沉浸式变体并没有重置它。
+       我们的顶栏只在左侧栏内部，不该盖住手机上全屏的聊天层（z-index:40），
+       这里按它文档的约定，只覆盖变量。 */
+    --yn-header-z:1;
+    --yn-immersive-height:68px;
+    --yn-immersive-gutter:18px;
+    --yn-immersive-bg:color-mix(in srgb,var(--panel) 94%,transparent);
+    --yn-brand-size:1.3rem; --yn-brand-tracking:-.035em;
+    flex:0 0 auto; padding-top:env(safe-area-inset-top);
+    font-family:var(--font);
+    /* 沉浸式变体本身没有下边框，用内阴影补一条，避免自己再写 border 覆盖它 */
+    box-shadow:inset 0 -1px 0 var(--line);
+  }
+  .site-brand{display:flex;align-items:baseline}
+  .site-brand .sub{font-style:normal;font-size:.55em;font-weight:700;letter-spacing:.16em;
+    color:var(--muted);margin-left:8px;vertical-align:.16em;text-transform:uppercase}
+  .spacer{flex:1}
+  .icon-btn{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);transition:transform .12s ease}
+  .icon-btn:active{transform:scale(.94)}
+  .avatar{width:38px;height:38px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(160deg,#e8eee9,#d7e4dc);color:var(--accent);font-weight:800;font-size:15px;flex:0 0 auto;overflow:hidden}
+
+  .conv-list{flex:1;overflow-y:auto;padding:8px 8px 24px}
+  a.conv{color:inherit;text-decoration:none;-webkit-tap-highlight-color:transparent;
+    transition:background .16s cubic-bezier(.4,0,.2,1),transform .12s cubic-bezier(.4,0,.2,1)}
+  a.conv:active{transform:scale(.988);background:var(--accent-soft)}
+  a.dock-btn{text-decoration:none;-webkit-tap-highlight-color:transparent}
+  a.icon-btn{text-decoration:none;color:inherit}
+  .conv{display:flex;gap:12px;align-items:center;padding:11px 10px;border-radius:14px;transition:background .15s ease;cursor:pointer}
+  .conv:hover{background:#f1f0ec}
+  .conv.active{background:var(--accent-soft)}
+  /* 置顶的会话底色比别的深一档：面板是最浅的白，置顶压到接近页面底色再深一点 */
+  .conv.pinned{background:color-mix(in srgb,var(--panel) 72%,#dcdcd4)}
+  .conv.pinned:hover{background:color-mix(in srgb,var(--panel) 62%,#d6d6ce)}
+  .conv.pinned.active{background:var(--accent-soft)}
+  .conv-mute{flex:none;color:var(--muted);opacity:.75;margin-right:1px;display:grid;place-items:center}
+  .conv-main{min-width:0;flex:1}
+  .conv-title{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .conv-sub{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .conv-meta{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:0 0 auto}
+  .conv-time{font-size:11px;color:var(--muted)}
+  .badge{background:var(--accent);color:#fff;font-size:11px;font-weight:700;border-radius:9px;padding:1px 6px;min-width:18px;text-align:center}
+  .badge.dot{min-width:0;width:9px;height:9px;padding:0;border-radius:50%}
+  /* 在线小绿点：Telegram 靠它让列表「活」起来 */
+  .avatar-wrap{position:relative;flex:0 0 auto;display:grid}
+  .presence{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#31c46a;border:2px solid var(--panel);box-sizing:content-box}
+  .chat-sub .ondot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#31c46a;margin-right:5px;vertical-align:1px}
+  .chat-sub .offdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#c9c6c0;margin-right:5px;vertical-align:1px}
+  .empty{padding:48px 24px;text-align:center;color:var(--muted);font-size:14px;line-height:1.7}
+
+  .chat-header{--yn-header-padding:14px;--yn-header-bg:color-mix(in srgb,var(--panel) 82%,transparent)}
+  .chat-title{font-weight:800;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chat-sub{font-size:12px;color:var(--muted);height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .msgs{flex:1;overflow-y:auto;padding:16px 14px 8px;display:flex;flex-direction:column;gap:8px}
+  /* 点按波纹：扩散 700ms，和 tweb 的 --ripple-duration 一致 */
+  .rip{position:absolute;border-radius:50%;background:currentColor;opacity:.16;pointer-events:none;
+    transform:scale(0);animation:ripOut .7s cubic-bezier(.4,0,.2,1) forwards}
+  @keyframes ripOut{to{transform:scale(1);opacity:0}}
+  /* 勾：单勾常显，双勾的第二条用描边画出来 */
+  .ticks{display:inline-flex;align-items:center;width:18px;height:10px;overflow:visible;vertical-align:-1px}
+  .ticks svg{width:18px;height:10.4px;overflow:visible;display:block}
+  .ticks path{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .ticks .t2{stroke-dasharray:16;stroke-dashoffset:16;transition:stroke-dashoffset .26s cubic-bezier(.4,0,.2,1)}
+  .ticks.read .t2{stroke-dashoffset:0}
+  .ticks.sending{width:11px;height:11px;opacity:.72}
+  .ticks.sending svg{width:11px;height:11px}
+  /* 状态切换（时钟→勾、单勾→双勾）只做淡入放大，不重播气泡入场 */
+  .ticks.pop{animation:tickPop .18s cubic-bezier(.4,0,.2,1)}
+  @keyframes tickPop{from{opacity:0;transform:scale(.62)}to{opacity:1;transform:none}}
+  /* 发送键：没字是话筒，有字变纸飞机（旋转 + 缩放过渡，不硬切图标） */
+  .send{position:relative}
+  .send svg{position:absolute;transform-origin:50% 50%;transform-box:view-box;
+    transition:transform .22s cubic-bezier(.4,0,.2,1),opacity .16s linear}
+  .send .ic-mic{opacity:.85;transform:none}
+  .send .ic-arrow,.send .ic-stop,.send .ic-spin{opacity:0;transform:scale(.5)}
+  .send.has-text .ic-mic{opacity:0;transform:scale(.5)}
+  .send.has-text .ic-arrow{opacity:1;transform:none}
+  .send.rec{background:#c0453c}
+  .send.rec::after{content:'';position:absolute;inset:0;border-radius:inherit;border:2px solid #c0453c;animation:recPulse 1.4s ease-out infinite}
+  @keyframes recPulse{0%{opacity:.85;transform:scale(1)}100%{opacity:0;transform:scale(1.32)}}
+  .send.rec .ic-mic,.send.rec .ic-arrow{opacity:0}
+  .send.rec .ic-stop{opacity:1;transform:none}
+  .send.busy .ic-mic,.send.busy .ic-arrow,.send.busy .ic-stop{opacity:0}
+  /*
+   * 识别中的转圈，以前是「放大」不是「旋转」，两个原因叠在一起：
+   *   1) @keyframes 只写了 to，from 缺省会取元素当前的 computed transform，
+   *      而 .ic-spin 初始是 scale(.5) —— 于是插值起点是 0.5 倍、终点是 1 倍；
+   *   2) rotate(360deg) 的矩阵等于单位矩阵，跟 scale(.5) 一起做矩阵插值时，
+   *      旋转分量直接被吃掉，只剩下「从小放大到正常」。
+   * 现在 from/to 都写死纯 rotate，且明确把 scale 复位，才是真的在转。
+   */
+  .send.busy .ic-spin{opacity:1;transform:none;animation:spin .9s linear infinite}
+  @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+  /* 录音面板：红点闪烁 + 实时波形 + 0:00,0 计时（照 tweb 的 voice-recording-panel） */
+  /* 侧边槽：平时是通话入口，按住说话时「拧」成垃圾桶——同一个位置，两种用途 */
+  .composer{position:relative}
+  .side-wrap{position:relative;flex:0 0 auto}
+  .side-btn{position:relative;width:42px;height:42px;border-radius:15px;border:0;display:grid;place-items:center;
+    background:var(--accent-soft);color:var(--accent);transition:background .2s,color .2s,transform .12s}
+  .side-btn:active{transform:scale(.94)}
+  .side-btn svg{position:absolute;transition:transform .28s cubic-bezier(.4,0,.2,1),opacity .2s}
+  .side-btn .ic-call{opacity:1;transform:rotate(0deg) scale(1)}
+  .side-btn .ic-trash{opacity:0;transform:rotate(-75deg) scale(.7)}
+  .composer.recording .side-btn{background:#fbe9e7;color:#c0453c}
+  .composer.recording .side-btn .ic-call{opacity:0;transform:rotate(75deg) scale(.7)}
+  .composer.recording .side-btn .ic-trash{opacity:1;transform:rotate(0deg) scale(1)}
+  .call-pop{position:absolute;left:0;bottom:calc(100% + 10px);z-index:45;min-width:158px;padding:6px;
+    display:flex;flex-direction:column;gap:2px;background:var(--panel);border:1px solid var(--line);
+    border-radius:16px;box-shadow:0 14px 34px rgba(0,0,0,.16);animation:popIn .16s ease both}
+  @keyframes popIn{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:none}}
+  .call-pop button{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;
+    font-size:14px;font-weight:600;color:var(--ink);text-align:left}
+  .call-pop button:active{background:var(--accent-soft)}
+  .call-pop button svg{flex:0 0 auto;color:var(--accent)}
+  .rec-bar{display:none;align-items:center;gap:10px;flex:1;min-width:0;height:42px;padding:0 12px;
+    border-radius:999px;background:#fff;border:1px solid var(--line)}
+  .rec-dot{width:8px;height:8px;border-radius:50%;background:#e0483d;flex:0 0 auto;animation:recordBlink 1.4s infinite}
+  .rec-wave{flex:1;height:36px;min-width:0;display:block}
+  .rec-time{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;flex:0 0 auto}
+  @keyframes recordBlink{0%{opacity:1}50%{opacity:.2}100%{opacity:1}}
+  .composer.recording{background:transparent}
+  .composer.recording #input{display:none}
+  .composer.recording .rec-bar{display:flex}
+  .composer.recording .send{background:#c0453c}
+  .asr-tip{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:rgba(24,38,34,.92);color:#fff;
+    font-size:12.5px;padding:8px 14px;border-radius:999px;z-index:99;opacity:0;transition:opacity .2s;pointer-events:none;max-width:86vw;text-align:center}
+  .asr-tip.show{opacity:1}
+  /* 入场动画照 Telegram：transform + opacity 同一条标准曲线，300ms */
+  @keyframes bubbleIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+  @keyframes sheetIn{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:none}}
+  .msg{display:flex;gap:8px;max-width:82%;align-items:flex-end;transform-origin:0 100%;-webkit-touch-callout:none}
+  .msg.me{transform-origin:100% 100%}
+  .msg.anim{animation:bubbleIn .3s cubic-bezier(.4,0,.2,1) both}
+  /* 回到最新 */
+  .btn-down{position:absolute;right:18px;bottom:86px;width:40px;height:40px;border-radius:50%;
+    display:grid;place-items:center;background:var(--panel);color:var(--ink);
+    box-shadow:0 4px 14px rgba(0,0,0,.14);border:1px solid var(--line);
+    opacity:0;transform:translateY(8px) scale(.9);pointer-events:none;
+    transition:opacity .2s cubic-bezier(.4,0,.2,1),transform .2s cubic-bezier(.4,0,.2,1);z-index:6}
+  .btn-down.show{opacity:1;transform:none;pointer-events:auto}
+  .btn-down:active{transform:scale(.92)}
+  /* 长按/右键菜单：从触点放大出现 */
+  .msg-menu{position:fixed;z-index:90;min-width:132px;padding:6px;border-radius:14px;
+    background:color-mix(in srgb,var(--panel) 96%,transparent);backdrop-filter:blur(14px);
+    box-shadow:0 10px 30px rgba(0,0,0,.18);border:1px solid var(--line);
+    transform-origin:var(--ox,50%) var(--oy,50%);
+    animation:sheetIn .18s cubic-bezier(.4,0,.2,1) both}
+  .msg-menu button{display:flex;width:100%;align-items:center;gap:9px;padding:9px 12px;border-radius:10px;
+    font-size:14px;color:var(--ink);transition:background .15s}
+  .msg-menu button:active{background:var(--accent-soft)}
+  .msg-menu .mm-danger{color:#b4453c}
+  .msg.me{align-self:flex-end;flex-direction:row-reverse}
+  .bubble .meta{display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:11px;line-height:1;opacity:.62;margin-top:3px}
+  .ticks{font-size:11px;letter-spacing:-1.5px;font-weight:700}
+  .ticks.read{color:#a7e8c4}
+  .ticks.failed{font-size:12px;font-weight:800;color:#d05a4e}
+  .msg.failed .bubble{background:#fdeae7;border-color:#f3c9c3}
+  .msg.me .bubble .meta{color:#e9f4ee}
+  .chat-empty{flex:1;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted);font-size:13.5px;line-height:1.9}
+  .chat-empty .big{width:64px;height:64px;border-radius:22px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:26px;margin:0 auto 12px}
+  .bubble{padding:9px 13px;border-radius:16px;background:var(--bubble-you);box-shadow:0 1px 2px rgba(0,0,0,.05);overflow-wrap:anywhere;white-space:pre-wrap;border:1px solid rgba(0,0,0,.03)}
+  .msg.me .bubble{background:var(--bubble-me);color:var(--bubble-me-ink);border-color:transparent}
+  .msg.sys{align-self:center;max-width:100%}
+  .msg.sys .bubble{background:transparent;box-shadow:none;color:var(--muted);font-size:12.5px}
+  .stamp{font-size:10.5px;color:var(--muted);margin:0 4px 2px;white-space:nowrap}
+  .composer{flex:0 0 auto;display:flex;gap:8px;align-items:flex-end;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel) 92%,transparent)}
+  .composer textarea{flex:1;resize:none;border:1px solid var(--line);background:#fff;border-radius:18px;padding:10px 14px;max-height:120px;min-height:42px;line-height:1.45;outline:none}
+  .composer textarea:focus{border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+  .send{width:42px;height:42px;border-radius:15px;background:var(--accent);color:#fff;display:grid;place-items:center;flex:0 0 auto;transition:transform .12s ease,opacity .2s}
+  .send:active{transform:scale(.94)}
+  .send[disabled]{opacity:.4}
+  .send.has-text{background:var(--accent)}
+
+  .sheet{position:fixed;inset:0;z-index:40;display:none;align-items:flex-end;justify-content:center;background:rgba(20,20,20,.32);backdrop-filter:blur(2px)}
+  .sheet.open{display:flex}
+  .sheet-card{width:100%;max-width:480px;background:var(--panel);border-radius:22px 22px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));max-height:86dvh;overflow-y:auto;animation:sheet-up .24s cubic-bezier(.22,1,.36,1)}
+  @media (min-width:900px){.sheet{align-items:center}.sheet-card{border-radius:22px}}
+  @keyframes sheet-up{from{transform:translateY(18px);opacity:.6}to{transform:none;opacity:1}}
+  .sheet h3{margin:0 0 14px;font-size:17px;font-weight:800;letter-spacing:-.01em}
+  .sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .sheet-head h3{margin:0 0 14px}
+  .sheet-link{border:none;background:none;color:var(--accent);font-size:13.5px;font-weight:700;font-family:inherit;cursor:pointer;padding:3px 0;margin-top:2px}
+  .tabs{display:flex;gap:6px;background:#f1f0ec;padding:4px;border-radius:12px;margin-bottom:14px}
+  .tab{flex:1;padding:8px;border-radius:9px;font-size:14px;font-weight:600;color:var(--muted);text-align:center}
+  .tab.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .field{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:13px;background:#fff;outline:none;margin-bottom:10px}
+  .field:focus{border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+  .user-row{display:flex;align-items:center;gap:10px;padding:9px 8px;border-radius:12px;cursor:pointer}
+  .user-row:hover{background:#f4f3ef}
+  .user-row.on{background:var(--accent-soft)}
+  .user-row .name{font-weight:600}
+  .user-row .pick{margin-left:auto;font-size:12px;color:var(--accent);font-weight:700}
+  .primary{width:100%;padding:12px;border-radius:14px;background:var(--accent);color:#fff;font-weight:700;margin-top:4px}
+  .primary[disabled]{opacity:.45}
+  .hint{font-size:12px;color:var(--muted);margin-top:12px;line-height:1.65}
+  /* 网页版语音是「能用但不推荐」：下载中心里挂一个浅红小标签，别让它看着像推荐路径 */
+  .tag-no{font-size:11px;font-weight:800;letter-spacing:.02em;color:#a8563f;
+    background:#fbf1ee;border:1px solid #f2ddd6;border-radius:7px;padding:2px 7px}
+  .asr-note{font-size:13px;line-height:1.68;color:#4a473f}
+  .asr-note b{color:var(--ink)}
+  .asr-row{display:flex;gap:9px;align-items:flex-start;margin-top:11px;font-size:13px;line-height:1.62;color:#4a473f}
+  .asr-row i{flex:0 0 auto;width:19px;height:19px;border-radius:50%;background:var(--accent-soft);
+    color:var(--accent);font-style:normal;font-weight:800;font-size:11px;display:grid;place-items:center;margin-top:2px}
+  .login{display:grid;place-items:center;height:100dvh;padding:32px;text-align:center}
+  .login .logo{font-size:30px;font-weight:800;letter-spacing:-.03em;margin-bottom:10px}
+  .login .logo em{font-style:normal;color:var(--accent)}
+  .login p{color:var(--muted);max-width:330px;margin:0 0 22px;line-height:1.7}
+  .login .authnote{max-width:330px;margin:0 0 18px;padding:10px 14px;border-radius:12px;background:#fdf3e7;color:#8a5a20;font-size:13.5px;line-height:1.6;text-align:left}
+  .login .cta{padding:13px 26px;border-radius:16px;background:var(--accent);color:#fff;font-weight:700;display:inline-block;text-decoration:none}
+  .daysep,.unread-sep{display:flex;align-items:center;justify-content:center;gap:10px;margin:14px 0 10px;font-size:11.5px;color:var(--muted);letter-spacing:.02em}
+  .daysep::before,.daysep::after{content:'';height:1px;flex:1;background:var(--line)}
+  .daysep span{padding:3px 10px;border-radius:99px;background:color-mix(in srgb,var(--panel) 92%,transparent)}
+  .sysmsg{display:flex;justify-content:center;margin:5px 0}
+  .sysmsg span{font-size:11.5px;color:var(--muted);line-height:1.5;padding:3px 10px;border-radius:9px;background:color-mix(in srgb,var(--panel) 88%,transparent);max-width:80%;text-align:center}
+  /* 撤回：和系统消息同一档重量，但更淡，一眼看出「这里原来有条消息」 */
+  .revoked{display:flex;justify-content:center;margin:6px 0}
+  .revoked span{font-size:11.5px;color:var(--muted);line-height:1.5;padding:3px 10px;border-radius:9px;
+    background:color-mix(in srgb,var(--panel) 88%,transparent);max-width:80%;text-align:center;
+    text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 45%,transparent)}
+  .unread-sep{margin:16px 0 8px;color:var(--accent)}
+  .unread-sep::before,.unread-sep::after{content:'';height:1px;flex:1;background:color-mix(in srgb,var(--accent) 32%,transparent)}
+  .msg.grouped{margin-top:-4px}
+  .msg.grouped .bubble{border-top-left-radius:8px}
+  .msg.me.grouped .bubble{border-top-right-radius:8px;border-top-left-radius:18px}
+  .msg.bare .bubble{background:transparent;border:1px dashed var(--line);box-shadow:none;display:flex;align-items:baseline;gap:8px;padding:7px 12px}
+  .msg.bare .meta{position:static;margin:0;padding:0;color:var(--muted)}
+  .msg.bare .ticks{display:none}
+  .locked{font-size:12.5px;color:var(--muted)}
+  .qrbox{display:flex;justify-content:center;padding:14px;background:#fff;border-radius:16px}
+  .qrbox svg{width:230px;height:230px;display:block}
+  .pairlink{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted);word-break:break-all;
+    background:var(--accent-soft);border-radius:12px;padding:10px;margin-top:12px;max-height:74px;overflow:hidden}
+  .rkfield{position:relative}
+  .rkfield .field{padding-right:64px}
+  .rkview{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--accent);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;padding:6px 8px;border-radius:8px}
+  .rkview:hover{background:var(--accent-soft)}
+  .rkbar{height:4px;border-radius:999px;background:var(--line);overflow:hidden;margin-top:10px}
+  .rkbar i{display:block;height:100%;width:0;background:#c94f3d;transition:width .2s ease,background .2s ease}
+  .rkbar i.lv0,.rkbar i.lv1{background:#c94f3d}
+  .rkbar i.lv2{background:#c98a3d}
+  .rkbar i.lv3{background:#3d8f5c}
+  .rkbar i.lv4{background:#2d5a4a}
+  .rkcode{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;letter-spacing:.14em;
+    background:#f4f2ee;border:1px solid var(--line);border-radius:14px;padding:14px 10px;text-align:center;
+    word-break:break-all;line-height:1.9;color:var(--ink)}
+  .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,12px);
+    background:rgba(28,32,30,.94);color:#fff;font-size:13px;padding:9px 16px;border-radius:999px;z-index:60;
+    opacity:0;transition:.22s;pointer-events:none;max-width:88vw;text-align:center}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .waitdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#d69e2e;margin-right:6px;animation:pulse 1.2s infinite}
+  @keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+  .locknote{align-self:center;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted);
+    border:1px dashed var(--line);border-radius:999px;padding:5px 12px;margin:2px auto;max-width:78%;text-align:center}
+  .dock{flex:0 0 auto;display:flex;align-items:stretch;gap:4px;padding:7px 8px calc(7px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel) 94%,transparent);backdrop-filter:blur(14px)}
+  .dock-btn{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0 4px;border-radius:14px;color:#7d837f;font-size:11.5px;font-weight:600;letter-spacing:0;background:transparent;transition:color .16s ease,background .16s ease,transform .12s ease}
+  .dock-btn:active{transform:scale(.96)}
+  .dock-btn.active{color:var(--accent)}
+  .dock-btn.active .dock-ico{transform:translateY(-1px)}
+  .dock-btn.active span:last-child{font-weight:800}
+  .dock-ico{position:relative;display:grid;place-items:center;height:22px}
+  .dock-badge{position:absolute;top:-7px;left:13px;min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--accent);color:#fff;font-size:10.5px;line-height:17px;font-weight:800;text-align:center;box-shadow:0 0 0 2px var(--panel)}
+  .pane-search{padding:12px 16px 4px}
+  .pane-search .field{width:100%}
+  /* ---- 联系人：新的朋友 / 添加朋友 ---- */
+  .pane-search-add{display:flex;gap:8px;align-items:center}
+  .pane-search-add .field{margin-bottom:0;flex:1;min-width:0}
+  .pane-search-add .icon-btn{flex:none}
+  .fr-entry{display:flex;align-items:center;gap:12px;margin:2px 0 6px;padding:11px 16px;cursor:pointer;transition:background .15s}
+  .fr-entry:active{background:var(--accent-soft)}
+  .fr-ico{width:38px;height:38px;border-radius:13px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);flex:none}
+  .fr-txt{flex:1;font-weight:650;font-size:14.5px}
+  .fr-badge{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#e5484d;color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center;font-variant-numeric:tabular-nums}
+  .fr-list-sec{padding:14px 4px 6px;font-size:11.5px;font-weight:800;color:var(--muted);letter-spacing:.08em}
+  .fr-row{display:flex;align-items:center;gap:12px;padding:11px 4px;border-top:1px solid var(--line)}
+  .fr-row:first-of-type{border-top:none}
+  .fr-row .avatar{width:42px;height:42px;border-radius:13px;font-size:17px}
+  .fr-row-main{flex:1;min-width:0}
+  .fr-row-name{font-weight:650;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fr-row-sub{color:var(--muted);font-size:12.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fr-act{display:flex;gap:8px;flex:none}
+  .fr-btn{border:none;border-radius:10px;padding:7px 13px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
+  .fr-btn.ok{background:var(--accent);color:#fff}
+  .fr-btn.no{background:#f1f0ec;color:var(--ink)}
+  .fr-state{font-size:12.5px;color:var(--muted);flex:none}
+  .conv-more{flex:none;padding:4px 6px 4px 10px;color:var(--muted);font-size:18px;line-height:1;letter-spacing:1px;cursor:pointer}
+  .add-peer{display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--accent-soft);border-radius:16px;margin-bottom:16px}
+  .add-peer .avatar{width:44px;height:44px;border-radius:14px;font-size:18px}
+  .add-peer b{font-size:15px}
+  .tag-wrap{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+  .tag-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:10px;background:var(--accent-soft);color:var(--accent);font-size:13px;font-weight:650}
+  .tag-chip i{font-style:normal;opacity:.55;cursor:pointer;font-size:15px;line-height:1}
+  .add-quick{display:flex;flex-wrap:wrap;gap:8px;margin:-2px 0 12px}
+  .add-quick button{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:6px 11px;font-size:12.5px;cursor:pointer;font-family:inherit}
+  .add-quick button:active{background:var(--accent-soft)}
+  .me-card{padding:22px 16px 8px;display:flex;align-items:center;gap:14px}
+  .me-card .avatar{width:56px;height:56px;border-radius:18px;font-size:22px}
+  .me-name{font-size:17px;font-weight:750;letter-spacing:-.01em}
+  .me-id{font-size:12px;color:var(--muted);margin-top:3px}
+  .sec-code{display:grid;grid-template-columns:repeat(4,1fr);gap:10px 8px;padding:16px 12px;border-radius:14px;background:var(--accent-soft);color:var(--ink);user-select:all}
+  .sec-code span{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;letter-spacing:.06em;text-align:center;font-variant-numeric:tabular-nums}
+  .me-sec{padding:16px 16px 4px;font-size:11.5px;font-weight:800;color:var(--muted);letter-spacing:.08em}
+  .me-group{margin:8px 12px 0;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .me-group .me-row{border-top:1px solid var(--line);padding:13px 14px;font-size:14px;align-items:center;gap:10px;min-height:50px}
+  .me-group .me-row:first-child{border-top:none}
+  .me-label{display:flex;align-items:center;gap:11px;min-width:0;font-weight:600}
+  .me-ico{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:0 0 auto;color:var(--accent);background:var(--accent-soft)}
+  .me-ico svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .me-row span:last-child{color:var(--muted);font-size:12.5px;text-align:right;max-width:56%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .profile-card{margin:12px 12px 0;padding:16px 14px;display:flex;align-items:center;gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:20px;cursor:pointer;transition:transform .15s ease,box-shadow .15s ease}
+  .profile-card:active{transform:scale(.994)}
+  .profile-card:hover{box-shadow:0 6px 18px rgba(29,42,36,.07)}
+  .profile-card .avatar{width:58px;height:58px;border-radius:19px;font-size:23px}
+  .pf-name{font-size:18px;font-weight:800;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+  .pf-badge{font-size:10.5px;font-weight:800;color:var(--accent);background:var(--accent-soft);padding:2px 8px;border-radius:999px;letter-spacing:0}
+  .pf-sub{font-size:12px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pf-chev{margin-left:auto;color:var(--muted);font-size:19px;padding-left:6px}
+  .avatar img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
+  .pf-edit{display:flex;flex-direction:column;align-items:center;gap:0;padding-top:2px}
+  .pf-av-wrap{position:relative;margin-bottom:6px}
+  .pf-av{width:96px;height:96px;border-radius:30px;font-size:38px;box-shadow:0 8px 22px rgba(29,42,36,.12)}
+  .pf-cam{position:absolute;right:-4px;bottom:-4px;width:32px;height:32px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;border:3px solid var(--panel);box-shadow:0 3px 10px rgba(29,42,36,.2)}
+  .pf-cam svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .pf-tip{font-size:11.5px;color:var(--muted);margin:2px 0 16px;text-align:center}
+  .pf-label{width:100%;font-size:11.5px;font-weight:800;color:var(--muted);letter-spacing:.07em;margin:10px 0 6px}
+  .pf-count{width:100%;text-align:right;font-size:11px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+  .pf-edit textarea.field{resize:none;line-height:1.55;min-height:64px;font-family:inherit}
+  .pf-cancel{width:100%;background:transparent;color:var(--muted);font-size:13.5px;font-weight:700;padding:12px 0 0}
+  .pf-rownote{width:100%;font-size:12px;color:var(--muted);margin-top:8px;line-height:1.6}
+  .kick{background:transparent;color:#b4442f;font-size:12.5px;font-weight:700;padding:2px 0 0 8px;margin-left:2px}
+  .rk-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;letter-spacing:.06em;word-break:break-all;line-height:1.8;padding:14px 14px;border-radius:14px;background:var(--accent-soft);color:var(--accent);user-select:all;text-align:center;font-weight:700}
+  .me-row.clickable{cursor:pointer}
+  .me-row.clickable:hover{background:color-mix(in srgb,var(--accent) 5%,transparent)}
+  .me-row{display:flex;justify-content:space-between;gap:12px;padding:13px 16px;border-top:1px solid var(--line);font-size:13.5px}
+  .me-row .gm-who{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+  .me-row .gm-who .avatar{width:34px;height:34px;border-radius:11px;font-size:13px}
+  .me-row .gm-name{display:flex;flex-direction:column;min-width:0;font-size:14px;font-weight:700;color:var(--ink)}
+  .me-row .gm-name em{font-style:normal;font-size:11.5px;font-weight:600;color:var(--muted);margin-top:2px}
+  .me-row span:last-child{color:var(--muted);text-align:right;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chat-placeholder{flex:1;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--muted);text-align:center;padding:40px}
+  body.no-conv .chat-placeholder{display:flex}
+  body.no-conv #chatAvatar,body.no-conv #chatSub{display:none}
+  .ph-lock{width:54px;height:54px;border-radius:18px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)}
+  .ph-t{font-size:15px;font-weight:700;color:var(--ink)}
+  .ph-s{font-size:12.5px}
+  .typing{font-size:12.5px;color:var(--muted);padding:0 16px;height:18px}
+  .lock{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;background:transparent;padding:4px 6px;border-radius:8px}
+  .lock:active{background:var(--accent-soft)}
+  [hidden]{display:none !important}
+
+  /* ---------- 通话 ---------- */
+  .call-layer{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;
+    background:radial-gradient(120% 80% at 50% 0%,#2c3a34 0%,#1b2320 55%,#141a18 100%);
+    color:#f4f7f5;padding:calc(18px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom));
+    animation:callIn .22s ease both}
+  @keyframes callIn{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
+  .call-layer.video{background:#0e1211}
+  .call-top{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;flex:none}
+  .call-name{font-size:20px;font-weight:800;letter-spacing:-.01em;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .call-state{font-size:13px;color:#a7b6b0;font-variant-numeric:tabular-nums}
+  .call-stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:0;margin:14px 0}
+  .call-avatar{width:112px;height:112px;border-radius:38px;display:grid;place-items:center;font-size:38px;font-weight:800;
+    color:#fff;box-shadow:0 0 0 0 rgba(122,191,168,.5);animation:callPulse 2s ease-out infinite}
+  @keyframes callPulse{0%{box-shadow:0 0 0 0 rgba(122,191,168,.45)}70%{box-shadow:0 0 0 22px rgba(122,191,168,0)}100%{box-shadow:0 0 0 0 rgba(122,191,168,0)}}
+  .call-layer.active .call-avatar{animation:none}
+  .call-layer.video .call-avatar{display:none}
+  .call-remote{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:18px;background:#0b0f0e}
+  .call-layer:not(.video) .call-remote{display:none}
+  .call-local{position:absolute;right:10px;top:10px;width:104px;height:140px;object-fit:cover;border-radius:14px;
+    background:#0b0f0e;border:1px solid rgba(255,255,255,.14);transform:scaleX(-1);z-index:2;cursor:pointer}
+  .call-layer:not(.video) .call-local{display:none}
+  .call-remote{cursor:pointer}
+  .call-stage.swap .call-local{left:0;top:0;right:0;bottom:0;width:100%;height:100%;border-radius:18px;border:none;z-index:1}
+  .call-stage.swap .call-remote{left:auto;bottom:auto;right:10px;top:10px;width:104px;height:140px;border-radius:14px;z-index:2}
+  .call-actions{flex:none;display:flex;align-items:center;justify-content:center;gap:18px;padding-bottom:4px}
+  .call-btn{width:58px;height:58px;border-radius:20px;border:none;display:grid;place-items:center;cursor:pointer;
+    background:rgba(255,255,255,.1);color:#fff;transition:transform .12s ease,background .18s ease}
+  .call-btn:active{transform:scale(.94)}
+  .call-btn svg{width:24px;height:24px}
+  .call-btn.hang{background:#c8452f}
+  .call-btn.answer{background:#2f7d5c}
+  .call-btn.off{background:rgba(255,255,255,.06);color:#7c8b85}
+  .call-btn[hidden]{display:none !important}
+  .call-tip{flex:none;text-align:center;font-size:12.5px;color:#8fa09a;min-height:18px;padding-top:10px}
+  @media (min-width:900px){
+    .call-layer{padding:26px 32px;justify-content:center}
+    .call-stage{flex:none;width:min(1080px,100%);aspect-ratio:16/9;max-height:calc(100vh - 210px);
+      margin:18px auto;border-radius:22px;overflow:hidden;background:#0b0f0e;box-shadow:0 24px 70px rgba(0,0,0,.45)}
+    .call-remote{border-radius:0}
+    .call-local{width:186px;height:248px;right:16px;top:16px;border-radius:14px;
+      box-shadow:0 10px 26px rgba(0,0,0,.4)}
+    .call-stage.swap .call-local{border-radius:0;box-shadow:none}
+    .call-stage.swap .call-remote{width:186px;height:248px;right:16px;top:16px;border-radius:14px;
+      box-shadow:0 10px 26px rgba(0,0,0,.4)}
+    .call-name{font-size:22px}
+    .call-actions{padding-bottom:2px}
+    .call-btn{width:56px;height:56px;border-radius:50%}
+  }
+</style>
+</head>
+<body class="no-conv yn-immersive">
+<div id="app">
+  <section class="list-pane">
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="site-brand" href="https://yaonet.de5.net/">YAO<span>NET</span></a>
+        <div class="spacer"></div>
+        <button class="icon-btn" id="btnNew" title="新建会话">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="conv-list" id="convList"><div class="empty">正在加载…</div></div>
+
+    <div class="conv-list" id="contactPane" hidden>
+      <div class="pane-search pane-search-add">
+        <input class="field" id="contactQuery" placeholder="搜联系人" autocomplete="off">
+        <button class="icon-btn" id="btnAddFriend" title="添加朋友">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <div class="fr-entry" id="frEntry">
+        <span class="fr-ico">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M5 20a7 6.4 0 0 1 14 0"/></svg>
+        </span>
+        <span class="fr-txt">新的朋友</span>
+        <b class="fr-badge" id="frBadge" hidden>0</b>
+      </div>
+      <div id="contactResults"></div>
+    </div>
+
+    <div class="conv-list" id="mePane" hidden></div>
+
+    <nav class="dock" id="dock">
+      <a class="dock-btn active" data-tab="chat" href="#t=chat">
+        <span class="dock-ico">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.4c-4.6 0-8.3 3.2-8.3 7.1 0 1.9.9 3.6 2.4 4.9l-.7 3.4 3.6-1.7c.9.25 1.9.4 3 .4 4.6 0 8.3-3.2 8.3-7.1S16.6 4.4 12 4.4z"/></svg>
+          <b class="dock-badge" id="dockBadge" hidden>0</b>
+        </span>
+        <span>聊天</span>
+      </a>
+      <a class="dock-btn" data-tab="contacts" href="#t=contacts">
+        <span class="dock-ico">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.2" cy="7.8" r="3.5"/><path d="M2.6 20.2a6.6 5.4 0 0 1 13.2 0"/><path d="M16.4 4.7a3.5 3.5 0 0 1 0 6.3"/><path d="M17.6 14.6a6.6 5.4 0 0 1 4 5.6"/></svg>
+        </span>
+        <span>联系人</span>
+      </a>
+      <a class="dock-btn" data-tab="me" href="#t=me">
+        <span class="dock-ico">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7.8" r="3.7"/><path d="M4.2 20.4a7.8 6.2 0 0 1 15.6 0"/></svg>
+        </span>
+        <span>我</span>
+      </a>
+    </nav>
+  </section>
+
+  <section class="chat-pane">
+    <header class="site-header chat-header">
+      <div class="header-inner">
+      <a class="icon-btn" id="btnBack" href="#t=chat" style="display:none">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </a>
+      <div class="avatar" id="chatAvatar">·</div>
+      <div style="min-width:0">
+        <div class="chat-title" id="chatTitle">选择一个会话</div>
+        <div class="chat-sub" id="chatSub"></div>
+      </div>
+      <div class="spacer"></div>
+      <button class="lock" id="btnSec" title="查看安全码">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        E2EE
+      </button>
+      </div>
+    </header>
+    <div class="chat-placeholder" id="chatPlaceholder">
+      <div class="ph-lock">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="11" width="16" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      </div>
+      <div class="ph-t">选一个会话开始聊</div>
+      <div class="ph-s">消息端到端加密，服务器只存密文</div>
+    </div>
+    <div class="msgs" id="msgs"></div>
+    <button class="btn-down" id="btnDown" title="回到最新">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+    </button>
+    <div class="typing" id="typing"></div>
+    <div class="composer">
+      <div class="side-wrap">
+        <button class="side-btn" id="btnSide" title="通话" hidden>
+          <svg class="ic-call" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.2a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/></svg>
+          <svg class="ic-trash" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V5.4c0-.8.6-1.4 1.4-1.4h2.2c.8 0 1.4.6 1.4 1.4V7"/><path d="M6.5 7l.8 12.1c.05.8.72 1.4 1.5 1.4h6.4c.78 0 1.45-.6 1.5-1.4L17.5 7"/><path d="M10.2 11v5.6M13.8 11v5.6"/></svg>
+        </button>
+        <div class="call-pop" id="callPop" hidden>
+          <button data-m="audio">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.2a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/></svg>
+            语音通话
+          </button>
+          <button data-m="video">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10.5 22 7v10l-6-3.5"/></svg>
+            视频通话
+          </button>
+        </div>
+      </div>
+      <div class="rec-bar" id="recBar">
+        <span class="rec-dot"></span>
+        <canvas class="rec-wave" id="recWave"></canvas>
+        <span class="rec-time" id="recTime">0:00,0</span>
+      </div>
+      <textarea id="input" rows="1" placeholder="写点什么…" disabled></textarea>
+      <button class="send" id="btnSend" title="语音输入">
+        <svg class="ic-mic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="2.3" width="7" height="11.6" rx="3.5"/><path d="M5.9 11.4a6.1 6.1 0 0 0 12.2 0"/><path d="M12 18.2v3"/></svg>
+        <svg class="ic-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19.5V5.2"/><path d="M5.4 11.6 12 5l6.6 6.6"/></svg>
+        <svg class="ic-stop" width="16" height="16" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>
+        <svg class="ic-spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3a9 9 0 1 1-9 9"/></svg>
+      </button>
+    </div>
+  </section>
+</div>
+
+<div class="sheet" id="sheetAsrWeb">
+  <div class="sheet-card">
+    <h3>网页版语音，不建议长期用</h3>
+    <div class="asr-note">
+      在浏览器里跑识别，要现场下 <b>60 多 MB</b> 的模型收进 Cache。
+      清缓存、空间不足、开隐私模式，都会把它整份抹掉，下次还得重下。
+      而且它要求 <b>Chrome / Edge 100+</b>，老旧的系统 WebView 直接跑不起来。
+    </div>
+    <div class="asr-row"><i>1</i><span><b>模型只下一次</b>：安卓客户端把模型装进应用私有目录，
+      浏览器清不掉；语音在 CPU 上原生推理，不看 WebView 脸色。</span></div>
+    <div class="asr-row"><i>2</i><span><b>按住说话、松手就发</b>：说话前 320ms 以上按住话筒就是录音，
+      松手自动识别并发出；不想发就拖到左边垃圾桶上松手，这段直接丢掉。</span></div>
+    <div class="asr-row"><i>3</i><span><b>同一个账号</b>：用 YAONET One 登录，和网页版共用会话与密钥。</span></div>
+    <button class="primary" id="btnAsrGetApp" style="margin-top:16px">下载安卓客户端（推荐）</button>
+    <button class="primary" id="btnAsrStay"
+      style="background:#f4f2ee;color:var(--ink);margin-top:8px">这台设备上继续用网页版</button>
+    <div class="hint" style="margin-top:10px">选过一次就不再提示；想改可以清掉本站点数据重新来。</div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetNew">
+  <div class="sheet-card">
+    <h3>新建会话</h3>
+    <div class="tabs">
+      <div class="tab active" data-kind="dm">单聊</div>
+      <div class="tab" data-kind="group">群聊</div>
+    </div>
+    <input class="field" id="groupTitle" placeholder="群聊名称" hidden>
+    <input class="field" id="userQuery" placeholder="搜索用户名">
+    <div id="userResults"></div>
+    <button class="primary" id="btnCreate" disabled>创建</button>
+    <div class="hint">只能搜到登录过 IM 的账号。</div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetGroup">
+  <div class="sheet-card">
+    <div class="sheet-head"><h3 id="groupSheetTitle">群聊</h3><button class="sheet-link" id="groupRename" hidden>改名</button></div>
+    <div class="hint" id="groupEpoch" style="margin:0 0 10px"></div>
+    <div id="groupApproval" hidden></div>
+    <div id="groupInvites"></div>
+    <div class="me-sec">成员</div>
+    <div id="groupMembers"></div>
+    <div class="me-sec">添加成员</div>
+    <input class="field" id="groupAddQ" placeholder="搜名字，或留空看所有人" style="margin-bottom:6px">
+    <div id="groupAddList"></div>
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button class="sheet-link" id="groupLeave" style="flex:1;color:#b4442f">退出群聊</button>
+      <button class="sheet-link" id="groupDisband" style="flex:1;color:#b4442f" hidden>解散群聊</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetRename">
+  <div class="sheet-card">
+    <h3>修改群名</h3>
+    <input class="field" id="renameInput" placeholder="群名" maxlength="24">
+    <button class="btn-primary" id="btnRenameSave" style="margin-top:12px">保存</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetAdd">
+  <div class="sheet-card">
+    <div class="sheet-head"><h3>添加朋友</h3><button class="sheet-link" id="btnAddBack" hidden>换个人</button></div>
+    <div id="addSearchWrap">
+      <input class="field" id="addQuery" placeholder="输入用户名或昵称" autocomplete="off">
+      <div id="addResults"></div>
+      <div class="hint">只能搜到登录过 IM 的账号。</div>
+    </div>
+    <div id="addForm" hidden>
+      <div class="add-peer" id="addPeer"></div>
+      <div class="me-sec" style="padding:0 0 8px">打招呼内容</div>
+      <textarea class="field" id="addGreeting" rows="2" style="resize:none;line-height:1.55;font-family:inherit;min-height:72px"></textarea>
+      <div class="add-quick" id="addQuick"></div>
+      <div class="me-sec" style="padding:0 0 8px">备注</div>
+      <input class="field" id="addRemark" placeholder="只你自己看得到" maxlength="24">
+      <div class="me-sec" style="padding:0 0 8px">标签</div>
+      <div class="tag-wrap" id="addTags"></div>
+      <input class="field" id="addTagInput" placeholder="输入后回车添加，最多 5 个" maxlength="12">
+      <button class="primary" id="btnSendFriend">发送</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetFr">
+  <div class="sheet-card">
+    <h3>新的朋友</h3>
+    <div id="frList"><div class="empty">正在加载…</div></div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetEdit">
+  <div class="sheet-card">
+    <div class="sheet-head"><h3 id="editName">联系人</h3></div>
+    <div class="me-sec" style="padding:0 0 8px">备注</div>
+    <input class="field" id="editRemark" placeholder="只你自己看得到" maxlength="24">
+    <div class="me-sec" style="padding:0 0 8px">标签</div>
+    <div class="tag-wrap" id="editTags"></div>
+    <input class="field" id="editTagInput" placeholder="输入后回车添加，最多 5 个" maxlength="12">
+    <button class="primary" id="btnSaveFriend">保存</button>
+    <button class="primary" id="btnDelFriend" style="background:#fdeced;color:#c5292f;margin-top:8px">删除好友</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetPair">
+  <div class="sheet-card">
+    <h3>从旧设备接收</h3>
+    <p class="hint" style="margin:0 0 12px">在你原来的那台设备上打开 YAONET，会弹一条「新设备请求接收密钥」，点同意就把全部会话密钥发过来。包是用这台设备的公钥加密的，服务器全程只有密文。</p>
+    <div class="hint" id="pairState" style="padding:10px 0">正在发送请求…</div>
+    <button class="primary" id="btnPairRetry">重新发一次请求</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetPairAsk">
+  <div class="sheet-card">
+    <h3>新设备请求接收密钥</h3>
+    <p class="hint" id="pairAskText" style="margin:0 0 14px"></p>
+    <button class="primary" id="btnPairAgree">同意并发送</button>
+    <button class="primary" id="btnPairDeny" style="background:#fdeced;color:#c5292f;margin-top:8px">不是我操作的</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetSec">
+  <div class="sheet-card">
+    <h3>安全码</h3>
+    <p class="hint" style="margin:0 0 12px">和对方当面核对这串数字。两边完全一致，说明中间没有人替换过公钥。</p>
+    <div class="sec-code" id="secCode">…</div>
+    <div class="hint" id="secState"></div>
+    <button class="primary" id="btnSecMark" style="margin-top:14px">我核对过了</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetRk">
+  <div class="sheet-card">
+    <h3 id="sheetTitle">恢复密码</h3>
+    <div id="rkSheetBody"></div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetMe">
+  <div class="sheet-card">
+    <h3 id="meName">账号</h3>
+    <div class="hint" id="deviceInfo" style="margin:0 0 14px"></div>
+    <button class="primary" style="background:#f1f0ec;color:var(--ink)" id="btnLogout">退出登录</button>
+  </div>
+</div>
+
+<div class="call-layer" id="callLayer" hidden>
+  <div class="call-top">
+    <div class="call-name" id="callName">通话</div>
+    <div class="call-state" id="callState">正在呼叫…</div>
+  </div>
+  <div class="call-stage">
+    <div class="call-avatar" id="callAvatar">·</div>
+    <video class="call-remote" id="callRemote" autoplay playsinline title="点一下看自己大画面"></video>
+    <video class="call-local" id="callLocal" autoplay playsinline muted title="点一下看自己大画面"></video>
+  </div>
+  <div class="call-actions">
+    <button class="call-btn" id="callCam" title="摄像头" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10.5 22 7v10l-6-3.5"/></svg>
+    </button>
+    <button class="call-btn" id="callMute" title="静音" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+    </button>
+    <button class="call-btn answer" id="callAnswer" title="接听" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.2a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/></svg>
+    </button>
+    <button class="call-btn hang" id="callHang" title="挂断">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.2a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z" transform="rotate(135 12 12)"/></svg>
+    </button>
+  </div>
+  <div class="call-tip" id="callTip"></div>
+</div>
+
+<script src="/qrcode.min.js"></script>
+<script>
+'use strict';
+
+// ============ 基础 ============
+const $ = (s) => document.querySelector(s);
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const b64url = (buf) => b64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = (s) => unb64(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
+function toast(text) {
+  let el = document.querySelector('.toast');
+  if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.appendChild(el); }
+  el.textContent = text;
+  requestAnimationFrame(() => el.classList.add('show'));
+  clearTimeout(el.__t);
+  el.__t = setTimeout(() => el.classList.remove('show'), 3800);
+}
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const initial = (s) => (s || '?').trim().slice(0, 1).toUpperCase();
+const fmtTime = (ts) => {
+  const d = new Date(ts), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toTimeString().slice(0, 5);
+  return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.toTimeString().slice(0, 5);
+};
+
+const PALETTE = [
+  ['#5b8def', '#7f6bf0'], ['#e2703a', '#e9a13b'], ['#3aa76d', '#4cc38a'],
+  ['#c94f7c', '#e57a9d'], ['#4a7c9b', '#6fa8c7'], ['#7a5bd6', '#a07ef0'],
+  ['#c0703a', '#d98d55'], ['#3f8f8a', '#5fbcb6'],
+];
+// 头像配色由 id 哈希决定：同一个人在全站颜色恒定，列表和头部一致
+function colorOf(seed) {
+  let h = 0;
+  for (const ch of String(seed || '?')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+function avatarHtml(seed, label, av) {
+  if (av) return `<div class="avatar" style="background:#eef1ee"><img src="${escapeHtml(av)}" alt=""></div>`;
+  const [a, b] = colorOf(seed);
+  return `<div class="avatar" style="background:linear-gradient(160deg,${a},${b});color:#fff">${initial(label)}</div>`;
+}
+// 昵称只是显示名，账户名（username）永远是身份
+function displayName(u) {
+  if (!u) return '';
+  // 会话成员是平铺的 nickname（后端 join 出来），「我」是 ME.profile.nickname，两种都认
+  const n = (u.nickname || (u.profile && u.profile.nickname) || '').trim();
+  return n || u.username || '';
+}
+function peerOf(c) {
+  return (c.members || []).find((m) => m.id !== ME.id) || null;
+}
+function peerAvatarOf(c) {
+  const p = peerOf(c);
+  return p && p.avatar ? p.avatar : '';
+}
+// 列表里的时间：今天只给时刻，昨天给「昨天」，更早给月/日
+const fmtListTime = (ts) => {
+  if (!ts) return '';
+  const d = new Date(ts), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toTimeString().slice(0, 5);
+  const y = new Date(now.getTime() - 864e5);
+  if (d.toDateString() === y.toDateString()) return '昨天';
+  return (d.getMonth() + 1) + '/' + d.getDate();
+};
+
+let ME = null;
+let CONVS = [];
+let CUR = null;          // {id, kind, title, epoch, members:[{id,username}], lastSeq}
+let MSGS = [];           // 已解密：[{seq, mine, text, at, sender}]
+
+/*
+ * 临时气泡（本机刚发出、还没拿到服务器 seq）的 seq 是 -Date.now()，负数。
+ * 按 seq 排序会把它顶到历史最前面，于是取 prev 时拿到 null，
+ * 每条自己发的消息都被当成「当天第一条」，白白多插一个「今天」分隔。
+ * 排序一律走这里：pending 排到最后，多条 pending 之间按发送时间先后。
+ */
+function msgKey(x) { return x.pending ? 1e15 + x.at : x.seq; }
+function sortMsgs() { MSGS.sort((a, b) => msgKey(a) - msgKey(b)); }
+let WS = null;
+let WS_TRIES = 0;
+let typingTimer = null;
+let wsGuard = null;
+let ONLINE = new Set();     // 当前会话里在线的人
+
+async function api(path, opts = {}) {
+  const res = await fetch('/api' + path, { credentials: 'same-origin', headers: { 'content-type': 'application/json' }, ...opts });
+  if (res.status === 401) { showLogin(); throw new Error('未登录'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+// ============ IndexedDB ============
+let dbp = null;
+function db() {
+  if (!dbp) dbp = new Promise((resolve, reject) => {
+    const req = indexedDB.open('yaonet-im', 2);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
+      if (!d.objectStoreNames.contains('msgs')) d.createObjectStore('msgs', { keyPath: 'k' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbp;
+}
+async function kvGet(k) {
+  // 变量名不能叫 db：局部 const 会遮蔽同名函数，`const db = await db()` 直接抛 TDZ、
+  // 设备密钥生成就此中断（表现为登录后设备数为 0、消息全部解不开）。
+  const conn = await db();
+  return new Promise((r) => { const q = conn.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(undefined); });
+}
+async function kvAllKeys() {
+  const conn = await db();
+  return new Promise((r) => {
+    const out = [];
+    const q = conn.transaction('kv').objectStore('kv').openCursor();
+    q.onsuccess = () => { const c = q.result; if (c) { out.push(c.key); c.continue(); } else r(out); };
+    q.onerror = () => r(out);
+  });
+}
+async function kvSet(k, v) {
+  const conn = await db();
+  return new Promise((r) => { const q = conn.transaction('kv', 'readwrite').objectStore('kv').put(v, k); q.onsuccess = () => r(true); q.onerror = () => r(false); });
+}
+
+// ============ 本地消息缓存 ============
+// 只存服务器原样返回的密文，不存明文；密钥本来就在本机 IndexedDB 里，泄露面不变。
+// 作用：进会话先本地渲染（0 次 D1 读），再按本地最大 seq 增量拉，避免每次都全量 200 条。
+const MSG_KEEP = 800; // 每个会话本地最多留多少条，超出丢最旧的
+let MSG_STORE_OK = true;
+function idbKey(convId, seq) { return convId + '|' + String(seq).padStart(12, '0'); }
+async function msgList(convId, limit = MSG_KEEP) {
+  if (!MSG_STORE_OK) return [];
+  try {
+    const conn = await db();
+    return await new Promise((r) => {
+      const out = [];
+      const range = IDBKeyRange.bound(convId + '|', convId + '|\uffff');
+      const q = conn.transaction('msgs').objectStore('msgs').openCursor(range, 'prev');
+      q.onsuccess = () => {
+        const c = q.result;
+        if (!c || out.length >= limit) return r(out.reverse()); // prev 游标是倒序，还原成时间正序
+        out.push(c.value.m);
+        c.continue();
+      };
+      q.onerror = () => r(out.reverse());
+    });
+  } catch { MSG_STORE_OK = false; return []; }
+}
+async function msgPut(convId, m) {
+  if (!MSG_STORE_OK || !m || m.seq == null) return;
+  try {
+    const conn = await db();
+    const tx = conn.transaction('msgs', 'readwrite');
+    tx.objectStore('msgs').put({ k: idbKey(convId, m.seq), c: convId, seq: m.seq, m });
+  } catch { MSG_STORE_OK = false; }
+}
+async function msgPutAll(convId, list) {
+  if (!MSG_STORE_OK || !list || !list.length) return;
+  try {
+    const conn = await db();
+    const tx = conn.transaction('msgs', 'readwrite');
+    const os = tx.objectStore('msgs');
+    for (const m of list) if (m && m.seq != null) os.put({ k: idbKey(convId, m.seq), c: convId, seq: m.seq, m });
+  } catch { MSG_STORE_OK = false; }
+}
+async function msgLastSeq(convId) {
+  if (!MSG_STORE_OK) return 0;
+  try {
+    const conn = await db();
+    return await new Promise((r) => {
+      const range = IDBKeyRange.bound(convId + '|', convId + '|\uffff');
+      const q = conn.transaction('msgs').objectStore('msgs').openCursor(range, 'prev');
+      q.onsuccess = () => r(q.result ? q.result.value.seq : 0);
+      q.onerror = () => r(0);
+    });
+  } catch { MSG_STORE_OK = false; return 0; }
+}
+
+// 断线/切后台期间漏掉的消息：重连后按本地最大 seq 补一次（通常服务器返回空，只花 1 次轻查询）
+const SYNCING = new Set(); // 防止 WS 重连 + 回到前台同时触发，重复发同一段请求
+async function syncMissed(convId) {
+  if (!CUR || CUR.id !== convId || SYNCING.has(convId)) return;
+  SYNCING.add(convId);
+  try { await syncMissedInner(convId); } finally { SYNCING.delete(convId); }
+}
+async function syncMissedInner(convId) {
+  let after = await msgLastSeq(convId);
+  if (!after && MSGS.length) after = MSGS[MSGS.length - 1].seq;
+  for (let round = 0; round < 10; round++) {
+    let messages;
+    try { ({ messages } = await api('/conversations/' + convId + '/messages?after=' + after + '&limit=200')); }
+    catch { return; }
+    if (!messages || !messages.length) return;
+    await prefetchEpochKeys(convId, messages);
+    for (const m of messages) await appendMessage(m, true, true);
+    await msgPutAll(convId, messages);
+    after = messages[messages.length - 1].seq;
+    if (messages.length < 200) return;
+  }
+}
+
+async function msgTrim(convId) {
+  if (!MSG_STORE_OK) return;
+  try {
+    const conn = await db();
+    const all = await new Promise((r) => {
+      const keys = [];
+      const range = IDBKeyRange.bound(convId + '|', convId + '|\uffff');
+      const q = conn.transaction('msgs').objectStore('msgs').openCursor(range);
+      q.onsuccess = () => { const c = q.result; if (c) { keys.push(c.key); c.continue(); } else r(keys); };
+      q.onerror = () => r(keys);
+    });
+    if (all.length <= MSG_KEEP) return;
+    const drop = all.slice(0, all.length - MSG_KEEP);
+    const tx = conn.transaction('msgs', 'readwrite');
+    const os = tx.objectStore('msgs');
+    for (const k of drop) os.delete(k);
+  } catch { MSG_STORE_OK = false; }
+}
+
+// 本机已有的全部会话密钥（ck:<会话>:<轮>）。配对和加密备份都靠它把历史带走
+async function collectConvKeys() {
+  const keys = (await kvAllKeys()).filter((k) => String(k).startsWith('ck:'));
+  const out = [];
+  for (const k of keys) {
+    const parts = String(k).split(':');
+    const raw = await kvGet(k);
+    if (parts.length === 3 && raw) out.push({ c: parts[1], e: Number(parts[2]), k: raw });
+  }
+  return out;
+}
+
+// ============ 端到端加密 ============
+// 身份：ECDH P-256 密钥对，私钥只存在本机 IndexedDB
+// 会话密钥：AES-256-GCM 随机密钥，按 epoch 轮换
+// 分发：用 ECDH(我的私钥, 目标设备公钥) → HKDF 派生的 AES 密钥，把会话密钥包成"信封"
+// 服务器因此只拿到密文和信封，永远看不到会话密钥本身
+const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
+const CK = new Map();
+let DEVICE = null;
+
+async function ensureDevice() {
+  if (DEVICE) return DEVICE;
+  let saved = await kvGet('device');
+  if (!saved) {
+    const pair = await crypto.subtle.generateKey(ECDH, true, ['deriveBits']);
+    saved = {
+      id: 'd_' + crypto.randomUUID().replace(/-/g, '').slice(0, 10),
+      priv: await crypto.subtle.exportKey('jwk', pair.privateKey),
+      pub: await crypto.subtle.exportKey('jwk', pair.publicKey),
+      name: navigator.platform || '浏览器',
+    };
+    await kvSet('device', saved);
+  }
+  DEVICE = {
+    id: saved.id,
+    privJwk: saved.priv,
+    pubJwk: saved.pub,
+    priv: await crypto.subtle.importKey('jwk', saved.priv, ECDH, false, ['deriveBits']),
+  };
+  return DEVICE;
+}
+
+async function wrapKeyFor(peerPubJwk, convId) {
+  const dev = await ensureDevice();
+  const peer = await crypto.subtle.importKey('jwk', peerPubJwk, ECDH, false, []);
+  const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: peer }, dev.priv, 256);
+  const hk = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: enc.encode(convId), info: enc.encode('im-envelope-v1') },
+    hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+  );
+}
+
+async function importConvKey(convId, epoch, rawBuf) {
+  const key = await crypto.subtle.importKey('raw', rawBuf, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+  CK.set(convId + ':' + epoch, key);
+  await kvSet('ck:' + convId + ':' + epoch, b64(rawBuf));
+  return key;
+}
+
+// 历史 epoch 的密钥：只「拉自己的信封」，绝不触发 handoff 或新建 epoch。
+// 换设备/恢复备份后，旧 epoch 的信封一直在服务器上，只是之前没人去要。
+const EPFETCH = new Map(); // tag -> Promise，同一轮号并发只发一次请求
+const EPMISS = new Set();  // 服务器确认「没有我的信封」，不必每次进会话再问
+async function fetchEpochKey(convId, epoch) {
+  const have = await getConvKey(convId, epoch);
+  if (have) return have;
+  const tag = convId + ':' + epoch;
+  if (EPMISS.has(tag)) return null;
+  if (EPFETCH.has(tag)) return EPFETCH.get(tag);
+  const job = (async () => {
+    try {
+      const dev = await ensureDevice();
+      const { envelopes } = await api('/conversations/' + convId + '/keys?epoch=' + epoch);
+      const mine = (envelopes || []).find((e) => e.device_id === dev.id && Number(e.epoch) === Number(epoch));
+      if (!mine || !mine.from_pub) { EPMISS.add(tag); return null; }
+      const wrap = await wrapKeyFor(JSON.parse(mine.from_pub), convId);
+      const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(mine.iv) }, wrap, unb64(mine.payload));
+      return await importConvKey(convId, epoch, raw);
+    } catch {
+      return null; // 网络抖动：不记入 EPMISS，下次还能重试
+    } finally {
+      EPFETCH.delete(tag);
+    }
+  })();
+  EPFETCH.set(tag, job);
+  return job;
+}
+
+// 一次请求拿回「我的全部信封」并并行解密，替代按 epoch 逐条问（13 条消息原来要 N 次往返）
+async function prefetchEpochKeys(convId, messages) {
+  const eps = [...new Set((messages || []).map((m) => Number(m.epoch) || 1))];
+  const missing = [];
+  await Promise.all(eps.map(async (ep) => { if (!(await getConvKey(convId, ep))) missing.push(ep); }));
+  if (!missing.length) return;
+  let mine = [];
+  try {
+    const dev = await ensureDevice();
+    const { envelopes } = await api('/conversations/' + convId + '/keys?epoch=1');
+    mine = (envelopes || []).filter((e) => e.device_id === dev.id && e.from_pub);
+  } catch { return; }
+  const want = new Set(missing);
+  await Promise.all(mine.filter((e) => want.has(Number(e.epoch))).map(async (e) => {
+    try {
+      const wrap = await wrapKeyFor(JSON.parse(e.from_pub), convId);
+      const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(e.iv) }, wrap, unb64(e.payload));
+      await importConvKey(convId, Number(e.epoch), raw);
+    } catch {}
+  }));
+}
+
+async function getConvKey(convId, epoch) {
+  const id = convId + ':' + epoch;
+  if (CK.has(id)) return CK.get(id);
+  const saved = await kvGet('ck:' + id);
+  if (saved) return importConvKey(convId, epoch, unb64(saved));
+  return null;
+}
+
+// ============ 群详情：成员、加人、移出、退群、解散、邀请确认 ============
+let GROUP_OWNER = false;
+
+async function renderGroupMembers() {
+  const { members } = await api('/conversations/' + CUR.id + '/members');
+  CUR.members = members.map((m) => ({ id: m.id, username: m.username, nickname: m.nickname || '', avatar: m.avatar || '', role: m.role }));
+  const me = members.find((m) => m.id === ME.id);
+  GROUP_OWNER = !!(me && me.role === 'owner');
+  $('#groupEpoch').textContent = `第 ${CUR.epoch || 1} 轮密钥 · ${members.length} 人`;
+  $('#groupRename').hidden = !GROUP_OWNER;
+  $('#groupDisband').hidden = !GROUP_OWNER;
+  $('#groupMembers').innerHTML = members.map((m) => {
+    const name = m.nickname || m.username;
+    const tags = [m.id === ME.id ? '我' : '', m.role === 'owner' ? '群主' : ''].filter(Boolean).join(' · ');
+    const canKick = m.id !== ME.id && GROUP_OWNER;
+    return `<div class="me-row"><span class="gm-who">${avatarHtml(m.id, name, m.avatar)}
+        <span class="gm-name">${escapeHtml(name)}${tags ? `<em>${tags}</em>` : ''}</span></span>
+      <span>${canKick ? `<button class="kick" data-id="${m.id}">移出</button>` : ''}</span></div>`;
+  }).join('');
+  $('#groupMembers').querySelectorAll('.kick').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('移出这个成员？系统会换到新一轮密钥，他以后的消息就解不开了。')) return;
+      changeMember('DELETE', b.dataset.id);
+    };
+  });
+  await renderGroupAdmin();
+}
+
+/** 群主才看得到：邀请确认开关 + 待审的进群申请。 */
+async function renderGroupAdmin() {
+  const box = $('#groupApproval');
+  const inv = $('#groupInvites');
+  if (!GROUP_OWNER) { box.hidden = true; box.innerHTML = ''; inv.innerHTML = ''; return; }
+  let info = { join_approval: 0, invites: [] };
+  try { info = await api('/conversations/' + CUR.id + '/invites'); } catch (e) { return; }
+  const on = Number(info.join_approval || 0) === 1;
+  if (on) $('#groupEpoch').textContent += ' · 进群需群主确认';
+  box.hidden = false;
+  box.innerHTML = `<div class="me-row"><span>进群需我确认</span>
+    <span><button class="kick" style="color:${on ? 'var(--accent)' : 'var(--muted)'}" id="groupToggleApproval">${on ? '开' : '关'}</button></span></div>`;
+  $('#groupToggleApproval').onclick = async () => {
+    try {
+      await api('/conversations/' + CUR.id, { method: 'PATCH', body: JSON.stringify({ join_approval: on ? 0 : 1 }) });
+      toast(on ? '已关闭：成员拉人直接进群' : '已开启：成员拉人要经你同意');
+      await renderGroupMembers();
+    } catch (e) { toast('保存失败：' + e.message); }
+  };
+
+  const list = info.invites || [];
+  if (!list.length) { inv.innerHTML = ''; return; }
+  inv.innerHTML = '<div class="me-sec">待确认的进群申请</div>' + list.map((iv) => {
+    const name = iv.nickname || iv.username;
+    const by = (iv.invited_name || '').trim();
+    return `<div class="me-row" data-inv="${iv.id}"><span class="gm-who">${avatarHtml(iv.user_id, name, iv.avatar)}
+        <span class="gm-name">${escapeHtml(name)}${by ? `<em>由 ${escapeHtml(by)} 邀请</em>` : ''}</span></span><span>
+      <button class="kick" style="color:var(--accent)" data-ok="1">同意</button>
+      <button class="kick" data-no="1">拒绝</button></span></div>`;
+  }).join('');
+  inv.querySelectorAll('.me-row[data-inv]').forEach((row) => {
+    const invId = row.dataset.inv;
+    row.querySelector('[data-ok]').onclick = () => reviewInvite(invId, true);
+    row.querySelector('[data-no]').onclick = () => reviewInvite(invId, false);
+  });
+}
+
+async function reviewInvite(invId, accept) {
+  try {
+    await api('/conversations/' + CUR.id + '/invites/' + invId + '/' + (accept ? 'accept' : 'reject'), { method: 'POST', body: '{}' });
+    toast(accept ? '已同意，他进群了' : '已拒绝');
+    const openId = CUR.id;
+    await loadConvs();
+    const fresh = CONVS.find((c) => c.id === openId);
+    if (fresh) CUR.epoch = fresh.epoch;
+    await renderGroupMembers();
+  } catch (e) { alert('失败：' + e.message); }
+}
+
+async function changeMember(method, uid) {
+  try {
+    if (method === 'DELETE') await api('/conversations/' + CUR.id + '/members/' + uid, { method: 'DELETE' });
+    else {
+      const r = await api('/conversations/' + CUR.id + '/members', { method: 'POST', body: JSON.stringify({ user_id: uid }) });
+      if (r && r.pending) {
+        // 群主开了邀请确认：人还没进来，排到群主那边去了
+        toast('已发出邀请，等群主确认后才进群');
+        await renderGroupAdmin();
+        return;
+      }
+    }
+    const openId = CUR.id;
+    $('#sheetGroup').classList.remove('open');
+    await loadConvs();
+    const fresh = CONVS.find((c) => c.id === openId);
+    if (fresh) await openConv(openId);
+    toast('成员已更新，已换到新一轮密钥');
+  } catch (e) {
+    alert('失败：' + e.message);
+  }
+}
+
+async function leaveGroupNow() {
+  try {
+    await api('/conversations/' + CUR.id + '/members/' + ME.id, { method: 'DELETE' });
+    $('#sheetGroup').classList.remove('open');
+    await loadConvs();
+    navTo('#t=chat');
+    toast('已退出群聊');
+  } catch (e) { alert('退群失败：' + e.message); }
+}
+
+async function disbandGroupNow() {
+  try {
+    await api('/conversations/' + CUR.id, { method: 'DELETE' });
+    $('#sheetGroup').classList.remove('open');
+    await loadConvs();
+    navTo('#t=chat');
+    toast('群已解散');
+  } catch (e) { alert('解散失败：' + e.message); }
+}
+
+async function openGroupSheet() {
+  if (!CUR || CUR.kind !== 'group') return;
+  $('#sheetGroup').classList.add('open');
+  $('#groupSheetTitle').textContent = convLabel(CUR);
+  $('#groupAddQ').value = '';
+  $('#groupAddList').innerHTML = '';
+  $('#groupApproval').hidden = true;
+  $('#groupApproval').innerHTML = '';
+  $('#groupInvites').innerHTML = '';
+  try { await renderGroupMembers(); } catch (e) { $('#groupEpoch').textContent = '成员取不到：' + e.message; }
+  $('#groupAddQ').oninput = debounce(async () => {
+    const q = $('#groupAddQ').value.trim();
+    try {
+      const { users } = await api('/users?all=1&q=' + encodeURIComponent(q));
+      const have = new Set((CUR.members || []).map((m) => m.id));
+      const list = users.filter((u) => !have.has(u.id));
+      $('#groupAddList').innerHTML = list.length
+        ? list.map((u) => {
+          const nm = u.nickname || u.username;
+          return `<div class="me-row"><span class="gm-who">${avatarHtml(u.id, nm, u.avatar)}
+            <span class="gm-name">${escapeHtml(nm)}</span></span><span><button class="kick" style="color:var(--accent)" data-id="${u.id}">加入</button></span></div>`;
+        }).join('')
+        : '<div class="me-row"><span>没有可加的人</span><span></span></div>';
+      $('#groupAddList').querySelectorAll('.kick').forEach((b) => { b.onclick = () => changeMember('POST', b.dataset.id); });
+    } catch {}
+  }, 220);
+}
+
+/** 改名：自绘小表单，不用 prompt（浏览器的 prompt 跟这套 UI 完全不搭）。 */
+function openRenameSheet() {
+  if (!CUR) return;
+  $('#renameInput').value = convLabel(CUR);
+  $('#sheetRename').classList.add('open');
+  setTimeout(() => $('#renameInput').focus(), 60);
+}
+
+async function saveRename() {
+  const name = $('#renameInput').value.trim();
+  if (!name) { toast('群名不能为空'); return; }
+  try {
+    await api('/conversations/' + CUR.id, { method: 'PATCH', body: JSON.stringify({ title: name }) });
+    $('#sheetRename').classList.remove('open');
+    const openId = CUR.id;
+    await loadConvs();
+    const fresh = CONVS.find((c) => c.id === openId);
+    if (fresh) CUR.title = fresh.title;
+    renderTitle();
+    $('#groupSheetTitle').textContent = convLabel(CUR);
+    toast('群名已改');
+  } catch (e) { toast('改名失败：' + e.message); }
+}
+
+// ============ 设备配对：新设备发起请求，旧设备一键同意 ============
+// 服务器只当中转：旧设备用新设备公钥把密钥包加密，新设备用自己的私钥 + 旧设备公钥解开。
+// 没有二维码、没有 URL 里带钥匙、没有相机权限。
+let PAIR_TIMER = 0;
+
+async function openPairReceiveSheet() {
+  const sheet = $('#sheetPair');
+  sheet.classList.add('open');
+  $('#pairState').textContent = '正在发送请求…';
+  $('#btnPairRetry').onclick = () => beginPairReceive();
+  beginPairReceive();
+}
+
+async function beginPairReceive() {
+  clearTimeout(PAIR_TIMER);
+  const dev = await ensureDevice();
+  const state = $('#pairState');
+  state.textContent = '正在发送请求…';
+  let id = '';
+  try {
+    const r = await api('/pair', {
+      method: 'POST',
+      body: JSON.stringify({ device_id: dev.id, pub: JSON.stringify(dev.pubJwk), name: dev.name || '浏览器' }),
+    });
+    id = r.id;
+  } catch (e) {
+    state.textContent = '发起失败：' + e.message;
+    return;
+  }
+  state.textContent = '已发出，等你原来的那台设备确认…';
+  pollPair(id, 0);
+}
+
+function pollPair(id, round) {
+  if (round > 200) {   // 约 5 分钟
+    $('#pairState').textContent = '等太久了。确认旧设备在线后，点下面重新发一次。';
+    return;
+  }
+  PAIR_TIMER = setTimeout(async () => {
+    const state = $('#pairState');
+    let r;
+    try {
+      const dev = await ensureDevice();
+      r = await api('/pair/' + id + '?device=' + encodeURIComponent(dev.id));
+    } catch (e) {
+      state.textContent = '查询失败：' + e.message;
+      return;
+    }
+    if (r.status !== 'ready') { pollPair(id, round + 1); return; }
+    state.textContent = '已收到，正在解开…';
+    try {
+      const n = await applyPairPackage(id, r);
+      state.textContent = `已接收 ${n} 组会话密钥，历史消息可以读了。`;
+      toast(`接收完成：${n} 组密钥`);
+      try { await loadConvs(); renderConvs(); } catch {}
+    } catch (e) {
+      state.textContent = '解不开：' + e.message;
+    }
+  }, 1500);
+}
+
+async function applyPairPackage(id, r) {
+  const key = await wrapKeyFor(JSON.parse(r.from_pub), 'pair:' + id);
+  const plain = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: unb64(r.iv) }, key, unb64(r.blob));
+  const list = JSON.parse(new TextDecoder().decode(plain));
+  let n = 0;
+  for (const it of list) {
+    if (!it.c || !it.k || !it.e) continue;
+    await kvSet('ck:' + it.c + ':' + it.e, it.k);
+    n++;
+  }
+  return n;
+}
+
+// 旧设备这边：收到推送先问一句，同意才把密钥交出去
+function askPairProvide(m) {
+  if (!DEVICE || m.device_id === DEVICE.id) return;
+  const who = m.name || '一台新设备';
+  $('#pairAskText').textContent = `「${who}」想接收这台的聊天密钥。同意后，它就能读到你全部历史消息。只有你本人正在换设备时才点同意。`;
+  $('#sheetPairAsk').classList.add('open');
+  $('#btnPairDeny').onclick = () => $('#sheetPairAsk').classList.remove('open');
+  $('#btnPairAgree').onclick = async () => {
+    $('#sheetPairAsk').classList.remove('open');
+    try {
+      const n = await providePair(m.pair_id, m.pub);
+      toast(`已把这台的 ${n} 组密钥交给新设备`);
+    } catch (e) {
+      toast('发送失败：' + e.message);
+    }
+  };
+}
+
+async function providePair(pairId, newPubJson) {
+  const dev = await ensureDevice();
+  const bundle = await collectConvKeys();
+  if (!bundle.length) throw new Error('这台设备还没有会话密钥');
+  const key = await wrapKeyFor(JSON.parse(newPubJson), 'pair:' + pairId);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const blob = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(bundle)));
+  await api('/pair/' + pairId + '/provide', {
+    method: 'POST',
+    body: JSON.stringify({ device_id: dev.id, blob: b64(blob), iv: b64(iv), from_pub: JSON.stringify(dev.pubJwk) }),
+  });
+  return bundle.length;
+}
+
+// ============ 设备间密钥接力（对标 WhatsApp 的「新设备由老设备接纳」）============
+// 新设备：我在这场会话里没有密钥、服务器上却有别人的信封 → 向自家老设备要，最多等 12 秒
+const EPOCHS = new Map();
+let FELL_BACK = false; // 这一轮是不是没等到老设备、自己换了新密钥
+
+async function waitForHandoff(convId, epoch, deviceId) {
+  const failedAt = Number(await kvGet('handoff:' + convId + ':' + epoch) || 0);
+  if (failedAt && Date.now() - failedAt < 10 * 60 * 1000) return null;
+  try {
+    await api('/conversations/' + convId + '/keys/request', {
+      method: 'POST',
+      body: JSON.stringify({ device_id: deviceId, epoch }),
+    });
+  } catch { return null; }
+
+  // 两条路赛跑：推送到了立刻解，没推送就每 700ms 取一次信封，总共最多等 2.6 秒
+  const key = convId + ':' + epoch;
+  const pushed = new Promise((resolve) => {
+    KEYWAIT.set(key, resolve);
+    setTimeout(() => { if (KEYWAIT.get(key) === resolve) { KEYWAIT.delete(key); resolve(false); } }, 2800);
+  });
+
+  const note = $('#chatSub');
+  const prev = note.innerHTML;
+  note.innerHTML = '<i class="waitdot"></i>正在等你的另一台设备送来密钥…';
+  try {
+    if (!WS_USER || WS_USER.readyState > 1) connectUserHub();
+    await pushed; // 只等推送；超时就认为对方不在线，交给上层换新轮
+    try {
+      const { envelopes } = await api('/conversations/' + convId + '/keys?epoch=' + epoch);
+      const mine = envelopes.find((e) => e.device_id === deviceId && e.epoch === epoch);
+      if (mine) {
+        const wrap = await wrapKeyFor(JSON.parse(mine.from_pub), convId);
+        const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(mine.iv) }, wrap, unb64(mine.payload));
+        return await importConvKey(convId, epoch, raw);
+      }
+    } catch {}
+  } finally {
+    note.innerHTML = prev;
+  }
+  await kvSet('handoff:' + convId + ':' + epoch, String(Date.now()));
+  return null;
+}
+
+// 拿到一条「新设备在等密钥」的记录，把本机这把密钥重新包一份塞进它的信封
+async function serveOneHandoff(r) {
+  if (!DEVICE || !r || r.device_id === DEVICE.id) return;
+  const key = await getConvKey(r.conversation_id, Number(r.epoch));
+  if (!key) return; // 我也没这把密钥，留给真正持有的那台设备
+  let pub;
+  try { pub = JSON.parse(r.pub); } catch { return; }
+  try {
+    const raw = await crypto.subtle.exportKey('raw', key);
+    const wrap = await wrapKeyFor(pub, r.conversation_id);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const payload = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, wrap, raw);
+    await api('/conversations/' + r.conversation_id + '/keys', {
+      method: 'POST',
+      body: JSON.stringify({
+        epoch: Number(r.epoch),
+        envelopes: [{ device_id: r.device_id, user_id: r.user_id, payload: b64(payload), iv: b64(iv), from_pub: JSON.stringify(DEVICE.pubJwk) }],
+      }),
+    });
+  } catch {}
+}
+
+// 用户级推送：同账号每台设备一条常连，接力请求/钥匙到达都从这里来，不再靠轮询
+let WS_USER = null;
+const KEYWAIT = new Map();
+
+function connectUserHub() {
+  if (!DEVICE) return;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  try {
+    WS_USER = new WebSocket(proto + '://' + location.host + '/ws/user?device=' + encodeURIComponent(DEVICE.id));
+  } catch { return; }
+  WS_USER.onmessage = (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type === 'keyreq') { serveOneHandoff(m); return; }
+    if (m.type === 'pairreq') { askPairProvide(m); return; }
+    if (m.type === 'keyready') {
+      const k = m.conversation_id + ':' + m.epoch;
+      const fn = KEYWAIT.get(k);
+      if (fn) { KEYWAIT.delete(k); fn(true); }
+    }
+    if (m.type === 'call') { callOnSignal(m); return; }
+    if (m.type === 'friend_request' || m.type === 'friend_accepted') {
+      refreshFrBadge();
+      if ($('#sheetFr').classList.contains('open')) renderFrList();
+      if (ME && !$('#contactPane').hidden) loadFriends();
+    }
+  };
+  // 每次建连只补问一次：补上断线期间漏掉的推送。不是轮询，不会重复跑。
+  WS_USER.onopen = async () => {
+    try {
+      const res = await api('/keys/requests?device=' + encodeURIComponent(DEVICE.id));
+      for (const r of res.requests || []) serveOneHandoff(r);
+    } catch {}
+  };
+  WS_USER.onclose = () => { WS_USER = null; setTimeout(() => { if (!WS_USER) connectUserHub(); }, 3000); };
+}
+
+// 拿不到就从服务器取信封；连信封都没有（我是第一个打开的人）就新建
+async function ensureConvKey(convId, epoch, memberIds) {
+  FELL_BACK = false;
+  epoch = Number(epoch) || 1;
+  let key = await getConvKey(convId, epoch);
+  if (key) { EPOCHS.set(convId, epoch); return key; }
+
+  const dev = await ensureDevice();
+  const { envelopes } = await api('/conversations/' + convId + '/keys?epoch=' + epoch);
+  const mine = envelopes.find((e) => e.device_id === dev.id && e.epoch === epoch);
+  if (mine) {
+    const wrap = await wrapKeyFor(JSON.parse(mine.from_pub), convId);
+    const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(mine.iv) }, wrap, unb64(mine.payload));
+    EPOCHS.set(convId, epoch);
+    return importConvKey(convId, epoch, raw);
+  }
+
+  // 这场会话已经有别人的信封：说明密钥在，只是没给我 —— 先找自家设备要，要不到才换 epoch 新建
+  const others = envelopes.filter((e) => e.epoch === epoch && e.device_id !== dev.id);
+  if (others.length) {
+    const got = await waitForHandoff(convId, epoch, dev.id);
+    if (got) { EPOCHS.set(convId, epoch); return got; }
+    // 不自己抬轮：轮次只由服务端（加人/踢人/退群）推进。服务端已经换轮就跟过去；
+    // 没换轮说明这一轮的密钥在别人的设备上，只能失败——自己造一轮服务端也会拒。
+    let srv = 0;
+    try {
+      const { conversations } = await api('/conversations');
+      const meta = conversations.find((c) => c.id === convId);
+      srv = Number((meta && meta.epoch) || 0);
+    } catch {}
+    if (srv > epoch) return ensureConvKey(convId, srv, memberIds);
+    return null;
+  }
+
+  if (!memberIds || !memberIds.length) return null;
+  // 新建：随机密钥 + 给每个成员设备各包一个信封（自己的那份也用自己公钥包，服务器看不到裸密钥）
+  const fresh = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  const raw = await crypto.subtle.exportKey('raw', fresh);
+  let roster = memberIds;
+  try {
+    const rosterRes = await api('/conversations/' + convId + '/members');
+    if (rosterRes.members && rosterRes.members.length) roster = rosterRes.members.map((m) => m.id);
+  } catch {}
+  const { devices } = await api('/keys?ids=' + encodeURIComponent(roster.join(',')));
+  const outs = [];
+  for (const d of devices) {
+    let pub;
+    try { pub = JSON.parse(d.pub); } catch { continue; }
+    const wrap = await wrapKeyFor(pub, convId);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const payload = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, wrap, raw);
+    outs.push({ device_id: d.id, user_id: d.user_id, payload: b64(payload), iv: b64(iv), from_pub: JSON.stringify(dev.pubJwk) });
+  }
+  if (!outs.length) return null;
+  try {
+    await api('/conversations/' + convId + '/keys', {
+      method: 'POST',
+      body: JSON.stringify({ epoch, envelopes: outs }),
+    });
+  } catch (e) {
+    if (/这一轮/.test(e.message)) {
+      // 服务端把轮次纠正了（它只认自己推进的轮次）：按它给的轮次重来一次
+      let srv = 0;
+      try {
+        const { conversations } = await api('/conversations');
+        const meta = conversations.find((c) => c.id === convId);
+        srv = Number((meta && meta.epoch) || 0);
+      } catch {}
+      if (srv && srv !== epoch) return ensureConvKey(convId, srv, memberIds);
+      return null;
+    }
+    if (/已经有人建过/.test(e.message)) {
+      // 别人先建了：改用他那把，先看有没有给我的信封，没有就走设备接力
+      const again = await api('/conversations/' + convId + '/keys?epoch=' + epoch);
+      const own = again.envelopes.find((x) => x.device_id === dev.id && x.epoch === epoch);
+      if (own) {
+        const wrap2 = await wrapKeyFor(JSON.parse(own.from_pub), convId);
+        const raw2 = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(own.iv) }, wrap2, unb64(own.payload));
+        EPOCHS.set(convId, epoch);
+        return importConvKey(convId, epoch, raw2);
+      }
+      const got = await waitForHandoff(convId, epoch, dev.id);
+      if (got) { EPOCHS.set(convId, epoch); return got; }
+      return null;
+    }
+    throw e;
+  }
+  EPOCHS.set(convId, epoch);
+  return importConvKey(convId, epoch, raw);
+}
+
+async function encryptText(convId, epoch, text) {
+  const key = await getConvKey(convId, epoch);
+  if (!key) throw new Error('没有会话密钥');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const body = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify({ t: text })));
+  return { body: b64(body), iv: b64(iv), epoch };
+}
+
+async function decryptText(convId, epoch, body, iv) {
+  const key = await getConvKey(convId, epoch);
+  if (!key) return null;
+  try {
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, key, unb64(body));
+    return JSON.parse(dec.decode(plain)).t;
+  } catch { return null; }
+}
+
+// ============ 登录态 ============
+// 回调失败的友好文案。以前这些情况直接把 JSON 吐在页面上，手机上就是一行乱码。
+const AUTH_NOTICE = {
+  state: '这次登录链接已经用过或已过期（有效期 10 分钟），重新点一次就好。',
+  nocode: '授权没有完成，请重新登录。',
+  denied: '你在授权页取消了这次登录。',
+  exchange: '和账号中心换取凭证失败，请再试一次。',
+  userinfo: '没能读到你的账号信息，请再试一次。',
+};
+
+// ============ 身份密钥备份：只有一把钥匙（主密码） ============
+// 同一把设备密钥（私钥 + 全部会话密钥），用主密码派生的 KEK 加密一份上传：
+//   master  用户自设的主密码，≥12 位（PBKDF2 60 万轮）。它只在这里用，不是登录密码
+// 服务器只见密文和盐，不经手明文。
+// 恢复码通道已下线：同时存在两个凭证，人就会默认「反正还有一个」，两个都不牢牢记住。
+// 6 位 PIN 通道更早就删了：10^6 的空间挡不住离线穷举，留着只有心理安慰。
+const MASTER_ITERS = 600000; // 主密码一律 60 万次 PBKDF2
+const KIND_NAME = { master: '主密码' };
+
+async function deriveKek(secret, saltB64, uid, iterations) {
+  // 把 uid 拌进口令：同一个秘密在不同账号下派生出不同的密钥，
+  // 防止把 A 账号的备份 blob 挪到 B 账号下复用
+  const base = await crypto.subtle.importKey('raw', enc.encode(secret + '|' + uid), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: unb64(saltB64), iterations: iterations || MASTER_ITERS, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+  );
+}
+
+function passScore(v) {
+  const s = String(v || '');
+  let n = 0;
+  if (s.length >= 8) n++;
+  if (s.length >= 12) n++;
+  if (/[a-z]/.test(s) && /[A-Z]/.test(s)) n++;
+  if (/\d/.test(s)) n++;
+  if (/[^A-Za-z0-9]/.test(s)) n++;
+  return Math.min(4, n);
+}
+
+async function saveIdentityBackup(secret, kind) {
+  if (!DEVICE) throw new Error('设备还没就绪');
+  const d = DEVICE;
+  const iterations = MASTER_ITERS;
+  const saltB64 = b64(crypto.getRandomValues(new Uint8Array(16)));
+  const kek = await deriveKek(secret, saltB64, ME.id, iterations);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  // 只备份设备私钥的话，换设备只能解开「这台设备当时持有的那几轮」；
+  // 会话密钥一起带上，新设备才能真正看到历史（服务器拿到的仍是一团密文）
+  // 覆盖之前先把服务器上那份旧包解开，把只有别的设备才有的会话密钥并进来。
+  // 否则手机和浏览器轮流上传会互相抹掉对方的密钥 —— 表现为「换机能登进去、但某段历史读不了」。
+  // 本机的值为准；旧包解不开就退化成整包覆盖。
+  const merged = new Map();
+  try {
+    const { backup: old } = await api('/backup?kind=' + encodeURIComponent(kind));
+    if (old && old.blob && old.salt && old.iv) {
+      const oldKek = await deriveKek(secret, old.salt, ME.id, old.iterations || iterations);
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(old.iv) }, oldKek, unb64(old.blob));
+      const obj = JSON.parse(dec.decode(pt));
+      for (const it of (obj.keys || [])) {
+        if (it && it.c && it.k && it.e) merged.set(it.c + ':' + it.e, { c: it.c, e: Number(it.e), k: it.k });
+      }
+    }
+  } catch {
+    // 旧包打不开就放弃合并，不阻断这次上传
+  }
+  for (const it of await collectConvKeys()) merged.set(it.c + ':' + it.e, it);
+  const keys = [...merged.values()];
+  const plain = enc.encode(JSON.stringify({ v: 2, id: d.id, priv: d.privJwk, pub: d.pubJwk, name: d.name || '浏览器', keys }));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, kek, plain);
+  await api('/backup', {
+    method: 'POST',
+    body: JSON.stringify({ kind, blob: b64(ct), iv: b64(iv), salt: saltB64, iterations, device_id: d.id }),
+  });
+  return keys.length;
+}
+
+async function restoreFromBackup(secret, kind) {
+  const { backup } = await api('/backup?kind=' + encodeURIComponent(kind));
+  if (!backup) throw new Error('这个账号没有' + (KIND_NAME[kind] || '这种') + '备份');
+  const kek = await deriveKek(secret, backup.salt, ME.id, backup.iterations);
+  let obj;
+  try {
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(backup.iv) }, kek, unb64(backup.blob));
+    obj = JSON.parse(dec.decode(pt));
+  } catch {
+    throw new Error((KIND_NAME[kind] || '口令') + '不对');
+  }
+  // 装回同一台设备身份：设备 id 不变，服务器上的旧信封才继续有效
+  await kvSet('device', { id: obj.id, priv: obj.priv, pub: obj.pub, name: obj.name || '浏览器' });
+  let n = 0;
+  for (const it of (obj.keys || [])) {
+    if (it && it.c && it.e && typeof it.k === 'string') { await kvSet('ck:' + it.c + ':' + it.e, it.k); n++; }
+  }
+  CK.clear();
+  return { id: obj.id, keys: n };
+}
+
+// 备份不会自己变新：每换一轮密钥、每来一条新消息，旧备份就少一截。
+// 主密码不落盘（它只该在用户脑子里），所以「自动续备份」只在本次页面里输入过主密码时生效；
+// 关掉页面，下次想补新历史就再输一次。这是只剩一个凭证必然要付的代价。
+let MASTER = null;   // 当前页面手里的主密码
+// 浏览器没有 AndroidKeystore 那种「不解密也拿不走」的地方，所以只能退一步：
+// 存进 sessionStorage —— 只活在当前标签页，关掉就没了，刷新还在。
+// 为什么可以接受：网页的私钥本来就以明文 JWK 存在 IndexedDB 里（WebCrypto 的非导出密钥没法持久化），
+// 能读到 sessionStorage 的攻击者早就能读到私钥。边际风险是「主密码可能被复用到别处」，所以只保一个标签页的命。
+function keepMaster(secret) {
+  MASTER = secret;
+  try { sessionStorage.setItem('yaonet_ms', secret); } catch {}
+}
+function dropMaster() {
+  MASTER = null;
+  try { sessionStorage.removeItem('yaonet_ms'); } catch {}
+}
+function loadMaster() {
+  if (MASTER) return MASTER;
+  try { MASTER = sessionStorage.getItem('yaonet_ms') || null; } catch {}
+  return MASTER;
+}
+let BKTIMER = null;
+try { kvSet('bk_auto', ''); } catch {}   // 迁移：清掉旧版留下的恢复码凭证
+async function autoBackup() {
+  if (!MASTER) return;
+  try {
+    const last = Number(await kvGet('bk_last') || 0);
+    if (Date.now() - last < 60000) return;
+    await kvSet('bk_last', Date.now());
+    const n = await saveIdentityBackup(MASTER, 'master');
+    console.log('[backup] 已自动更新，含', n, '组会话密钥');
+  } catch (e) { console.warn('autoBackup', e); }
+}
+function scheduleBackup(delay = 8000) {
+  clearTimeout(BKTIMER);
+  BKTIMER = setTimeout(autoBackup, delay);
+}
+
+function pinSheet(html) {
+  $('#rkSheetBody').innerHTML = html;
+}
+
+// ============ 安全码：把「所有人所有设备公钥」压成 60 位数字 ============
+// 和 WhatsApp 一个思路：不只对一台设备，而是对这个会话里全部设备的公钥做摘要，
+// 两边数字一样 = 中间没有人塞进一台假设备。
+async function computeSecurityCode(convId) {
+  const { devices } = await api('/conversations/' + convId + '/security');
+  const lines = devices.map((d) => `${d.user_id}|${d.id}|${d.pub}`).sort().join('\n');
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(lines)));
+  let n = 0n;
+  for (const b of hash) n = (n << 8n) | BigInt(b);
+  const dec = n.toString().padStart(60, '0').slice(-60);
+  return { code: dec.match(/.{5}/g).join(' '), count: devices.length };
+}
+
+async function openSecuritySheet() {
+  if (!CUR) return;
+  $('#sheetSec').classList.add('open');
+  $('#secCode').innerHTML = '<span>…</span>';
+  $('#secState').textContent = '';
+  const mark = $('#btnSecMark');
+  mark.onclick = null;
+  try {
+    const { code, count } = await computeSecurityCode(CUR.id);
+    $('#secCode').innerHTML = code.split(' ').map((g) => `<span>${g}</span>`).join('');
+    const saved = await kvGet('sec:' + CUR.id);
+    $('#secState').textContent = saved === code
+      ? `已核对过 · 覆盖 ${count} 台设备`
+      : `覆盖双方共 ${count} 台设备，尚未核对`;
+    mark.textContent = saved === code ? '取消核对标记' : '我核对过了';
+    mark.onclick = async () => {
+      await kvSet('sec:' + CUR.id, saved === code ? '' : code);
+      $('#sheetSec').classList.remove('open');
+    };
+  } catch (e) {
+    $('#secCode').innerHTML = '<span>取不到设备列表</span>';
+  }
+}
+
+async function openRecoverySheet() {
+  $('#sheetTitle').textContent = '恢复与备份';
+  $('#sheetRk').classList.add('open');
+  pinSheet('<div class="hint">读取中…</div>');
+  let list = [];
+  try { list = (await api('/backup')).backups || []; } catch {}
+  const has = (k) => list.some((x) => x.kind === k);
+  const row = (k, title, desc) => `<div class="me-row" data-kind="${k}" style="cursor:pointer;align-items:flex-start">
+      <span style="min-width:0">${title}<div class="hint" style="margin:3px 0 0">${desc}</div></span>
+      <span style="color:${has(k) ? 'var(--accent)' : 'var(--muted)'};font-weight:700;white-space:nowrap">${has(k) ? '已设置' : '去设置'}</span>
+    </div>`;
+  pinSheet(`
+    <div class="hint" style="margin:0 0 8px">一把钥匙：你自己设的主密码。服务器只见密文，绝不经手明文。换设备、清缓存时用它把身份装回来。</div>
+    ${row('master', '主密码', '至少 12 位。端到端加密真正的钥匙，忘了就解不开旧消息。')}
+    <div class="hint">只留一个凭证，就不留「反正还有后路」的错觉：备份与恢复都只走它。</div>`);
+  document.querySelectorAll('#rkSheetBody [data-kind]').forEach((el) => {
+    el.onclick = () => askSecret(el.dataset.kind);
+  });
+}
+
+function askSecret(kind) {
+  return askMaster();
+}
+
+function doneSheet(msg) {
+  pinSheet(`<div class="hint" style="margin:0 0 12px">${msg}</div>
+    <div class="hint">忘了就再也解不开旧消息——这是端到端的代价；新消息不受影响。</div>
+    <button class="primary" id="btnRkDone" style="margin-top:14px">知道了</button>`);
+  $('#btnRkDone').onclick = () => { $('#sheetRk').classList.remove('open'); renderMePane(); };
+}
+
+function askMaster() {
+  pinSheet(`
+    <div class="hint" style="margin:0 0 12px">主密码只在这台浏览器里用来加密你的密钥，不会提交给服务器，也不是你的登录密码。忘了它，旧消息就真的解不开了。</div>
+    <div class="rkfield">
+      <input class="field" id="pass1" type="password" placeholder="主密码，至少 12 位" autocomplete="new-password">
+      <button class="rkview" id="passEye" type="button" aria-label="显示或隐藏">显示</button>
+    </div>
+    <input class="field" id="pass2" type="password" placeholder="再输一次" autocomplete="new-password" style="margin-top:10px">
+    <div class="rkbar"><i id="passBar"></i></div>
+    <div class="hint" id="passMeter" style="margin-top:6px"></div>
+    <button class="primary" id="btnPassSave" style="margin-top:12px">用主密码加密并上传</button>
+    <div class="hint" id="passHint"></div>`);
+  const words = ['太短了', '偏弱', '还行', '不错', '很稳'];
+  const meter = () => {
+    const v = $('#pass1').value;
+    const sc = v ? passScore(v) : 0;
+    $('#passBar').style.width = (v ? (sc + 1) * 20 : 0) + '%';
+    $('#passBar').className = v ? 'lv' + sc : '';
+    $('#passMeter').textContent = v
+      ? '强度：' + words[sc] + (v.length < 12 ? ' · 还差 ' + (12 - v.length) + ' 位' : '')
+      : '至少 12 位。一句话加数字最好记，比如「大庆冬天很冷2026」。';
+  };
+  $('#pass1').oninput = meter; meter();
+  $('#passEye').onclick = () => {
+    const t = $('#pass1').type === 'password';
+    $('#pass1').type = t ? 'text' : 'password';
+    $('#pass2').type = t ? 'text' : 'password';
+    $('#passEye').textContent = t ? '隐藏' : '显示';
+  };
+  $('#btnPassSave').onclick = async () => {
+    const a = $('#pass1').value, b = $('#pass2').value;
+    if (a.length < 12) { $('#passHint').textContent = '主密码至少 12 位，现在 ' + a.length + ' 位'; return; }
+    if (passScore(a) < 2) { $('#passHint').textContent = '太简单了，加个数字或符号'; return; }
+    if (a !== b) { $('#passHint').textContent = '两次不一样'; return; }
+    $('#btnPassSave').disabled = true;
+    $('#passHint').textContent = '正在拉伸密钥并加密…';
+    try {
+      keepMaster(a);   // 之后密钥轮换可以自动续备份
+    const nKeys = await saveIdentityBackup(a, 'master');
+      doneSheet(`主密码已设置。备份里带着本机 ${nKeys} 组会话密钥，换设备用它就能读回聊天记录。`);
+    } catch (e) {
+      $('#btnPassSave').disabled = false;
+      $('#passHint').textContent = '上传失败：' + e.message;
+    }
+  };
+}
+
+
+function showSetMaster() {
+  window.BOOTED = 'restore';
+  document.body.innerHTML = `
+    <div class="login">
+      <div>
+        <div class="logo">先设<em>主密码</em></div>
+        <p>这个账号还没有主密码备份。设一个 —— 这台设备成为账号的身份原点；以后换手机、开网页，输同一个主密码就是同一个「你」。</p>
+        <input class="field" id="msA" type="password" placeholder="主密码（至少 12 位）" autocomplete="new-password" style="margin-top:12px">
+        <input class="field" id="msB" type="password" placeholder="再输一次" autocomplete="new-password" style="margin-top:8px">
+        <button class="primary" id="btnMs" style="margin-top:14px">设好并继续</button>
+        <div class="hint" id="msHint">它不是登录密码，服务器上只有密文。忘了就真的解不开。</div>
+      </div>
+    </div>`;
+  const go = async () => {
+    const a = $('#msA').value;
+    const b = $('#msB').value;
+    if (a.length < 12) { $('#msHint').textContent = '主密码至少 12 位，现在 ' + a.length + ' 位'; return; }
+    if (a !== b) { $('#msHint').textContent = '两次输入不一致'; return; }
+    $('#btnMs').disabled = true;
+    $('#msHint').textContent = '正在拉伸密钥并上传…';
+    try {
+      const dev = await ensureDevice();
+      await api('/devices', {
+        method: 'POST',
+        body: JSON.stringify({ id: dev.id, name: dev.name, pub: JSON.stringify(dev.pubJwk) }),
+      });
+      await saveIdentityBackup(a, 'master');
+      keepMaster(a);   // 之后的新密钥由 autoBackup 自动续
+      location.replace('/');
+    } catch (e) {
+      $('#btnMs').disabled = false;
+      $('#msHint').textContent = e.message;
+    }
+  };
+  $('#btnMs').onclick = go;
+  $('#msB').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+}
+
+function showRestore() {
+  window.BOOTED = 'restore';
+  document.body.innerHTML = `
+    <div class="login">
+      <div>
+        <div class="logo">恢复 <em>历史</em></div>
+        <p>这台设备还没有密钥。输入你设过的主密码，就能把身份装回来，解开以前的记录。</p>
+        <input class="field" id="rkInput" type="password" placeholder="主密码（不是登录密码）" autocomplete="off" style="margin-top:12px">
+        <button class="primary" id="btnRestore" style="margin-top:14px">解开</button>
+        <div class="hint" id="rkHint"></div>
+        <div class="hint"><a href="#" id="rkSkip" style="color:var(--accent);text-decoration:none">我不记得了，重新开始</a></div>
+      </div>
+    </div>`;
+  const inp = $('#rkInput');
+  const go = async () => {
+    const v = inp.value.trim();
+    if (!v) { $('#rkHint').textContent = '还没填'; return; }
+    if (v.length < 12) { $('#rkHint').textContent = '主密码至少 12 位，现在 ' + v.length + ' 位'; return; }
+    $('#btnRestore').disabled = true;
+    $('#rkHint').textContent = '正在解密…';
+    try {
+      await restoreFromBackup(v, 'master');
+      keepMaster(v);
+      location.replace('/');
+    } catch (e) {
+      $('#btnRestore').disabled = false;
+      $('#rkHint').textContent = e.message;
+    }
+  };
+  $('#btnRestore').onclick = go;
+  inp.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  let skipAsked = false;
+  $('#rkSkip').onclick = (e) => {
+    e.preventDefault();
+    if (!skipAsked) {
+      skipAsked = true;
+      $('#rkHint').innerHTML = '<span style="color:#c5292f">以前的消息会永久读不了，也没有找回的可能。</span>'
+        + '<br>确定要从零开始就再点一次。';
+      e.target.textContent = '我确定，放弃旧消息并重新开始';
+      return;
+    }
+    location.replace('/?skip=1');
+  };
+}
+
+function showLogin(notice) {
+  window.BOOTED = 'login';
+  document.body.innerHTML = `
+    <div class="login">
+      <div>
+        <div class="logo">YAONET <em>CHAT</em></div>
+        <p>消息在浏览器里加密，服务器只存密文。用 YAONET 账号登录即可开始。</p>
+        ${notice ? `<div class="authnote">${escapeHtml(notice)}</div>` : ''}
+        <a class="cta" href="/api/auth/login?next=/">用 YAONET 账号登录</a>
+      </div>
+    </div>`;
+}
+
+let SKIP_RESTORE = false;
+
+function wireDock() {
+  const dock = $('#dock');
+  if (!dock) return; // 登录页/恢复页没有底栏，不能在这里崩
+  // 底栏已是真链接，浏览器负责历史；这里只接管一下让它走 hashchange
+  dock.addEventListener('click', (e) => {
+    const a = e.target.closest('.dock-btn');
+    if (!a) return;
+    e.preventDefault();
+    navTo(a.getAttribute('href'));
+  });
+}
+
+async function boot() {
+  wireDock();
+  loadMaster();
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('skip') === '1') SKIP_RESTORE = true;
+  const authReason = qs.get('auth');
+  try {
+    const me = await api('/me');
+    ME = me.user;
+    ME.profile = me.profile || {};
+    MY_DEVICES = me.devices || [];
+    if (authReason || SKIP_RESTORE) history.replaceState(null, '', '/');
+  } catch (e) {
+    // 401 已在 api() 里切登录页；网络断、后端没起、返回不是 JSON 也一律落到登录页，
+    // 否则页面会永远停在「正在加载…」——这是最容易让人以为「站挂了」的状态。
+    showLogin(AUTH_NOTICE[authReason] || '');
+    if (authReason) history.replaceState(null, '', '/');
+    return;
+  }
+  $('#meName').textContent = ME.username;
+  refreshFrBadge();
+
+  // 本地没有设备身份时先看服务器：有备份就装回来，没备份就先设主密码。
+  // 两条路都不给「直接生成一个新身份往下走」—— 身份一分裂，备份合并、推送统一全都失去意义。
+  if (!SKIP_RESTORE && !(await kvGet('device'))) {
+    try {
+      const { backups } = await api('/backup');
+      if (backups && backups.length) { showRestore(); return; }
+      showSetMaster();
+      return;
+    } catch {}
+  }
+
+  const dev = await ensureDevice();
+  await api('/devices', { method: 'POST', body: JSON.stringify({ id: dev.id, name: dev.name, pub: JSON.stringify(dev.pubJwk) }) });
+  $('#deviceInfo').textContent = '本机设备密钥 ' + dev.id + '（私钥只在本机，丢了就解不开旧消息）';
+
+  await loadConvs();
+  renderMePane();
+  wireUI();
+  connectUserHub();
+  scheduleBackup(6000);
+  initHistory();
+  // 刷新 / 从外部链接进来：地址栏就是唯一真相，照着渲染即可
+  const qc = new URLSearchParams(location.search).get('c'); // 也认 ?c=，外部分享链接能直接进会话
+  if (qc && !/^#c=/.test(location.hash)) { try { history.replaceState(null, '', '#c=' + qc); } catch {} }
+  await applyRoute();
+  window.BOOTED = 'app'; // 只有这里才算真正进到应用（登录页/恢复页会写别的值）
+}
+
+let TAB = 'chat';
+let MY_DEVICES = [];
+
+// ============ 浏览器历史 ============
+// 打开会话 = 进一层（#c=<id>），切 Tab = 换一层（#t=me）。
+// 手机侧滑/物理返回键、桌面后退键，都应该回到上一层，而不是直接离开这个站点。
+// 路由完全由地址栏决定，而地址栏由浏览器的 <a href="#..."> 自己写进历史：
+// 我们一个 pushState 都不用，只监听 hashchange。手机返回键、侧滑、桌面后退键都由浏览器原生处理。
+//   #c=<id>       某一会话
+//   #t=contacts   联系人     #t=me   我     #t=chat / 空   会话列表
+let NAV_COUNT = 0;
+function closeChat() { document.body.classList.remove('chat-open'); }
+async function applyRoute() {
+  const h = location.hash || '';
+  const mc = /^#c=(.+)$/.exec(h);
+  const mt = /^#t=([a-z]+)$/.exec(h);
+  if (mc) {
+    setTab('chat', true);
+    try { await openConv(decodeURIComponent(mc[1])); } catch {}
+    return;
+  }
+  closeChat();
+  setTab(mt && mt[1] !== 'chat' ? mt[1] : 'chat', true);
+}
+function initHistory() {
+  window.addEventListener('hashchange', () => { NAV_COUNT++; applyRoute(); });
+}
+function navTo(hash) { if (location.hash !== hash) location.hash = hash; }
+function goBack() {
+  if (NAV_COUNT > 0) history.back(); // 站内点进来的：回上一条历史
+  else navTo('#t=chat');             // 深链接直接进来的：没有上一页，回列表
+}
+
+function setTab(name, noPush) {
+  TAB = name;
+  document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  $('#convList').hidden = name !== 'chat';
+  $('#contactPane').hidden = name !== 'contacts';
+  $('#mePane').hidden = name !== 'me';
+  $('#btnNew').hidden = name !== 'chat';
+
+  if (name === 'contacts' && ME) { loadFriends(); refreshFrBadge(); }
+  // noPush=true 表示这次是 hashchange 让我渲染的，别再回头改 URL（否则自己触发自己）
+  if (!noPush) navTo(name === 'chat' ? '#t=chat' : '#t=' + name);
+}
+
+function debounce(fn, ms) {
+  let t = null;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+function tagsOf(s) {
+  try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; } catch { return []; }
+}
+function friendName(f) {
+  return (f.remark || '').trim() || (f.nickname || '').trim() || f.username;
+}
+
+let FRIEND_IDS = new Set();
+
+async function loadFriends() {
+  const box = $('#contactResults');
+  const q = $('#contactQuery').value.trim();
+  try {
+    const { friends } = await api('/friends' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    if (!q) FRIEND_IDS = new Set(friends.map((f) => f.id));
+    if (!friends.length) {
+      box.innerHTML = `<div class="empty">${q ? '没有匹配的联系人。' : '还没有联系人。<br>点右上角的加号，搜用户名发个申请。'}</div>`;
+      return;
+    }
+    box.innerHTML = friends.map((f) => {
+      const tags = tagsOf(f.tags);
+      return `<div class="conv" data-id="${f.id}">
+        <div class="avatar-wrap">${avatarHtml(f.id, friendName(f), f.avatar)}</div>
+        <div class="conv-main">
+          <div class="conv-title">${escapeHtml(friendName(f))}${tags.length ? ' <span class="fr-state">' + tags.map((t) => escapeHtml(t)).join(' · ') + '</span>' : ''}</div>
+          <div class="conv-sub">${escapeHtml(f.remark && f.nickname ? f.nickname : f.username)}</div>
+        </div>
+        <span class="conv-more" data-more="1" title="设置备注和标签">⋯</span>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('.conv').forEach((row) => {
+      const f = friends.find((x) => x.id === row.dataset.id);
+      const more = row.querySelector('.conv-more');
+      if (more) {
+        more.onclick = (e) => {
+          e.stopPropagation();
+          openEditFriend(f);
+        };
+      }
+      row.onclick = async () => {
+        try {
+          const res = await api('/conversations', { method: 'POST', body: JSON.stringify({ kind: 'dm', peer: row.dataset.id }) });
+          await loadConvs();
+          navTo('#c=' + res.id);
+        } catch (e) {
+          if (String(e.message).includes('好友')) toast('还不是好友，先发个好友申请');
+          else toast('打开会话失败：' + e.message);
+        }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = '<div class="empty">加载失败，稍后再试。</div>';
+  }
+}
+
+// ---- 联系人设置：备注 / 标签 / 删除 ----
+let editUid = '';
+let editTagsArr = [];
+
+function renderEditTags() {
+  const box = $('#editTags');
+  box.innerHTML = editTagsArr.map((t, i) => `<span class="tag-chip">${escapeHtml(t)}<i data-i="${i}">×</i></span>`).join('');
+  box.querySelectorAll('i').forEach((x) => {
+    x.onclick = () => { editTagsArr.splice(+x.dataset.i, 1); renderEditTags(); };
+  });
+}
+
+function openEditFriend(f) {
+  if (!f) return;
+  editUid = f.id;
+  editTagsArr = tagsOf(f.tags).slice();
+  $('#editName').textContent = friendName(f);
+  $('#editRemark').value = f.remark || '';
+  $('#editTagInput').value = '';
+  renderEditTags();
+  $('#sheetEdit').classList.add('open');
+}
+
+async function saveFriendEdit() {
+  if (!editUid) return;
+  const b = $('#btnSaveFriend');
+  b.disabled = true;
+  b.textContent = '保存中…';
+  try {
+    await api('/friends/' + editUid, {
+      method: 'PATCH',
+      body: JSON.stringify({ remark: $('#editRemark').value.trim(), tags: editTagsArr }),
+    });
+    $('#sheetEdit').classList.remove('open');
+    await loadFriends();
+  } catch (e) {
+    alert(e.message);
+  }
+  b.disabled = false;
+  b.textContent = '保存';
+}
+
+async function deleteFriend() {
+  if (!editUid) return;
+  if (!confirm('删除这个联系人？对方的通讯录里也会消失。')) return;
+  try {
+    await api('/friends/' + editUid, { method: 'DELETE' });
+    $('#sheetEdit').classList.remove('open');
+    await loadFriends();
+    await refreshFrBadge();
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+async function refreshFrBadge() {
+  try {
+    const { requests } = await api('/friends/requests?box=in');
+    const n = requests.filter((r) => r.status === 'pending').length;
+    const b = $('#frBadge');
+    b.textContent = n > 99 ? '99+' : n;
+    b.hidden = !n;
+  } catch {}
+}
+
+function openFrSheet() {
+  $('#frList').innerHTML = '<div class="empty">正在加载…</div>';
+  $('#sheetFr').classList.add('open');
+  renderFrList();
+}
+
+async function renderFrList() {
+  const box = $('#frList');
+  const nameOf = (r) => displayName({ nickname: r.nickname, username: r.username });
+  const row = (r, right) => `<div class="fr-row"${r.status === 'pending' && right.indexOf('accept') >= 0 ? ` data-id="${r.id}"` : ''}>
+      <div class="avatar-wrap">${avatarHtml(r.peer_id, nameOf(r), r.avatar)}</div>
+      <div class="fr-row-main">
+        <div class="fr-row-name">${escapeHtml(nameOf(r))}</div>
+        <div class="fr-row-sub">${escapeHtml(r.greeting || '请求加你为好友')}</div>
+      </div>
+      ${right}
+    </div>`;
+  try {
+    const [{ requests: inc }, { requests: out }] = await Promise.all([
+      api('/friends/requests?box=in'), api('/friends/requests?box=out'),
+    ]);
+    const pend = inc.filter((r) => r.status === 'pending');
+    const done = inc.filter((r) => r.status !== 'pending');
+    const outgoing = out.filter((r) => r.status === 'pending');
+    let html = '';
+    if (pend.length) {
+      html += '<div class="fr-list-sec">待处理</div>' + pend.map((r) => row(r,
+        '<div class="fr-act"><button class="fr-btn ok" data-act="accept">接受</button><button class="fr-btn no" data-act="reject">拒绝</button></div>')).join('');
+    }
+    if (outgoing.length) {
+      html += '<div class="fr-list-sec">我发出的</div>' + outgoing.map((r) => row(r, '<span class="fr-state">等待验证</span>')).join('');
+    }
+    if (done.length) {
+      html += '<div class="fr-list-sec">已处理</div>' + done.map((r) => row(r,
+        `<span class="fr-state">${r.status === 'accepted' ? '已添加' : '已拒绝'}</span>`)).join('');
+    }
+    box.innerHTML = html || '<div class="empty">还没有人申请加你。<br>把用户名告诉朋友，让 TA 来搜你。</div>';
+    box.querySelectorAll('.fr-row[data-id]').forEach((r) => {
+      r.querySelectorAll('.fr-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          r.querySelectorAll('.fr-btn').forEach((x) => { x.disabled = true; });
+          try {
+            await api('/friends/requests/' + r.dataset.id + '/' + btn.dataset.act, { method: 'POST', body: '{}' });
+          } catch (e) { alert(e.message); }
+          await renderFrList();
+          await refreshFrBadge();
+          await loadFriends();
+        };
+      });
+    });
+  } catch (e) {
+    box.innerHTML = '<div class="empty">加载失败，稍后再试。</div>';
+  }
+}
+
+// ---- 添加朋友 ----
+let addPeer = null;
+let addTagsArr = [];
+
+function renderAddTags() {
+  const box = $('#addTags');
+  box.innerHTML = addTagsArr.map((t, i) => `<span class="tag-chip">${escapeHtml(t)}<i data-i="${i}">×</i></span>`).join('');
+  box.querySelectorAll('i').forEach((x) => {
+    x.onclick = () => { addTagsArr.splice(+x.dataset.i, 1); renderAddTags(); };
+  });
+}
+
+function openAddSheet() {
+  addPeer = null; addTagsArr = [];
+  $('#addSearchWrap').hidden = false;
+  $('#addForm').hidden = true;
+  $('#btnAddBack').hidden = true;
+  $('#addQuery').value = '';
+  $('#addResults').innerHTML = '';
+  $('#addGreeting').value = '';
+  $('#addRemark').value = '';
+  $('#addTagInput').value = '';
+  $('#btnSendFriend').disabled = false;
+  $('#btnSendFriend').textContent = '发送';
+  renderAddTags();
+  const quick = ['你好，我是', '在群里看到你', '想加你聊聊'];
+  $('#addQuick').innerHTML = quick.map((t) => `<button type="button">${escapeHtml(t)}</button>`).join('');
+  $('#addQuick').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => { $('#addGreeting').value = b.textContent; $('#addGreeting').focus(); };
+  });
+  $('#sheetAdd').classList.add('open');
+  setTimeout(() => $('#addQuery').focus(), 140);
+}
+
+function pickAddPeer(u) {
+  addPeer = u;
+  $('#addPeer').innerHTML = `${avatarHtml(u.id, displayName(u), u.avatar)}<b>${escapeHtml(displayName(u))}</b>`;
+  $('#addSearchWrap').hidden = true;
+  $('#addForm').hidden = false;
+  $('#btnAddBack').hidden = false;
+  if (!$('#addGreeting').value.trim()) {
+    $('#addGreeting').value = '我是' + ((ME.profile && ME.profile.nickname) || ME.nickname || ME.username);
+  }
+  $('#addGreeting').focus();
+}
+
+async function sendFriendRequest() {
+  if (!addPeer) return;
+  const b = $('#btnSendFriend');
+  b.disabled = true;
+  b.textContent = '发送中…';
+  try {
+    await api('/friends/requests', {
+      method: 'POST',
+      body: JSON.stringify({
+        to_id: addPeer.id,
+        greeting: $('#addGreeting').value.trim(),
+        remark: $('#addRemark').value.trim(),
+        tags: addTagsArr,
+      }),
+    });
+    b.textContent = '已发送';
+    setTimeout(() => { $('#sheetAdd').classList.remove('open'); }, 650);
+  } catch (e) {
+    alert(e.message);
+    b.disabled = false;
+    b.textContent = '发送';
+  }
+}
+
+
+function ico(name) {
+  const P = {
+    user: '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20.5c0-3.6 3.4-5.6 7.5-5.6s7.5 2 7.5 5.6"/>',
+    phone: '<rect x="7" y="3" width="10" height="18" rx="2.4"/><path d="M10.5 18.2h3"/>',
+    key: '<path d="M8 10.5a4.7 4.7 0 1 0 0 9.4a4.7 4.7 0 1 0 0-9.4"/><path d="M11.3 11.9L19.6 3.6"/><path d="M15 8.2l3 3 3-3-3-3"/>',
+    save: '<path d="M5 4.5h11l3 3v12H5z"/><path d="M8 4.5v5h7v-5M8.5 19v-5h7v5"/>',
+    refresh: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.2h-4.2"/>',
+    qr: '<rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><path d="M14 14h2v2h-2zM18 14h2v6h-6v-2"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8.4 10.5V8a3.6 3.6 0 0 1 7.2 0v2.5"/>',
+    cloud: '<path d="M7 18.5h10a4 4 0 0 0 .4-8 6 6 0 0 0-11.6 1.6A3.4 3.4 0 0 0 7 18.5z"/>',
+    down: '<path d="M12 4v11"/><path d="M7 10.5 12 15.5l5-5"/><path d="M4.8 19.7h14.4"/>',
+  };
+  return `<span class="me-ico">${'<svg viewBox="0 0 24 24">' + (P[name] || P.user) + '</svg>'}</span>`;
+}
+
+// ============ 编辑资料：头像 / 昵称 / 签名 ============
+// 头像在浏览器里裁成方形、压到 ~10KB 再上传：服务器只存这一份小图，一行 D1 放得下，
+// 也不用为此开 R2。WebP 优先（同画质更小），不支持就退 JPEG。
+const AV_MAX_BYTES = 10 * 1024;
+let PFAV = '';
+
+function b64Bytes(dataUrl) {
+  const i = dataUrl.indexOf(',');
+  const body = i >= 0 ? dataUrl.slice(i + 1) : dataUrl;
+  const pad = body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((body.length * 3) / 4) - pad);
+}
+function supportsWebp() {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    return c.toDataURL('image/webp').indexOf('data:image/webp') === 0;
+  } catch { return false; }
+}
+// 先压质量，再降边长，直到 ≤10KB；返回实际字节数给界面显示
+async function compressAvatar(file, maxBytes = AV_MAX_BYTES) {
+  const objUrl = URL.createObjectURL(file);
+  let img;
+  try {
+    img = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('这张图打不开'));
+      i.src = objUrl;
+    });
+  } finally { setTimeout(() => URL.revokeObjectURL(objUrl), 1500); }
+  const type = supportsWebp() ? 'image/webp' : 'image/jpeg';
+  const side = Math.min(img.width, img.height);
+  const canvas = document.createElement('canvas');
+  const g = canvas.getContext('2d');
+  let best = null;
+  for (const size of [256, 224, 192, 160, 128, 96]) {
+    canvas.width = canvas.height = size;
+    g.clearRect(0, 0, size, size);
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+    for (const q of [0.82, 0.7, 0.6, 0.5, 0.42]) {
+      const out = canvas.toDataURL(type, q);
+      const bytes = b64Bytes(out);
+      if (!best || bytes < best.bytes) best = { url: out, bytes, size };
+      if (bytes <= maxBytes) return { url: out, bytes, size };
+    }
+  }
+  return best || { url: '', bytes: 0, size: 0 };
+}
+const kb = (n) => (n / 1024).toFixed(1) + ' KB';
+
+function openProfileEdit() {
+  const cur = ME.profile || {};
+  PFAV = cur.avatar || '';
+  $('#sheetTitle').textContent = '编辑资料';
+  pinSheet(`
+    <div class="pf-edit">
+      <div class="pf-av-wrap">
+        <div class="avatar pf-av" id="pfAv"></div>
+        <button class="pf-cam" id="pfPick" type="button" aria-label="换头像">
+          <svg viewBox="0 0 24 24"><path d="M3.5 8.5h3l1.6-2.4h7.8l1.6 2.4h3v10.4H3.5z"/><circle cx="12" cy="13.4" r="3.2"/></svg>
+        </button>
+        <input type="file" id="pfFile" accept="image/*" style="display:none">
+      </div>
+      <div class="pf-tip" id="pfTip">点头像换一张 · 在本机压到 10KB 以内才上传</div>
+      <div class="pf-label">昵称</div>
+      <input class="field" id="pfNick" maxlength="24" placeholder="想让人怎么叫你" autocomplete="off">
+      <div class="pf-count"><span id="pfNickN">0</span>/24</div>
+      <div class="pf-label">签名</div>
+      <textarea class="field" id="pfBio" maxlength="80" placeholder="一句话介绍自己"></textarea>
+      <div class="pf-count"><span id="pfBioN">0</span>/80</div>
+      <button class="primary" id="pfSave" style="margin-top:14px">保存</button>
+      <button class="pf-cancel" id="pfCancel" type="button">取消</button>
+      <div class="pf-rownote">只改显示名，不改 YAONET 统一账号名。保存后，正在和你聊天的人会看到新昵称和头像。</div>
+      <div class="hint" id="pfHint"></div>
+    </div>`);
+  $('#sheetRk').classList.add('open');
+  const paint = () => {
+    const av = $('#pfAv');
+    av.innerHTML = PFAV ? `<img src="${escapeHtml(PFAV)}" alt="">` : escapeHtml(initial(displayName(ME)));
+    const [a, b] = colorOf(ME.id);
+    av.style.background = PFAV ? '#eef1ee' : `linear-gradient(160deg,${a},${b})`;
+    av.style.color = '#fff';
+  };
+  paint();
+  const nick = $('#pfNick'), bio = $('#pfBio');
+  nick.value = cur.nickname || '';
+  bio.value = cur.bio || '';
+  const sync = () => { $('#pfNickN').textContent = nick.value.length; $('#pfBioN').textContent = bio.value.length; };
+  sync();
+  nick.oninput = sync; bio.oninput = sync;
+  $('#pfPick').onclick = () => $('#pfFile').click();
+  $('#pfFile').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    $('#pfTip').textContent = '正在压…';
+    try {
+      const r = await compressAvatar(f);
+      PFAV = r.url;
+      paint();
+      $('#pfTip').textContent = `已压到 ${kb(r.bytes)}（${r.size}×${r.size}${r.url.includes('webp') ? ' · WebP' : ' · JPEG'}）`;
+    } catch (err) {
+      $('#pfTip').textContent = err.message || '压不了这张图，换一张试试';
+    }
+    e.target.value = '';
+  };
+  $('#pfCancel').onclick = () => { $('#sheetRk').classList.remove('open'); $('#sheetTitle').textContent = '恢复密码'; };
+  $('#pfSave').onclick = async () => {
+    const payload = { nickname: nick.value.trim(), bio: bio.value.trim(), avatar: PFAV || '' };
+    if (payload.nickname.length > 24) { $('#pfHint').textContent = '昵称最多 24 个字'; return; }
+    $('#pfSave').disabled = true;
+    $('#pfHint').textContent = '保存中…';
+    try {
+      const r = await api('/profile', { method: 'PATCH', body: JSON.stringify(payload) });
+      ME.profile = r.profile || payload;
+      $('#sheetRk').classList.remove('open');
+      $('#sheetTitle').textContent = '恢复密码';
+      renderMePane();
+      renderConvs();
+      if (CUR) {
+        const meta = CONVS.find((c) => c.id === CUR.id);
+        if (meta) { CUR.members = meta.members || CUR.members; renderTitle(); }
+      }
+      toast('资料已更新');
+    } catch (e) {
+      $('#pfHint').textContent = e.message || '保存失败';
+      $('#pfSave').disabled = false;
+    }
+  };
+}
+
+// ============ 下载中心：把语音识别资源装进 Cache API（等价于应用内部持久化目录） ============
+const DL_FILES = [
+  ['/lib/transformers.min.js', 873307],
+  ['/lib/ort-wasm-simd-threaded.jsep.mjs', 44484],
+  ['/lib/ort-wasm-simd-threaded.jsep.wasm', 21596019],
+  ['/models/whisper-tiny/config.json', 2243],
+  ['/models/whisper-tiny/preprocessor_config.json', 339],
+  ['/models/whisper-tiny/generation_config.json', 3772],
+  ['/models/whisper-tiny/tokenizer_config.json', 282683],
+  ['/models/whisper-tiny/tokenizer.json', 2480466],
+  ['/models/whisper-tiny/onnx/encoder_model_int8.onnx', 11726462],
+  ['/models/whisper-tiny/onnx/decoder_model_merged_int8.onnx', 30719241],
+];
+const DL_TOTAL = DL_FILES.reduce((a, f) => a + f[1], 0);
+const DL_CACHE = 'yn-asr-v1';
+const DL_META = '/__asr_meta';
+let DL_RUNNING = false;
+
+function dlFmt(n) { return (n / 1048576).toFixed(1) + ' MB'; }
+
+async function dlInfo() {
+  try {
+    const c = await caches.open(DL_CACHE);
+    const meta = await c.match(DL_META);
+    const m = meta ? await meta.json() : null;
+    return { done: !!(m && m.done), bytes: (m && m.bytes) || 0 };
+  } catch (e) { return { done: false, bytes: 0 }; }
+}
+
+async function renderDlState() {
+  const st = $('#dlState'), hint = $('#dlHint'), row = $('#dlRow');
+  if (!st) return;
+  const s = await dlInfo();
+  if (!document.body.contains(st)) return;
+  if (s.done) { st.textContent = '已下载 ' + dlFmt(s.bytes); if (hint) hint.textContent = '重新下载'; }
+  else { st.textContent = '未下载 · 共 ' + dlFmt(DL_TOTAL); if (hint) hint.textContent = '开始'; }
+  if (row) row.onclick = () => { if (!DL_RUNNING) runDownload(); };
+}
+
+async function runDownload() {
+  if (DL_RUNNING) return;
+  DL_RUNNING = true;
+  const st = $('#dlState'), hint = $('#dlHint'), track = $('#dlTrackRow'), fill = $('#dlFill');
+  if (hint) hint.textContent = '下载中…';
+  if (track) track.style.display = '';
+  let got = 0;
+  const paint = () => {
+    if (fill) fill.style.width = Math.min(100, (got / DL_TOTAL) * 100).toFixed(1) + '%';
+    if (st) st.textContent = dlFmt(got) + ' / ' + dlFmt(DL_TOTAL);
+  };
+  try {
+    const cache = await caches.open(DL_CACHE);
+    for (const [url, size] of DL_FILES) {
+      if (await cache.match(url)) { got += size; paint(); continue; }
+      const r = await fetch(url, { cache: 'no-store' });
+      if (!r.ok) throw new Error(url.replace(/.*\//, '') + ' ' + r.status);
+      const chunks = [];
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value); got += value.byteLength; paint();
+      }
+      await cache.put(url, new Response(new Blob(chunks), {
+        status: 200,
+        headers: { 'content-type': r.headers.get('content-type') || 'application/octet-stream' },
+      }));
+    }
+    await cache.put(DL_META, new Response(JSON.stringify({ done: true, bytes: got, at: Date.now() }), {
+      headers: { 'content-type': 'application/json' },
+    }));
+    if (st) st.textContent = '已下载 ' + dlFmt(got);
+    if (hint) hint.textContent = '重新下载';
+    toast('资源已装进本机，语音输入不用再等');
+  } catch (e) {
+    if (st) st.textContent = '下载中断';
+    if (hint) hint.textContent = '重试';
+    toast('下载失败：' + ((e && e.message) || e));
+  } finally {
+    DL_RUNNING = false;
+    if (track) setTimeout(() => { track.style.display = 'none'; if (fill) fill.style.width = '0'; }, 900);
+  }
+}
+
+function renderMePane() {
+  if (!ME) return;
+  const [ca, cb] = colorOf(ME.id);
+  const role = ME.role === 'admin' ? '管理员' : '成员';
+  $('#mePane').innerHTML = `
+    <div class="profile-card" id="pfCard">
+      ${avatarHtml(ME.id, displayName(ME), (ME.profile && ME.profile.avatar) || '')}
+      <div style="min-width:0;flex:1">
+        <div class="pf-name"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(displayName(ME))}</span><span class="pf-badge">${role}</span></div>
+        <div class="pf-sub">@${escapeHtml(ME.username)}</div>
+        <div class="pf-sub" style="${(ME.profile && ME.profile.bio) ? '' : 'font-style:italic'}">${escapeHtml((ME.profile && ME.profile.bio) || '点一下写签名、换头像')}</div>
+      </div>
+      <div class="pf-chev">›</div>
+    </div>
+
+    <div class="me-sec">账号</div>
+    <div class="me-group">
+      <div class="me-row clickable" id="rowUid"><span class="me-label">${ico('user')}账号 ID</span><span>${escapeHtml(ME.id)}</span></div>
+      <div class="me-row"><span class="me-label">${ico('lock')}统一账号</span><span>OIDC · 已登录</span></div>
+      <div class="me-row"><span class="me-label">${ico('phone')}本机设备</span><span id="meDevice">读取中…</span></div>
+    </div>
+
+    <div class="me-sec">安全与备份</div>
+    <div class="me-group">
+      <div class="me-row clickable" id="rkRow"><span class="me-label">${ico('key')}恢复与备份</span><span id="rkState">检查中…</span></div>
+      <div class="me-row"><span class="me-label">${ico('save')}备份覆盖密钥</span><span id="bkKeys">读取中…</span></div>
+      <div class="me-row"><span class="me-label">${ico('refresh')}备份更新方式</span><span id="bkAuto">读取中…</span></div>
+    </div>
+
+    <div class="me-sec">下载中心</div>
+    <div class="me-group">
+      <div class="me-row"><span class="me-label">${ico('cloud')}语音识别资源<span class="tag-no">网页版 · 不推荐</span></span><span id="dlState">检查中…</span></div>
+      <div class="me-row" id="dlTrackRow" style="display:none;padding-top:2px;padding-bottom:10px">
+        <div style="flex:1;height:6px;border-radius:999px;background:#eceadf;overflow:hidden">
+          <i id="dlFill" style="display:block;height:100%;width:0;background:var(--accent);border-radius:999px;transition:width .18s"></i>
+        </div>
+      </div>
+      <div class="me-row clickable" id="dlRow"><span class="me-label">${ico('save')}提前下载</span><span id="dlHint" style="color:var(--accent);font-weight:700">开始</span></div>
+      <div class="me-row" style="padding-top:0;padding-bottom:12px;border-top:0">
+        <div style="font-size:12px;color:var(--muted);line-height:1.6">浏览器清缓存会把模型整份抹掉，
+          手机端只下一次、原生推理。</div>
+      </div>
+    </div>
+
+    <div class="me-sec">推荐</div>
+    <div class="me-group">
+      <div class="me-row clickable" id="getAppRow"><span class="me-label">${ico('down')}安装安卓客户端</span><span style="color:var(--accent);font-weight:700">去下载</span></div>
+    </div>
+
+    <div class="me-sec">登录设备</div>
+    <div class="me-group" id="meDevices"></div>
+
+    <div class="me-sec">连接</div>
+    <div class="me-group">
+      <div class="me-row" id="pairRow"><span class="me-label">${ico('lock')}身份</span><span>账号唯一 · 主密码派生</span></div>
+      <div class="me-row"><span class="me-label">${ico('lock')}加密方式</span><span>端到端 · 每会话一把密钥</span></div>
+      <div class="me-row"><span class="me-label">${ico('cloud')}服务器</span><span>chat.yaonet.de5.net</span></div>
+    </div>
+
+    <div style="padding:20px 12px 108px">
+      <button class="primary" style="width:100%;background:#f4f2ee;color:var(--ink)" id="btnLogout">退出登录</button>
+    </div>`;
+  if (DEVICE) $('#meDevice').textContent = DEVICE.id;
+  $('#pfCard').onclick = () => openProfileEdit();
+  const ru = $('#rowUid');
+  if (ru) ru.onclick = async () => {
+    try { await navigator.clipboard.writeText(ME.id); toast('账号 ID 已复制'); }
+    catch { toast(ME.id); }
+  };
+  $('#rkRow').onclick = openRecoverySheet;
+  const gar = $('#getAppRow');
+  if (gar) gar.onclick = () => { location.href = '/app'; };
+  renderMyDevices();
+  renderDlState();
+  collectConvKeys().then((ks) => { const e = $('#bkKeys'); if (e) e.textContent = ks.length + ' 组会话密钥'; }).catch(() => {});
+  api('/backup').then(async ({ backups }) => {
+    const st = $('#rkState');
+    if (!st) return;
+    const n = (backups || []).length;
+    if (!n) { st.textContent = '未设置 · 点此设置'; return; }
+    st.textContent = MASTER ? '已设置 · 本次会话自动续' : '已设置 · 需手动更新';
+  }).catch(() => {});
+  const e = $('#bkAuto');
+  if (e) e.textContent = MASTER ? '输入过主密码 · 自动续' : '未解锁 · 手动';
+}
+
+async function renderMyDevices() {
+  const box = $('#meDevices');
+  if (!box) return;
+  try {
+    const me = await api('/me');
+    MY_DEVICES = me.devices || [];
+  } catch {}
+  box.innerHTML = MY_DEVICES.map((d) => {
+    const self = DEVICE && d.id === DEVICE.id;
+    const when = new Date(d.created_at).toLocaleDateString('zh-CN');
+    const tag = String(d.id).slice(-6);
+    return `<div class="me-row"><span class="me-label">${ico('phone')}${escapeHtml(d.name || '浏览器')} <b style="color:var(--muted);font-weight:600">#${tag}</b></span>
+      <span>${self ? '本机 · ' + when : when + `<button class="kick" data-id="${d.id}">退出</button>`}</span></div>`;
+  }).join('') || '<div class="me-row"><span class="me-label">' + ico('phone') + '还没有登录记录</span><span></span></div>';
+  box.querySelectorAll('.kick').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('退出这台设备？它会立刻收不到新消息。')) return;
+      try {
+        await api('/devices/' + b.dataset.id, { method: 'DELETE' });
+        renderMyDevices();
+      } catch (e) { alert('失败：' + e.message); }
+    };
+  });
+}
+
+function renderTitle() {
+  const n = CONVS.reduce((sum, c) => {
+    const onScreen = CUR && CUR.id === c.id && document.body.classList.contains('chat-open');
+    return sum + (onScreen ? 0 : Math.max(0, (c.last_seq || 0) - (c.last_read_seq || 0)));
+  }, 0);
+  document.title = n ? `(${n > 99 ? '99+' : n}) YAONET · 聊天` : 'YAONET · 聊天';
+  const badge = $('#dockBadge');
+  if (badge) {
+    badge.hidden = !n;
+    badge.textContent = n > 99 ? '99+' : n;
+  }
+}
+
+async function loadConvs() {
+  const { conversations } = await api('/conversations');
+  CONVS = conversations;
+  // 本地已有这把密钥的会话，顺手把最后一条解密成预览：零网络、零额外请求
+  for (const c of CONVS) {
+    if (!c.last_body || !c.last_iv) continue;
+    // 优先内存，其次 IndexedDB（换页/刷新后仍能出预览）
+    const k = await getConvKey(c.id, c.last_epoch || 1);
+    if (!k) continue;
+    try {
+      const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(c.last_iv) }, k, unb64(c.last_body));
+      c.preview = JSON.parse(new TextDecoder().decode(raw)).t;
+    } catch {}
+  }
+  renderConvs();
+}
+
+function convLabel(c) {
+  if (c.kind === 'group') return c.title || '群聊';
+  const other = peerOf(c);
+  return other ? displayName(other) : '单聊';
+}
+
+function peerIdOf(c) {
+  const other = (c.members || []).find((m) => m.id !== ME.id);
+  return other ? other.id : '';
+}
+
+function convSub(c) {
+  if (c.preview) return c.preview;
+  // 系统消息是明文，列表里直接说「X 加入了群聊」，比「加密消息」有用
+  if (c.last_body && c.last_kind === 'system') return c.last_body;
+  if (c.last_body) return '🔒 加密消息';
+  return c.kind === 'group' ? (c.members || []).length + ' 人' : '还没有消息';
+}
+
+function convSeed(c) {
+  return c.kind === 'group' ? c.id : (peerIdOf(c) || c.id);
+}
+
+/** 置顶的永远在最前；同档按最后一条消息时间倒序（和服务端 ORDER BY 一致） */
+function sortConvs() {
+  CONVS.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
+    || ((b.last_at || 0) - (a.last_at || 0)));
+}
+
+function renderConvs() {
+  const box = $('#convList');
+  sortConvs();
+  renderTitle();
+  if (!CONVS.length) {
+    box.innerHTML = '<div class="empty">这里还很安静。<br>点右上角 + 找个人说说话。</div>';
+    return;
+  }
+  box.innerHTML = CONVS.map((c) => {
+    const label = convLabel(c);
+    const isCur = CUR && CUR.id === c.id;
+    // 手机端「返回列表」后 CUR 还留着，但会话已经不在屏幕上——
+    // 未读必须按「是否正看着」算，不能只看 CUR
+    const onScreen = isCur && document.body.classList.contains('chat-open');
+    const unread = onScreen ? 0 : Math.max(0, (c.last_seq || 0) - (c.last_read_seq || 0));
+    const online = isCur && c.kind !== 'group' && ONLINE.has(peerIdOf(c));
+    return `<a class="conv ${isCur ? 'active' : ''} ${c.pinned ? 'pinned' : ''}" href="#c=${c.id}" data-id="${c.id}">
+      <div class="avatar-wrap">${avatarHtml(convSeed(c), label, peerAvatarOf(c))}${online ? '<span class="presence"></span>' : ''}</div>
+      <div class="conv-main">
+        <div class="conv-title">${escapeHtml(label)}</div>
+        <div class="conv-sub">${escapeHtml(convSub(c))}</div>
+      </div>
+      <div class="conv-meta">
+        ${c.muted ? '<span class="conv-mute" title="消息免打扰"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13.7 21a2 2 0 0 1-3.4 0"/><path d="M18 8a6 6 0 0 0-9.3-5"/><path d="M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h13"/><path d="m2 2 20 20"/></svg></span>' : ''}
+        <span class="conv-time">${fmtListTime(c.last_at)}</span>
+        ${unread ? `<span class="badge">${unread > 99 ? '99+' : unread}</span>` : ''}
+      </div>
+    </a>`;
+  }).join('');
+
+}
+
+// ===== 会话行长按 / 右键：置顶、免打扰 =====
+// 网页端没有「聊天信息」整页，这两个开关就放在会话行上——长按（手机）或右键（桌面）弹出。
+let convPressTimer = null, convPressEl = null, convPressX = 0, convPressY = 0, convLongFired = false;
+
+function closeConvMenu() {
+  const m = document.getElementById('convMenu');
+  if (m) m.remove();
+}
+
+async function patchPrefs(convId, patch) {
+  const r = await fetch('/api/conversations/' + encodeURIComponent(convId) + '/prefs', {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  const c = CONVS.find((x) => x.id === convId);
+  if (c) {
+    if (typeof d.pinned === 'boolean') c.pinned = d.pinned;
+    if (typeof d.muted === 'boolean') c.muted = d.muted;
+  }
+  if (CUR && CUR.id === convId) {
+    if (typeof d.pinned === 'boolean') CUR.pinned = d.pinned;
+    if (typeof d.muted === 'boolean') CUR.muted = d.muted;
+  }
+  renderConvs();
+  return d;
+}
+
+function openConvMenu(el, x, y) {
+  closeConvMenu();
+  const id = el.dataset.id;
+  const c = CONVS.find((v) => v.id === id);
+  if (!c) return;
+  const menu = document.createElement('div');
+  menu.className = 'msg-menu';
+  menu.id = 'convMenu';
+  menu.innerHTML =
+    `<button data-act="pin">${c.pinned ? '取消置顶' : '置顶聊天'}</button>` +
+    `<button data-act="mute">${c.muted ? '取消消息免打扰' : '消息免打扰'}</button>` +
+    `<button data-act="cancel" class="mm-danger">取消</button>`;
+  document.body.appendChild(menu);
+  const r = menu.getBoundingClientRect();
+  const left = Math.min(Math.max(8, x - 24), window.innerWidth - r.width - 8);
+  const top = Math.min(y + 10, window.innerHeight - r.height - 12);
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+  menu.style.setProperty('--ox', (x - left) + 'px');
+  menu.style.setProperty('--oy', '0px');
+  menu.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'pin' || act === 'mute') {
+      b.textContent = '处理中…';
+      try {
+        await patchPrefs(id, act === 'pin' ? { pinned: !c.pinned } : { muted: !c.muted });
+        closeConvMenu();
+      } catch (err) {
+        b.textContent = '失败：' + (err && err.message ? err.message : '网络错误');
+        setTimeout(closeConvMenu, 1600);
+      }
+      return;
+    }
+    closeConvMenu();
+  });
+}
+
+// 收到/发出消息后只改这一条，不再整表重新请求服务器
+function touchConv(convId, patch) {
+  const c = CONVS.find((x) => x.id === convId);
+  if (!c) return;
+  Object.assign(c, patch);
+  renderConvs();
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ============ 打开会话 ============
+async function openConv(id) {
+  const meta = CONVS.find((c) => c.id === id);
+  if (!meta) return;
+  // 先把地址栏变成 #c=<id>（浏览器自己记一条历史），随后 hashchange 再进来真正渲染
+  if (location.hash !== '#c=' + id) { navTo('#c=' + id); return; }
+  if (CUR && CUR.id === id && document.body.classList.contains('chat-open') && MSGS.length) return;
+  CUR = { ...meta, lastSeq: 0, peerRead: meta.peer_read || 0 };
+  MSGS = [];
+  ONLINE = new Set();
+  document.body.classList.remove('no-conv');
+  document.body.classList.add('chat-open');
+  $('#btnBack').style.display = 'grid';
+  const [ca, cb] = colorOf(convSeed(meta));
+  $('#chatTitle').textContent = convLabel(meta);
+  $('#chatTitle').style.cursor = meta.kind === 'group' ? 'pointer' : '';
+  $('#chatTitle').onclick = () => { if (CUR && CUR.kind === 'group') openGroupSheet(); };
+  const pav = meta.kind === 'dm' ? peerAvatarOf(meta) : '';
+  $('#chatAvatar').innerHTML = pav ? `<img src="${escapeHtml(pav)}" alt="">` : escapeHtml(initial(convLabel(meta)));
+  $('#chatAvatar').style.background = pav ? '#eef1ee' : `linear-gradient(160deg,${ca},${cb})`;
+  $('#chatAvatar').style.color = '#fff';
+  renderHeader();
+  $('#msgs').innerHTML = '';
+  $('#input').disabled = true;
+  $('#btnSend').disabled = true;
+  renderConvs();
+  connectWs(id);
+
+  const memberIds = (meta.members || []).map((m) => m.id);
+  const epoch = meta.epoch || 1;
+  try {
+    const quick = await getConvKey(id, epoch);
+    if (quick) EPOCHS.set(id, epoch);
+    CUR.epoch = EPOCHS.get(id) || epoch;
+    if (!quick) {
+      // 本地没有这一轮密钥才走网络；不挡首屏，拿到再补提示
+      ensureConvKey(id, epoch, memberIds).then((key) => {
+        CUR.epoch = EPOCHS.get(id) || epoch;
+        if (FELL_BACK) $('#msgs').insertAdjacentHTML('beforeend',
+          '<div class="locknote"><span>没等到你的另一台设备，已用新密钥继续；之前的历史在这台设备上读不到</span></div>');
+        if (!key) $('#chatSub').textContent = '还没有可用密钥，等对方上线后再发一条';
+      }).catch((e) => { console.warn('key', e); $('#chatSub').textContent = '密钥没拿到，重进一次试试'; });
+    }
+  } catch (e) {
+    console.warn('key', e);
+  }
+
+  const seen = meta.last_read_seq || 0;
+  let marked = false;
+  const renderBatch = async (list) => {
+    for (const m of list) {
+      if (!marked && m.seq > seen && m.sender_id !== ME.id) {
+        $('#msgs').insertAdjacentHTML('beforeend', '<div class="unread-sep"><span>以下为新消息</span></div>');
+        marked = true;
+      }
+    }
+    await prefetchEpochKeys(id, list);
+    for (const m of list) await appendMessage(m, false, true);
+    jumpBottom();
+  };
+  try {
+    // ① 先用本地缓存把界面铺满（不发请求）
+    const cached = await msgList(id, 400);
+    if (cached.length) await renderBatch(cached);
+    // ② 只拉本地没有的那一段；一条 200 的窗口，满窗继续拉，直到拿完
+    let after = cached.length ? cached[cached.length - 1].seq : 0;
+    // 本地已经追平服务器最新 seq：这次进会话一次 D1 都不读
+    const upToDate = after && after >= (meta.last_seq || 0);
+    for (let round = 0; !upToDate && round < 20; round++) {
+      const { messages } = await api('/conversations/' + id + '/messages?after=' + after + '&limit=200');
+      if (!messages || !messages.length) break;
+      await renderBatch(messages);
+      await msgPutAll(id, messages);
+      after = messages[messages.length - 1].seq;
+      if (messages.length < 200) break;
+    }
+    if (cached.length) msgTrim(id);
+  } catch (e) {
+    console.warn('history', e);
+  }
+  $('#input').disabled = false;
+  $('#btnSend').disabled = false;
+  if (!MSGS.length) renderEmptyChat();
+  scheduleBackup(12000);
+
+  // 先问一次谁在线，再挂 WS（WS 的 presence 广播会持续更新）；不挡首屏
+  api('/conversations/' + id + '/presence').then((p) => {
+    ONLINE = new Set(p.online || []);
+    renderHeader();
+    renderConvs();
+  }).catch(() => {});
+
+  markRead();
+}
+
+function renderHeader() {
+  if (!CUR) return;
+  const sub = $('#chatSub');
+  if (CUR.kind === 'group') {
+    const total = (CUR.members || []).length;
+    const on = (CUR.members || []).filter((m) => ONLINE.has(m.id)).length;
+    sub.innerHTML = `${on ? '<i class="ondot"></i>' : ''}${total} 人 · ${on} 人在线 · 端到端加密`;
+  } else {
+    const pid = peerIdOf(CUR);
+    const on = ONLINE.has(pid);
+    sub.innerHTML = `${on ? '<i class="ondot"></i>在线' : '<i class="offdot"></i>离线'} · 端到端加密`;
+  }
+  // 通话只对单聊开放：群里没有 1:1 的对方，也还没有多人通话的拓扑
+  const dm = CUR.kind === 'dm';
+  $('#btnSide').hidden = !dm;
+  if (!dm) $('#callPop').hidden = true;
+}
+
+function renderEmptyChat() {
+  const label = convLabel(CUR);
+  const [a, b] = colorOf(CUR.id);
+  $('#msgs').innerHTML = `<div class="chat-empty"><div>
+    <div class="big" style="background:linear-gradient(160deg,${a},${b})">${initial(label)}</div>
+    <div style="font-weight:700;color:var(--ink);font-size:15px">${escapeHtml(label)}</div>
+    <div>还没有消息，说句话开个头吧。<br>内容在发送前就加密好了。</div>
+  </div></div>`;
+}
+
+// 服务器回了真 seq：不重建气泡，就地把它「认领」过来，否则用户会看到消息消失又重新弹一次
+async function settlePending(tmpSeq, m) {
+  const idx = MSGS.findIndex((x) => x.seq === tmpSeq);
+  const el = document.querySelector('#msgs .msg[data-seq="' + tmpSeq + '"]');
+  if (idx < 0 || !el) {
+    MSGS = MSGS.filter((x) => x.seq !== tmpSeq);
+    if (el) el.remove();
+    return appendMessage(m);
+  }
+  if (MSGS.some((x, i) => i !== idx && x.seq === m.seq)) { // WS 抢先插了真身
+    el.remove(); MSGS.splice(idx, 1); return;
+  }
+  const it = MSGS[idx];
+  it.seq = m.seq; it.pending = false; it.at = m.created_at; it.id = m.id;
+  sortMsgs();
+  el.dataset.seq = String(m.seq);
+  el.classList.remove('pending');
+  el.classList.remove('anim'); // 已经入过场了，别再放一次
+  const t = el.querySelector('.ticks');
+  if (t) {
+    const wrap = document.createElement('span');
+    wrap.innerHTML = tickHtml(it, true);
+    t.replaceWith(wrap.firstElementChild);
+  }
+  CUR.lastSeq = Math.max(CUR.lastSeq || 0, m.seq);
+  msgPut(CUR.id, m);
+}
+
+async function appendMessage(m, scroll = true, noNet = false) {
+  if (MSGS.some((x) => x.seq === m.seq)) return;
+  // 自己发的真实消息到达，而本地有临时气泡：走认领，别删了重插
+  if (!m.pending && ME && m.sender_id === ME.id) {
+    const p = MSGS.find((x) => x.pending);
+    if (p) return settlePending(p.seq, m);
+  }
+  const ep = m.epoch || 1;
+  // 撤回的消息服务端已经把密文清空了，再去解密只会得到 null，然后被当成「旧消息解不开」——
+  // 必须先认 revoked 这一档，才轮得到解密
+  const revoked = !!m.revoked_at;
+  // pending = 本机刚发出、服务器还没回 seq 的气泡：直接显示明文，不尝试解密
+  // system = 「谁进谁出」这类系统消息，本来就是明文，也不该去解密
+  let text = revoked ? '' : (m.kind === 'system' ? (m.body || '')
+    : (m.pending ? (m._text || '') : await decryptText(CUR.id, ep, m.body, m.iv)));
+  if (!m.pending && text === null && !noNet) {
+    // 缺这一轮的密钥：先按「自己的信封」补拉一次（新旧 epoch 都适用）。
+    // 旧代码只处理 ep > CUR.epoch，于是换设备/恢复备份后，历史消息永远是「解不开」。
+    try {
+      if (ep > (CUR.epoch || 1)) {
+        const k = await ensureConvKey(CUR.id, ep, (CUR.members || []).map((x) => x.id));
+        if (k) text = await decryptText(CUR.id, ep, m.body, m.iv);
+      }
+      if (text === null && (await fetchEpochKey(CUR.id, ep))) {
+        text = await decryptText(CUR.id, ep, m.body, m.iv);
+      }
+      if (text !== null && ep > (CUR.epoch || 1)) CUR.epoch = ep; // 之后回话也用最新一轮
+    } catch {}
+  }
+  const item = {
+    seq: m.seq,
+    id: m.id,
+    mine: m.sender_id === ME.id,
+    sender: m.sender_id,
+    text,
+    at: m.created_at,
+    kind: m.kind,
+    pending: !!m.pending,
+    revoked,
+  };
+  MSGS.push(item);
+  sortMsgs();
+  if (!item.pending) msgPut(CUR.id, m); // 落本地缓存（密文原样）；临时气泡不写
+  CUR.lastSeq = Math.max(CUR.lastSeq || 0, m.seq);
+  const idx = MSGS.findIndex((x) => x.seq === item.seq);
+  const prev = idx > 0 ? MSGS[idx - 1] : null;
+  const atBottom = nearBottom(); // 必须在插入前判断：插入后 scrollHeight 就变了
+  if (item.revoked) {
+    const box = $('#msgs');
+    box.insertAdjacentHTML('beforeend', bubbleHtml(item, prev));
+  } else if (item.text === null) insertLockNote(prev, item);
+  else {
+    const box = $('#msgs');
+    box.insertAdjacentHTML('beforeend', bubbleHtml(item, prev));
+    // 只有「新来的」气泡做入场，历史批量渲染（noNet）不做，否则 400 条一起跳
+    if (!noNet) {
+      const el = box.lastElementChild;
+      if (el && el.classList.contains('msg')) el.classList.add('anim');
+    }
+  }
+  if (scroll) {
+    // 自己发的永远跟到底；别人的，只有本来就在底部时才自动跟
+    if (item.mine || atBottom || noNet) smoothToBottom(noNet ? 0 : 260);
+    else $('#btnDown').classList.add('show');
+  }
+}
+
+// ============ 滚动（Telegram 同样是自己算帧，不用原生 smooth）============
+let SCROLL_RAF = null;
+function nearBottom() {
+  const b = $('#msgs');
+  return b.scrollHeight - b.scrollTop - b.clientHeight < 120;
+}
+function jumpBottom() { const b = $('#msgs'); b.scrollTop = b.scrollHeight; }
+function smoothToBottom(ms = 260) {
+  const b = $('#msgs');
+  if (SCROLL_RAF) cancelAnimationFrame(SCROLL_RAF);
+  const from = b.scrollTop, to = b.scrollHeight - b.clientHeight, d = to - from;
+  if (d <= 1) { SCROLL_RAF = null; return; }
+  const t0 = performance.now();
+  const step = (t) => {
+    const p = Math.min(1, (t - t0) / ms);
+    b.scrollTop = from + d * (1 - Math.pow(1 - p, 3)); // easeOutCubic
+    if (p < 1) SCROLL_RAF = requestAnimationFrame(step);
+    else SCROLL_RAF = null;
+  };
+  SCROLL_RAF = requestAnimationFrame(step);
+}
+
+function dayLabel(ts) {
+  const d = new Date(ts); const now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = (day(now) - day(d)) / 86400000;
+  if (diff === 0) return '今天';
+  if (diff === 1) return '昨天';
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+// 解不开的消息不逐条占位，而是把连续的一串收成一条提示，避免整屏「错误墙」
+function insertLockNote(prev, item) {
+  const box = $('#msgs');
+  const last = box.lastElementChild;
+  const daySep = !prev || dayLabel(prev.at) !== dayLabel(item.at)
+    ? `<div class="daysep"><span>${dayLabel(item.at)}</span></div>` : '';
+  if (last && last.classList.contains('locknote') && last.dataset.n) {
+    const n = Number(last.dataset.n || 1) + 1;
+    last.dataset.n = String(n);
+    last.querySelector('span').textContent = `${n} 条旧消息只有原设备能解开`;
+    return;
+  }
+  box.insertAdjacentHTML('beforeend',
+    `${daySep}<div class="locknote" data-n="1"><span>1 条旧消息只有原设备能解开</span></div>`);
+}
+
+function tickHtml(item, animate) {
+  if (!item.mine) return '';
+  const pop = animate ? ' pop' : '';
+  if (item.pending) {
+    // Telegram 的发送中就是个静态小表盘：外圈 + 时针分针
+    return `<span class="ticks sending${pop}" title="发送中"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="6" cy="6" r="4.6"/><path d="M6 3.3V6l2.1 1.35"/></svg></span>`;
+  }
+  const read = CUR && item.seq <= (CUR.peerRead || 0);
+  return `<span class="ticks${read ? ' read' : ''}${pop}"><svg viewBox="0 0 22 12">
+    <path d="M1.6 6.4L5 9.8l7-8.2"/>
+    <path class="t2" transform="translate(9 0)" d="M1.6 6.4L5 9.8l7-8.2"/></svg></span>`;
+}
+
+function bubbleHtml(item, prev) {
+  if (item.kind === 'system') {
+    const sep = !prev || dayLabel(prev.at) !== dayLabel(item.at)
+      ? `<div class="daysep"><span>${dayLabel(item.at)}</span></div>` : '';
+    return `${sep}<div class="sysmsg" data-seq="${item.seq}"><span>${escapeHtml(item.text || '')}</span></div>`;
+  }
+  if (item.revoked) {
+    const sep = !prev || dayLabel(prev.at) !== dayLabel(item.at)
+      ? `<div class="daysep"><span>${dayLabel(item.at)}</span></div>` : '';
+    return `${sep}<div class="revoked" data-seq="${item.seq}"><span>${item.mine ? '你' : escapeHtml(nameOf(item.sender))}撤回了一条消息</span></div>`;
+  }
+  const tick = tickHtml(item);
+  // 解不开的消息不摆成一条正经气泡，否则历史里全是「错误墙」
+  const body = item.text === null
+    ? '<span class="locked">🔒 这条只有原设备能解开</span>'
+    : escapeHtml(item.text);
+  const grouped = prev && prev.sender === item.sender && (item.at - prev.at) < 3 * 60000;
+  const sep = !prev || dayLabel(prev.at) !== dayLabel(item.at)
+    ? `<div class="daysep"><span>${dayLabel(item.at)}</span></div>`
+    : '';
+  return `${sep}<div class="msg ${item.mine ? 'me' : ''} ${grouped ? 'grouped' : ''} ${item.pending ? 'pending' : ''} ${item.text === null ? 'bare' : ''}" data-seq="${item.seq}">
+    <div class="bubble">${body}<span class="meta">${tick}${fmtTime(item.at)}</span></div>
+  </div>`;
+}
+
+// 对方读了之后只改勾，不动别的 DOM
+function updateTicks() {
+  if (!CUR) return;
+  const peer = CUR.peerRead || 0;
+  document.querySelectorAll('#msgs .msg.me').forEach((el) => {
+    const seq = Number(el.dataset.seq || 0);
+    const t = el.querySelector('.ticks');
+    if (!t) return;
+    if (t.classList.contains('sending')) return;
+    const read = seq <= peer;
+    t.classList.toggle('read', read); // 第二勾靠 stroke-dashoffset 描出来
+  });
+}
+
+/**
+ * 把某条消息就地换成「已撤回」。本机撤回成功、或 WS 收到别人撤回，都走这里：
+ * 不动整屏，只找 data-seq 对应的那个节点换掉，顺序和日期分隔都还在。
+ */
+function applyRevoked(seq) {
+  const idx = MSGS.findIndex((x) => x.seq === seq);
+  if (idx < 0) return;
+  const it = MSGS[idx];
+  if (it.revoked) return;
+  const oldText = it.text;
+  it.revoked = true;
+  it.text = '';
+  msgPut(CUR.id, { id: it.id, seq: it.seq, sender_id: it.sender, kind: 'text',
+    body: '', iv: '', epoch: CUR.epoch || 1, created_at: it.at, revoked_at: Date.now() });
+  const el = document.querySelector('#msgs .msg[data-seq="' + seq + '"]')
+    || document.querySelector('#msgs .revoked[data-seq="' + seq + '"]');
+  if (el) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = bubbleHtml(it, idx > 0 ? MSGS[idx - 1] : null);
+    // bubbleHtml 可能带日期分隔，取最后一个节点（真正的消息体）
+    const node = tmp.lastElementChild;
+    el.replaceWith(node);
+  }
+  // 列表预览如果正是这句话，也得跟着变
+  const c = CONVS.find((x) => x.id === CUR.id);
+  if (c && c.preview === oldText) c.preview = '';
+  renderConvs();
+}
+
+function closeMsgMenu() {
+  const m = document.getElementById('msgMenu');
+  if (m) m.remove();
+}
+function openMsgMenu(el, x, y) {
+  closeMsgMenu();
+  const seq = Number(el.dataset.seq || 0);
+  const item = MSGS.find((m) => m.seq === seq);
+  if (!item) return;
+  const menu = document.createElement('div');
+  menu.className = 'msg-menu';
+  menu.id = 'msgMenu';
+  const canCopy = typeof item.text === 'string' && item.text.length > 0;
+  // 撤回只给自己的、5 分钟内的、还没撤过的文字消息（和微信同一档时间）
+  const canRevoke = item.mine && !item.pending && !item.revoked && item.kind === 'text'
+    && item.seq > 0 && (Date.now() - item.at) <= 5 * 60 * 1000 && item.id;
+  menu.innerHTML =
+    `<button data-act="copy"${canCopy ? '' : ' disabled style="opacity:.45"'}>复制文字</button>` +
+    (canRevoke ? `<button data-act="revoke" class="mm-danger">撤回</button>` : '') +
+    `<button data-act="tip">${fmtTime(item.at)}</button>` +
+    `<button data-act="cancel" class="mm-danger">取消</button>`;
+  document.body.appendChild(menu);
+  const r = menu.getBoundingClientRect();
+  const left = Math.min(Math.max(8, x - 24), window.innerWidth - r.width - 8);
+  const top = Math.min(y + 10, window.innerHeight - r.height - 12);
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+  menu.style.setProperty('--ox', (x - left) + 'px');
+  menu.style.setProperty('--oy', '0px');
+  menu.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'copy' && canCopy) {
+      try {
+        await navigator.clipboard.writeText(item.text);
+        b.textContent = '已复制';
+        setTimeout(closeMsgMenu, 420);
+        return;
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = item.text; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); b.textContent = '已复制'; } catch {}
+        ta.remove(); setTimeout(closeMsgMenu, 420); return;
+      }
+    }
+    if (act === 'revoke') {
+      b.textContent = '撤回中…';
+      try {
+        const r = await fetch('/api/conversations/' + encodeURIComponent(CUR.id)
+          + '/messages/' + encodeURIComponent(item.id) + '/revoke', { method: 'POST', credentials: 'same-origin' });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+        closeMsgMenu();
+        applyRevoked(item.seq);
+      } catch (err) {
+        b.textContent = '撤回失败：' + (err && err.message ? err.message : '网络错误');
+        setTimeout(closeMsgMenu, 1600);
+      }
+      return;
+    }
+    if (act === 'tip') {
+      // 一条消息的时间/轮次信息，第二下关掉
+      b.textContent = `第 ${item.seq} 条 · ${new Date(item.at).toLocaleString('zh-CN', { hour12: false })}`;
+      return;
+    }
+    closeMsgMenu();
+  });
+}
+
+function nameOf(userId) {
+  const m = (CUR && CUR.members || []).find((x) => x.id === userId);
+  return m ? m.username : '对方';
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !CUR) return;
+  if (!WS || WS.readyState > WebSocket.OPEN) connectWs(CUR.id);
+  else syncMissed(CUR.id);
+});
+
+function connectWs(convId) {
+  if (WS) { try { WS.onclose = null; WS.close(); } catch {} }
+  clearTimeout(wsGuard);
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  WS = new WebSocket(proto + '://' + location.host + '/ws/' + convId);
+  // 握手卡死（DO 冷启动/中间层挂住）时不会自己报错，只能主动放弃重来
+  wsGuard = setTimeout(() => {
+    if (WS && WS.readyState === 0) { try { WS.close(); } catch {} }
+  }, 6000);
+  WS.onopen = () => {
+    clearTimeout(wsGuard);
+    WS_TRIES = 0;
+    syncMissed(convId); // 断线期间漏掉的那几条，重连就补上；没有就只是一次空查询
+  };
+  WS.onmessage = async (ev) => {
+    let data;
+    try { data = JSON.parse(ev.data); } catch { return; }
+    if (!CUR || CUR.id !== convId) return;
+
+    if (data.type === 'message' && data.message.conversation_id === convId) {
+      await appendMessage(data.message);
+      const mine = data.message.sender_id === ME.id;
+      // 只有在正看着这个会话时才上报已读；退回列表就该攒未读数
+      if (!mine) {
+        if (document.body.classList.contains('chat-open')) markRead();
+        $('#typing').textContent = '';
+      }
+      // 只更新这一条会话，不再整表重新请求服务器
+      const c = CONVS.find((x) => x.id === convId);
+      if (c) {
+        c.last_seq = Math.max(c.last_seq || 0, data.message.seq);
+        c.last_at = data.message.created_at;
+        const txt = (MSGS.find((m) => m.seq === data.message.seq) || {}).text;
+        if (txt) c.preview = txt;
+        // 会话开着就算已读；退回列表才累计未读
+        const open = document.body.classList.contains('chat-open');
+        if (!mine && open) c.last_read_seq = c.last_seq;
+        renderConvs();
+      }
+    } else if (data.type === 'revoked') {
+      // 会话内广播：别人撤回了，我们正开着这个会话
+      applyRevoked(data.seq);
+    } else if (data.type === 'presence') {
+      ONLINE = new Set(data.online || []);
+      renderHeader();
+      renderConvs();
+    } else if (data.type === 'read' && data.user_id !== ME.id) {
+      CUR.peerRead = Math.max(CUR.peerRead || 0, data.seq || 0);
+      updateTicks();
+    } else if (data.type === 'typing' && data.user_id !== ME.id) {
+      $('#typing').textContent = nameOf(data.user_id) + ' 正在输入…';
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(() => { $('#typing').textContent = ''; }, 2500);
+    }
+  };
+  WS.onclose = () => {
+    if (!CUR || CUR.id !== convId) return;
+    // 指数退避 1s→2s→4s…封顶 15s。固定间隔猛敲服务器是新手做法
+    WS_TRIES = Math.min(WS_TRIES + 1, 5);
+    const delay = Math.min(15000, 1000 * Math.pow(2, WS_TRIES - 1));
+    setTimeout(() => { if (CUR && CUR.id === convId) connectWs(convId); }, delay);
+  };
+}
+
+async function markRead() {
+  if (!CUR || !CUR.lastSeq) return;
+  const c = CONVS.find((x) => x.id === CUR.id);
+  if (c) { c.last_read_seq = Math.max(c.last_read_seq || 0, CUR.lastSeq); }
+  try { await api('/conversations/' + CUR.id + '/read', { method: 'POST', body: JSON.stringify({ seq: CUR.lastSeq }) }); } catch {}
+  renderConvs();
+}
+
+async function send() {
+  const box = $('#input');
+  const text = box.value.trim();
+  if (!text || !CUR) return;
+  box.value = '';
+  box.style.height = 'auto';
+  $('#btnSend').classList.remove('has-text');
+  const tmpSeq = -Date.now();
+  const pending = {
+    seq: tmpSeq, sender_id: ME.id, created_at: Date.now(), kind: 'text',
+    body: null, iv: null, epoch: CUR.epoch || 1, pending: true, _text: text,
+  };
+  await appendMessage(pending); // 立刻出现，右上角是转动的时钟
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const payload = await encryptText(CUR.id, CUR.epoch || 1, text);
+      const res = await api('/conversations/' + CUR.id + '/messages', {
+        method: 'POST',
+        body: JSON.stringify({ kind: 'text', ...payload, device_id: DEVICE ? DEVICE.id : '' }),
+      });
+      // 真身回来：临时气泡被 appendMessage 顺手收掉，新气泡带入场动画、勾号从单勾开始
+      if (res && res.message) await settlePending(tmpSeq, res.message);
+      touchConv(CUR.id, { preview: text, last_at: Date.now(), last_seq: CUR.lastSeq });
+      scheduleBackup(4000);
+      return;
+    } catch (e) {
+      // 成员变动后服务器会把 epoch 推上去，旧密钥发的消息一律拒收。这里自动换一轮再发一次
+      if (attempt === 0 && /轮换/.test(e.message)) {
+        try {
+          const { conversations } = await api('/conversations');
+          const meta = conversations.find((c) => c.id === CUR.id);
+          const ep = (meta && meta.epoch) || (CUR.epoch || 1) + 1;
+          const k = await ensureConvKey(CUR.id, ep, (CUR.members || []).map((x) => x.id));
+          if (k) { CUR.epoch = EPOCHS.get(CUR.id) || ep; continue; }
+        } catch {}
+      }
+      const el = document.querySelector('#msgs .msg[data-seq="' + tmpSeq + '"]');
+      if (el) {
+        el.classList.add('failed');
+        const t = el.querySelector('.ticks');
+        if (t) t.outerHTML = '<span class="ticks failed">!</span>';
+        el.title = '发送失败：' + e.message;
+      }
+      if (!box.value.trim()) { box.value = text; box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 120) + 'px'; }
+      alert('发送失败：' + e.message);
+      return;
+    }
+  }
+}
+
+// ============ 新建会话 ============
+let newKind = 'dm';
+let picked = new Set();
+
+function openNew() {
+  picked = new Set();
+  $('#userQuery').value = '';
+  $('#userResults').innerHTML = '';
+  $('#btnCreate').disabled = true;
+  $('#sheetNew').classList.add('open');
+}
+
+async function searchUsers() {
+  const q = $('#userQuery').value.trim();
+  if (!q) { $('#userResults').innerHTML = ''; return; }
+  try {
+    const { users } = await api('/users?q=' + encodeURIComponent(q));
+    $('#userResults').innerHTML = users.length
+      ? users.map((u) => `<div class="user-row" data-id="${u.id}" data-name="${escapeHtml(u.username)}">
+          <div class="avatar" style="width:30px;height:30px;border-radius:10px;font-size:13px">${initial(u.username)}</div>
+          <span class="name">${escapeHtml(u.username)}</span>
+          <span class="pick">选择</span></div>`).join('')
+      : '<div class="hint">没有找到。对方要先登录一次 IM。</div>';
+    $('#userResults').querySelectorAll('.user-row').forEach((row) => {
+      row.onclick = () => {
+        if (newKind === 'dm') {
+          picked = new Set([row.dataset.id]);
+          $('#userResults').querySelectorAll('.user-row').forEach((r) => r.classList.remove('on'));
+          row.classList.add('on');
+        } else {
+          if (picked.has(row.dataset.id)) { picked.delete(row.dataset.id); row.classList.remove('on'); }
+          else { picked.add(row.dataset.id); row.classList.add('on'); }
+        }
+        updateCreateState();
+      };
+    });
+    updateCreateState();
+  } catch (e) { /* 忽略 */ }
+}
+
+function updateCreateState() {
+  $('#btnCreate').disabled = picked.size === 0;
+}
+
+async function createConv() {
+  const body = newKind === 'dm'
+    ? { kind: 'dm', peer: [...picked][0] }
+    : { kind: 'group', title: $('#groupTitle').value.trim() || '新群聊', members: [...picked] };
+  try {
+    const res = await api('/conversations', { method: 'POST', body: JSON.stringify(body) });
+    $('#sheetNew').classList.remove('open');
+    await loadConvs();
+    await openConv(res.id);
+  } catch (e) {
+    if (String(e.message).includes('好友')) alert('还不是好友，先在联系人里发个好友申请。');
+    else alert('开不了这个会话：' + e.message);
+  }
+}
+
+// ============ 交互绑定 ============
+function wireUI() {
+  $('#btnNew').onclick = openNew;
+  $('#groupRename').onclick = openRenameSheet;
+  $('#btnRenameSave').onclick = saveRename;
+  $('#groupLeave').onclick = () => {
+    if (!confirm(GROUP_OWNER
+      ? '你是群主，退出后群主会交给最早加入的成员；只剩你一个人时群直接解散。确定退出？'
+      : '退出后这个群不再出现在你的列表里。确定退出？')) return;
+    leaveGroupNow();
+  };
+  $('#groupDisband').onclick = () => {
+    if (!confirm('解散这个群？所有人都不能再发消息，群从每个人的列表里消失。不可撤销。')) return;
+    disbandGroupNow();
+  };
+  $('#contactQuery').oninput = debounce(loadFriends, 220);
+  $('#btnAddFriend').onclick = openAddSheet;
+  $('#frEntry').onclick = openFrSheet;
+  $('#btnAddBack').onclick = openAddSheet;
+  $('#btnSendFriend').onclick = sendFriendRequest;
+  $('#btnSaveFriend').onclick = saveFriendEdit;
+  $('#btnDelFriend').onclick = deleteFriend;
+  $('#editTagInput').onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const v = $('#editTagInput').value.trim().slice(0, 12);
+    if (v && editTagsArr.length < 5 && !editTagsArr.includes(v)) { editTagsArr.push(v); renderEditTags(); }
+    $('#editTagInput').value = '';
+  };
+  $('#addTagInput').onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const v = $('#addTagInput').value.trim().slice(0, 12);
+    if (v && addTagsArr.length < 5 && !addTagsArr.includes(v)) { addTagsArr.push(v); renderAddTags(); }
+    $('#addTagInput').value = '';
+  };
+  $('#addQuery').oninput = debounce(async () => {
+    const q = $('#addQuery').value.trim();
+    const box = $('#addResults');
+    if (!q) { box.innerHTML = ''; return; }
+    try {
+      const { users } = await api('/users?q=' + encodeURIComponent(q));
+      if (!users.length) { box.innerHTML = '<div class="empty" style="padding:18px 0">没搜到这个人。</div>'; return; }
+      box.innerHTML = users.map((u) => {
+        const isFriend = FRIEND_IDS.has(u.id);
+        return `<div class="conv" data-id="${u.id}"${isFriend ? ' data-friend="1"' : ''}>
+          <div class="avatar-wrap">${avatarHtml(u.id, displayName(u), u.avatar)}</div>
+          <div class="conv-main"><div class="conv-title">${escapeHtml(displayName(u))}</div>
+          <div class="conv-sub">${escapeHtml(u.username)}</div></div>
+          ${isFriend ? '<span class="fr-state">已是好友</span>' : ''}
+        </div>`;
+      }).join('');
+      box.querySelectorAll('.conv').forEach((r) => {
+        r.onclick = () => {
+          if (r.dataset.friend) { alert('你们已经是好友了'); return; }
+          pickAddPeer(users.find((u) => u.id === r.dataset.id));
+        };
+      });
+    } catch (e) {
+      box.innerHTML = '<div class="empty" style="padding:18px 0">搜索失败，稍后再试。</div>';
+    }
+  }, 240);
+  $('#btnSec').onclick = openSecuritySheet;
+  $('#mePane').addEventListener('click', (e) => {
+    if (e.target.closest('#btnLogout')) { dropMaster(); location.href = '/api/auth/logout'; }
+  });
+  $('#btnLogout').onclick = () => { dropMaster(); location.href = '/api/auth/logout'; };
+  $('#btnBack').addEventListener('click', (e) => { e.preventDefault(); goBack(); });
+
+  // ===== 点按波纹（tweb：700ms，scale 0 → 2）=====
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target.closest('a.conv, .dock-btn, .icon-btn, .send, .msg-menu button, .me-row button');
+    if (!t || t.disabled) return;
+    const r = t.getBoundingClientRect();
+    if (getComputedStyle(t).position === 'static') t.style.position = 'relative';
+    t.style.overflow = 'hidden';
+    const size = Math.max(r.width, r.height) * 2.2;
+    const d = document.createElement('span');
+    d.className = 'rip';
+    d.style.width = d.style.height = size + 'px';
+    d.style.left = (e.clientX - r.left - size / 2) + 'px';
+    d.style.top = (e.clientY - r.top - size / 2) + 'px';
+    t.appendChild(d);
+    setTimeout(() => d.remove(), 720);
+  }, { passive: true });
+
+  // ===== 回到最新：离开底部就浮出来 =====
+  const msgsBox = $('#msgs');
+  msgsBox.addEventListener('scroll', () => {
+    $('#btnDown').classList.toggle('show', !nearBottom());
+  }, { passive: true });
+  $('#btnDown').addEventListener('click', () => {
+    smoothToBottom(260);
+    $('#btnDown').classList.remove('show');
+  });
+
+  // ===== 长按 / 右键：消息操作菜单（从触点放大出来）=====
+  let pressTimer = null, pressX = 0, pressY = 0, pressEl = null;
+  const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; pressEl = null; };
+  msgsBox.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.msg');
+    if (!el) return;
+    pressEl = el; pressX = e.clientX; pressY = e.clientY;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => {
+      if (pressEl) { openMsgMenu(pressEl, pressX, pressY); pressEl = null; }
+    }, 480);
+  });
+  msgsBox.addEventListener('pointermove', (e) => {
+    if (!pressTimer) return;
+    if (Math.abs(e.clientX - pressX) > 8 || Math.abs(e.clientY - pressY) > 8) cancelPress();
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => msgsBox.addEventListener(ev, cancelPress));
+  msgsBox.addEventListener('contextmenu', (e) => {
+    const el = e.target.closest('.msg');
+    if (!el) return;
+    e.preventDefault();
+    openMsgMenu(el, e.clientX, e.clientY);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.msg-menu')) closeMsgMenu();
+  }, true);
+
+  // 会话行的长按 / 右键
+  const convBox = $('#convList');
+  convBox.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.conv');
+    if (!el) return;
+    convPressEl = el; convPressX = e.clientX; convPressY = e.clientY;
+    clearTimeout(convPressTimer);
+    convPressTimer = setTimeout(() => {
+      if (convPressEl) { convLongFired = true; openConvMenu(convPressEl, convPressX, convPressY); convPressEl = null; }
+    }, 480);
+  });
+  convBox.addEventListener('pointermove', (e) => {
+    if (!convPressTimer) return;
+    if (Math.abs(e.clientX - convPressX) > 8 || Math.abs(e.clientY - convPressY) > 8) {
+      clearTimeout(convPressTimer); convPressTimer = null; convPressEl = null;
+    }
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => convBox.addEventListener(ev, () => {
+    clearTimeout(convPressTimer); convPressTimer = null; convPressEl = null;
+  }));
+  convBox.addEventListener('contextmenu', (e) => {
+    const el = e.target.closest('.conv');
+    if (!el) return;
+    e.preventDefault();
+    openConvMenu(el, e.clientX, e.clientY);
+  });
+  // 长按弹出菜单后，手指抬起会补一个 click，这里必须拦掉
+  convBox.addEventListener('click', (e) => {
+    if (convLongFired) { e.preventDefault(); e.stopPropagation(); convLongFired = false; }
+  }, true);
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.msg-menu')) closeConvMenu();
+  }, true);
+
+  document.querySelectorAll('.sheet').forEach((sheet) => {
+    sheet.onclick = (e) => { if (e.target === sheet) sheet.classList.remove('open'); };
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll('.sheet.open').forEach((s) => s.classList.remove('open'));
+  });
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.onclick = () => {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      newKind = tab.dataset.kind;
+      $('#groupTitle').hidden = newKind !== 'group';
+      picked = new Set();
+      $('#userResults').querySelectorAll('.user-row').forEach((r) => r.classList.remove('on'));
+      updateCreateState();
+    };
+  });
+
+  let searchTimer = null;
+  $('#userQuery').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(searchUsers, 260); };
+  $('#btnCreate').onclick = createConv;
+
+  const input = $('#input');
+  input.oninput = () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    $('#btnSend').classList.toggle('has-text', !!input.value.trim());
+    if (WS && WS.readyState === 1) {
+      const now = Date.now();
+      if (!input._last || now - input._last > 1500) { input._last = now; WS.send(JSON.stringify({ type: 'typing' })); }
+    }
+  };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  };
+
+// ============ 语音输入：本地 Whisper（模型就放在本站 /models 下） ============
+let ASR = null, ASR_LOADING = null;
+
+function asrTip(text, ms) {
+  let el = $('#asrTip');
+  if (!el) { el = document.createElement('div'); el.id = 'asrTip'; el.className = 'asr-tip'; document.body.appendChild(el); }
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  if (ms) el._t = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+async function loadASR() {
+  if (ASR) return ASR;
+  if (ASR_LOADING) return ASR_LOADING;
+  ASR_LOADING = (async () => {
+    asrTip('正在准备语音模型…');
+    const mod = await import('/lib/transformers.min.js');   // 自托管，不依赖任何 CDN
+    const { pipeline, env } = mod;
+    env.allowRemoteModels = false;          // 不去 HuggingFace 拉，全走本站
+    env.allowLocalModels = true;
+    env.localModelPath = '/models/';
+    env.backends.onnx.wasm.wasmPaths = '/lib/';
+    env.backends.onnx.wasm.numThreads = 1;  // 没有 crossOriginIsolated，单线程最稳
+    let done = 0;
+    const asr = await pipeline('automatic-speech-recognition', 'whisper-tiny', {
+      dtype: { encoder_model: 'int8', decoder_model_merged: 'int8' },
+      device: 'wasm',
+      progress_callback: (p) => {
+        if (p.status === 'progress' && p.loaded != null) {
+          done += 1;
+          asrTip('下载语音模型 ' + (p.loaded / 1048576).toFixed(1) + ' MB');
+        }
+      },
+    });
+    ASR = asr;
+    asrTip('语音已就绪', 1400);
+    return asr;
+  })();
+  try { return await ASR_LOADING; } catch (e) { ASR_LOADING = null; throw e; }
+}
+
+let REC = null, REC_CHUNKS = [], REC_STREAM = null, REC_AC = null, REC_AN = null;
+let REC_T0 = 0, REC_TIMER = null, REC_PEAKS = [], REC_RAF = 0, REC_CANCELLED = false;
+
+function fmtRec(ms) {
+  const t = ms / 1000;
+  const m = Math.floor(t / 60), sec = Math.floor(t % 60), d = Math.floor((t * 10) % 10);
+  return m + ':' + String(sec).padStart(2, '0') + ',' + d;
+}
+
+// 波形照 tweb 的 liveWaveform：柱宽 3、间距 3、圆角 1.5、最小高 3、画布高 36
+function drawRecWave() {
+  REC_RAF = 0;
+  const cv = $('#recWave');
+  if (!cv || !cv.clientWidth) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const BAR = 3, GAP = 3, step = BAR + GAP;
+  const cap = Math.max(1, Math.floor(w / step));
+  const ps = REC_PEAKS.slice(-cap);
+  const max = Math.max(0.05, ...ps);
+  ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#2f6b56';
+  ps.forEach((p, i) => {
+    const hh = Math.max(3, Math.round((p / max) * (h - 6)));
+    const x = i * step, y = (h - hh) / 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, BAR, hh, 1.5); else ctx.rect(x, y, BAR, hh);
+    ctx.fill();
+  });
+}
+
+async function fakeMicStream() {
+  const r = await fetch('/_asr_test.wav');
+  const ab = await r.arrayBuffer();
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  await ac.resume();
+  const buf = await ac.decodeAudioData(ab);
+  const dst = ac.createMediaStreamDestination();
+  const src = ac.createBufferSource();
+  src.buffer = buf; src.loop = true; src.connect(dst); src.start();
+  window.__fakeAC = ac;
+  return dst.stream;
+}
+
+async function startRec() {
+  if (REC) return;
+  window.__recStep = 'enter';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { asrTip('这个浏览器不支持录音', 1800); return; }
+  let stream;
+  window.__recStep = 'gum';
+  try { stream = /[?&]asrtest=1/.test(location.search) ? await fakeMicStream() : await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { window.__recStep = 'gum-fail:' + (e && e.name); asrTip('拿不到麦克风权限', 1800); return; }
+  window.__recStep = 'got-stream';
+  try {
+  REC_STREAM = stream;
+  REC_CANCELLED = false;
+  REC_CHUNKS = [];
+  REC_PEAKS = [];
+  const AC = window.AudioContext || window.webkitAudioContext;
+  REC_AC = new AC();
+  const src = REC_AC.createMediaStreamSource(stream);
+  REC_AN = REC_AC.createAnalyser();
+  REC_AN.fftSize = 1024;
+  src.connect(REC_AN);
+  REC = new MediaRecorder(stream);
+  REC.ondataavailable = (e) => { if (e.data && e.data.size) REC_CHUNKS.push(e.data); };
+  REC.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    clearInterval(REC_TIMER); REC_TIMER = null;
+    if (REC_AC) { try { REC_AC.close(); } catch {} }
+    REC_AC = null; REC_AN = null; REC_RAF = 0;
+    const box = document.querySelector('.composer');
+    if (box) box.classList.remove('recording');
+    const cancelled = REC_CANCELLED;
+    const blob = cancelled ? null : new Blob(REC_CHUNKS, { type: REC.mimeType || 'audio/webm' });
+    REC = null; REC_CHUNKS = [];
+    if (cancelled) { asrTip('已取消', 1000); return; }
+    if (!blob || blob.size < 1200) { asrTip('太短了，再说一次', 1400); return; }
+    await transcribe(blob);
+  };
+  REC.start(100);
+  REC_T0 = performance.now();
+  document.querySelector('.composer').classList.add('recording');
+  $('#recTime').textContent = '0:00,0';
+  requestAnimationFrame(drawRecWave);
+  REC_TIMER = setInterval(() => {
+    const el = $('#recTime');
+    if (el) el.textContent = fmtRec(performance.now() - REC_T0);
+    if (REC_AN) {
+      const buf = new Uint8Array(REC_AN.fftSize);
+      REC_AN.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+      const rms = Math.sqrt(sum / buf.length);
+      REC_PEAKS.push(Math.min(1, rms * 3.4));
+      if (REC_PEAKS.length > 800) REC_PEAKS.shift();
+      if (!REC_RAF) REC_RAF = requestAnimationFrame(drawRecWave);
+    }
+  }, 100);
+  window.__recStep = 'recording';
+  } catch (e) {
+    window.__recStep = 'init-fail:' + (e && e.message);
+    asrTip('录音启动失败', 2000);
+  }
+}
+
+function stopRec(cancel) {
+  if (!REC) return;
+  REC_CANCELLED = !!cancel;
+  REC.stop();
+}
+
+async function transcribe(blob) {
+  const btn = $('#btnSend');
+  btn.classList.add('busy');
+  asrTip('正在识别…');
+  try {
+    const asr = await loadASR();
+    const buf = await blob.arrayBuffer();
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC();
+    const audio = await ac.decodeAudioData(buf);
+    ac.close();
+    let data;
+    if (audio.numberOfChannels > 1) {
+      const a = audio.getChannelData(0), b = audio.getChannelData(1);
+      data = new Float32Array(a.length);
+      for (let i = 0; i < a.length; i++) data[i] = (a[i] + b[i]) / 2;
+    } else {
+      data = audio.getChannelData(0);
+    }
+    let pcm = data;
+    if (Math.abs(audio.sampleRate - 16000) > 50) {
+      const off = new OfflineAudioContext(1, Math.ceil(data.length * 16000 / audio.sampleRate), 16000);
+      const src = off.createBufferSource();
+      const b2 = off.createBuffer(1, data.length, audio.sampleRate);
+      b2.copyToChannel(data, 0);
+      src.buffer = b2; src.connect(off.destination); src.start();
+      pcm = (await off.startRendering()).getChannelData(0);
+    }
+    const res = await asr(pcm, { language: 'zh', task: 'transcribe', prompt: '以下是普通话的句子，使用简体中文和标点。' });
+    const text = ((res && res.text) || '').trim();
+    const box = $('#input');
+    if (text) {
+      box.value = (box.value ? box.value + ' ' : '') + text;
+      box.dispatchEvent(new Event('input'));
+      asrTip('识别完成', 1100);
+    } else {
+      asrTip('没听清，再说一次？', 1600);
+    }
+  } catch (e) {
+    console.error('asr', e);
+    asrTip('识别失败：' + (e && e.message ? e.message : e), 3000);
+  } finally {
+    btn.classList.remove('busy');
+  }
+}
+
+  $('#btnSend').onclick = () => {
+    if (REC) { stopRec(false); return; }
+    if ($('#input').value.trim()) { send(); return; }
+    // 网页版语音不是推荐路径：第一次点话筒先说明一次，确认过就不再打扰
+    let ok = false;
+    try { ok = localStorage.getItem('yn_asr_ok') === '1'; } catch {}
+    if (ok) { startRec(); return; }
+    $('#sheetAsrWeb').classList.add('open');
+  };
+  $('#btnAsrGetApp').onclick = () => { location.href = '/app'; };
+  $('#btnAsrStay').onclick = () => {
+    try { localStorage.setItem('yn_asr_ok', '1'); } catch {}
+    $('#sheetAsrWeb').classList.remove('open');
+    startRec();
+  };
+  $('#sheetAsrWeb').onclick = (e) => {
+    if (e.target && e.target.id === 'sheetAsrWeb') $('#sheetAsrWeb').classList.remove('open');
+  };
+  // 侧边槽：平时是通话入口，录音时变成「丢掉这段」——同一个按钮，两种模式
+  const _side = $('#btnSide');
+  if (_side) {
+    _side.onclick = () => {
+      if (REC) { stopRec(true); return; }
+      const pop = $('#callPop');
+      pop.hidden = !pop.hidden;
+    };
+  }
+  const _pop = $('#callPop');
+  if (_pop) {
+    _pop.onclick = (e) => {
+      const b = e.target.closest('button[data-m]');
+      if (!b) return;
+      _pop.hidden = true;
+      startCall(b.dataset.m === 'video' ? 'video' : 'audio');
+    };
+  }
+  document.addEventListener('pointerdown', (e) => {
+    const pop = $('#callPop');
+    if (!pop || pop.hidden) return;
+    if (e.target.closest('.side-wrap')) return;
+    pop.hidden = true;
+  }, true);
+}
+
+/* =========================================================================
+   语音 / 视频通话（WebRTC 点对点）
+   - 起步只带 STUN，先打洞；打洞失败才回头找服务端现签 TURN（1 小时有效）
+   - 1:1 通话没有第三个人可以帮忙转发，所以兜底只有 TURN，打不通就明说
+   - 信令走 /ws/user 那条常连（同账号多设备都能响），纯转发、不落库
+   ========================================================================= */
+const CALL = {
+  st: 'idle',            // idle | out(呼叫中) | in(来电) | conn(接听中) | live(已通)
+  id: '', peer: '', peerName: '', media: 'audio', polite: false,
+  pc: null, local: null, offer: null, pending: [], remoteSet: false,
+  startedAt: 0, tick: 0, ringTimer: 0, failTimer: 0, redealt: false,
+  muted: false, camOff: false,
+};
+const callIdle = () => CALL.st === 'idle';
+const callUp = (pc) => !!pc && ['connected', 'completed'].includes(pc.connectionState);
+
+function callSetSub(t) { $('#callState').textContent = t; }
+function callSetTip(t) { $('#callTip').textContent = t || ''; }
+function fmtDur(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+function callNameOf(id) {
+  for (const c of CONVS) {
+    if (c.kind === 'dm' && (c.members || []).some((m) => m.id === id)) return convLabel(c);
+  }
+  return '';
+}
+
+async function callIce(relay) {
+  try {
+    const d = await api('/ice' + (relay ? '?relay=1' : ''));
+    const list = d && d.ice;
+    return { list: Array.isArray(list) && list.length ? list : null, turn: (d && d.turn) || 'none' };
+  } catch {
+    return { list: null, turn: 'error' };
+  }
+}
+
+async function callGetMedia(media) {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  if (media !== 'video') return navigator.mediaDevices.getUserMedia({ audio, video: false });
+  return navigator.mediaDevices.getUserMedia({
+    audio,
+    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+  });
+}
+
+// 取流前先问设备清单：没有摄像头就别指望浏览器弹权限框（它压根不会弹）
+async function callHasDevice(kind) {
+  try {
+    const list = await navigator.mediaDevices.enumerateDevices();
+    return list.some((d) => d.kind === kind);
+  } catch {
+    return true; // 查不到就按有处理，让 getUserMedia 自己报错
+  }
+}
+async function callPermState(kind) {
+  try {
+    if (!navigator.permissions || !navigator.permissions.query) return '';
+    const s = await navigator.permissions.query({ name: kind });
+    return s.state || '';
+  } catch {
+    return '';
+  }
+}
+async function callMediaError(e) {
+  const n = (e && e.name) || '';
+  if (n === 'NotAllowedError' || n === 'PermissionDeniedError') {
+    const st = await callPermState('camera');
+    if (st === 'denied') {
+      return '这个站点被禁止用摄像头/麦克风了：点地址栏左边的锁（或 ⓘ）→ 摄像头、麦克风改成「允许」→ 刷新页面再打';
+    }
+    return '浏览器没给摄像头/麦克风权限（可能被内置浏览器/WebView 静默拦掉了，换系统浏览器打开本页可解决）';
+  }
+  if (n === 'NotFoundError' || n === 'DevicesNotFoundError') return '这台设备上没有可用的麦克风或摄像头';
+  if (n === 'NotReadableError' || n === 'TrackStartError') return '摄像头或麦克风被别的程序占用了，关掉占用它的软件再试';
+  if (n === 'OverconstrainedError' || n === 'ConstraintNotSatisfiedError') return '摄像头不支持要求的画面尺寸';
+  if (n === 'SecurityError') return '页面不在安全环境（HTTPS），浏览器不会给摄像头';
+  if (n === 'TypeError') return '这个浏览器不支持通话取流';
+  return '取流失败：' + (n || (e && e.message) || '未知原因');
+}
+
+// 视频通话拿不到画面时自动降到语音，不把整通电话判死
+async function callGetMediaSafe(media) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const err = new Error('unsupported');
+    err.name = 'TypeError';
+    throw err;
+  }
+  if (media === 'video' && !(await callHasDevice('videoinput'))) {
+    return { stream: await callGetMedia('audio'), media: 'audio', fellBack: '这台设备没有摄像头，已改为语音通话' };
+  }
+  try {
+    return { stream: await callGetMedia(media), media };
+  } catch (e) {
+    const soft = ['NotFoundError', 'DevicesNotFoundError', 'NotReadableError', 'TrackStartError', 'OverconstrainedError', 'ConstraintNotSatisfiedError'];
+    if (media === 'video' && soft.includes((e && e.name) || '')) {
+      return { stream: await callGetMedia('audio'), media: 'audio', fellBack: '摄像头打不开，已改为语音通话' };
+    }
+    throw e;
+  }
+}
+
+function callSendTo(to, call, type, extra) {
+  api('/call/signal', { method: 'POST', body: JSON.stringify({ to, call, type, ...(extra || {}) }) }).catch(() => {});
+}
+function callSend(type, extra) {
+  if (!CALL.id || !CALL.peer) return;
+  callSendTo(CALL.peer, CALL.id, type, extra);
+}
+
+function callPaint(mode) {
+  const L = $('#callLayer');
+  const videoish = CALL.media === 'video' && mode !== 'in';
+  L.classList.toggle('video', videoish);
+  L.classList.toggle('active', mode === 'live');
+  L.hidden = false;
+  if (!videoish) $('#callStage').classList.remove('swap');
+  $('#callName').textContent = CALL.peerName || '通话';
+  $('#callAvatar').textContent = initial(CALL.peerName);
+  const [a, b] = colorOf(CALL.peer || CALL.peerName || 'call');
+  $('#callAvatar').style.background = `linear-gradient(160deg,${a},${b})`;
+  $('#callAnswer').hidden = mode !== 'in';
+  $('#callCam').hidden = mode !== 'live' || CALL.media !== 'video';
+  $('#callMute').hidden = mode !== 'live';
+  $('#callMute').classList.toggle('off', CALL.muted);
+  $('#callCam').classList.toggle('off', CALL.camOff);
+}
+
+async function callBuildPeer() {
+  const ice = await callIce(false);
+  const pc = new RTCPeerConnection({
+    iceServers: ice.list || undefined,
+    bundlePolicy: 'max-bundle',
+    iceCandidatePoolSize: 2,
+  });
+  CALL.pc = pc;
+  CALL.remoteSet = false;
+  CALL.pending = [];
+  if (CALL.local) for (const t of CALL.local.getTracks()) pc.addTrack(t, CALL.local);
+  pc.onicecandidate = ({ candidate }) => {
+    if (!candidate || !candidate.candidate) return;
+    callSend('ice', {
+      candidate: {
+        candidate: candidate.candidate,
+        sdpMid: candidate.sdpMid,
+        sdpMLineIndex: candidate.sdpMLineIndex,
+        usernameFragment: candidate.usernameFragment || null,
+      },
+    });
+  };
+  pc.ontrack = (ev) => {
+    const st = ev.streams && ev.streams[0];
+    if (!st) return;
+    const v = $('#callRemote');
+    if (v.srcObject !== st) v.srcObject = st;
+    const p = v.play();
+    if (p && p.catch) p.catch(() => {});
+  };
+  pc.onconnectionstatechange = () => callOnPcState();
+  return pc;
+}
+
+async function callFlushPending() {
+  if (!CALL.pc || !CALL.remoteSet) return;
+  for (const c of CALL.pending.splice(0)) {
+    try { await CALL.pc.addIceCandidate(c); } catch {}
+  }
+}
+
+async function callOnPcState() {
+  const pc = CALL.pc;
+  if (!pc || callIdle()) return;
+  const st = pc.connectionState;
+  if (st === 'connected') {
+    clearTimeout(CALL.failTimer);
+    CALL.failTimer = 0;
+    if (CALL.st === 'live') return;
+    CALL.st = 'live';
+    CALL.startedAt = Date.now();
+    callPaint('live');
+    callSetSub(fmtDur(0));
+    callSetTip('');
+    clearInterval(CALL.tick);
+    CALL.tick = setInterval(() => {
+      if (CALL.st === 'live') callSetSub(fmtDur(Date.now() - CALL.startedAt));
+    }, 1000);
+    return;
+  }
+  if (st === 'failed') { callFallback(); return; }
+  if (st === 'disconnected') {
+    if (CALL.st === 'live') callSetSub('连接不稳…');
+    setTimeout(() => {
+      if (CALL.pc && !callUp(CALL.pc) && CALL.st !== 'idle') callFallback();
+    }, 4000);
+  }
+}
+
+// 打洞失败：先要 TURN 凭据重开 ICE；连中继都没有就明说连不通
+async function callFallback() {
+  if (callIdle()) return;
+  if (!CALL.redealt) {
+    CALL.redealt = true;
+    callSetTip('直连没打通，正在接中继…');
+    const r = await callIce(true);
+    if (r.turn === 'on' && r.list && CALL.pc) {
+      try {
+        CALL.pc.setConfiguration({ iceServers: r.list, bundlePolicy: 'max-bundle', iceCandidatePoolSize: 2 });
+        CALL.pc.restartIce();
+      } catch {}
+      CALL.failTimer = setTimeout(() => {
+        if (CALL.pc && !callUp(CALL.pc)) callTeardown('中继也没接通');
+      }, 20000);
+      return;
+    }
+    callSetTip(r.turn === 'none' ? '双方网络限制太严，连不通' : '中继没拿到，连不通');
+    CALL.failTimer = setTimeout(() => callTeardown('没能接通'), 3600);
+    return;
+  }
+  callTeardown('连接失败');
+}
+
+function callTeardown(reason) {
+  clearTimeout(CALL.ringTimer);
+  clearTimeout(CALL.failTimer);
+  clearInterval(CALL.tick);
+  try { if (CALL.pc) CALL.pc.close(); } catch {}
+  if (CALL.local) for (const t of CALL.local.getTracks()) t.stop();
+  const rv = $('#callRemote'), lv = $('#callLocal');
+  rv.srcObject = null; lv.srcObject = null; lv.style.display = '';
+  $('#callLayer').hidden = true;
+  $('#callLayer').classList.remove('video', 'active');
+  Object.assign(CALL, {
+    st: 'idle', id: '', peer: '', peerName: '', media: 'audio', polite: false,
+    pc: null, local: null, offer: null, pending: [], remoteSet: false,
+    startedAt: 0, tick: 0, ringTimer: 0, failTimer: 0, redealt: false, muted: false, camOff: false,
+  });
+  callSetTip('');
+  if (reason) toast(reason);
+}
+
+async function startCall(media) {
+  if (!callIdle()) { toast('通话中不能拨打'); return; }
+  if (!CUR || CUR.kind !== 'dm') { toast('只能和好友单独通话'); return; }
+  const peer = peerIdOf(CUR);
+  if (!peer) { toast('找不到对方'); return; }
+  Object.assign(CALL, {
+    st: 'out', id: 'c' + Math.random().toString(36).slice(2, 10), peer,
+    peerName: convLabel(CUR), media, polite: String(ME.id) > String(peer), redealt: false,
+  });
+  callPaint('out');
+  callSetSub(media === 'video' ? '正在呼叫（视频）…' : '正在呼叫…');
+  callSetTip('正在准备麦克风…');
+  try {
+    const got = await callGetMediaSafe(media);
+    CALL.local = got.stream;
+    if (got.fellBack) {
+      media = got.media;
+      CALL.media = got.media;
+      callPaint('out');
+      callSetSub('正在呼叫…');
+      toast(got.fellBack);
+    }
+  } catch (e) {
+    const why = await callMediaError(e);
+    callSetTip(why);
+    callSend('cancel');
+    setTimeout(() => callTeardown(''), 2200);
+    return;
+  }
+  $('#callLocal').srcObject = CALL.local;
+  callSetTip('');
+  await callBuildPeer();
+  const pc = CALL.pc;
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  callSend('desc', { sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }, polite: CALL.polite });
+  callSend('invite', { media: CALL.media });
+  CALL.ringTimer = setTimeout(() => {
+    if (CALL.st === 'out') { callSend('cancel'); callTeardown('对方没有接听'); }
+  }, 45000);
+}
+
+async function callAccept() {
+  if (CALL.st !== 'in') return;
+  clearTimeout(CALL.ringTimer);
+  CALL.st = 'conn';
+  callPaint('conn');
+  callSetSub('正在接通…');
+  try {
+    const got = await callGetMediaSafe(CALL.media);
+    CALL.local = got.stream;
+    if (got.fellBack) {
+      CALL.media = got.media;
+      toast(got.fellBack);
+    }
+  } catch (e) {
+    const why = await callMediaError(e);
+    callSend('reject');
+    callTeardown(why);
+    return;
+  }
+  $('#callLocal').srcObject = CALL.local;
+  await callBuildPeer();
+  if (CALL.offer) {
+    const off = CALL.offer;
+    CALL.offer = null;
+    await CALL.pc.setRemoteDescription(off);
+    CALL.remoteSet = true;
+    await callFlushPending();
+    const ans = await CALL.pc.createAnswer();
+    await CALL.pc.setLocalDescription(ans);
+    callSend('desc', {
+      sdp: { type: CALL.pc.localDescription.type, sdp: CALL.pc.localDescription.sdp },
+      polite: CALL.polite,
+    });
+  }
+  callSend('accept');
+}
+
+function callHangup() {
+  if (callIdle()) return;
+  if (CALL.st === 'out') callSend('cancel');
+  else if (CALL.st === 'in') callSend('reject');
+  else callSend('end');
+  callTeardown('');
+}
+
+function callToggleMute() {
+  if (!CALL.local) return;
+  CALL.muted = !CALL.muted;
+  for (const t of CALL.local.getAudioTracks()) t.enabled = !CALL.muted;
+  $('#callMute').classList.toggle('off', CALL.muted);
+}
+
+function callToggleCam() {
+  if (!CALL.local) return;
+  CALL.camOff = !CALL.camOff;
+  for (const t of CALL.local.getVideoTracks()) t.enabled = !CALL.camOff;
+  $('#callCam').classList.toggle('off', CALL.camOff);
+}
+
+// 视频通话：点小窗 / 点大画面，互换成谁占满屏幕
+function callSwap() {
+  if (CALL.st === 'idle' || CALL.media !== 'video') return;
+  const stage = $('#callStage');
+  if (!stage || !$('#callLayer').classList.contains('video')) return;
+  const on = stage.classList.toggle('swap');
+  $('#callLocal').title = on ? '点一下换回对方大画面' : '点一下看自己大画面';
+  $('#callRemote').title = $('#callLocal').title;
+}
+
+async function callOnSignal(m) {
+  if (!m || !m.call || !m.from) return;
+  const from = String(m.from);
+  if (m.t === 'invite') {
+    if (!callIdle()) { callSendTo(from, m.call, 'reject', { busy: true }); return; }
+    Object.assign(CALL, {
+      st: 'in', id: String(m.call), peer: from,
+      peerName: m.from_name || callNameOf(from) || '对方',
+      media: m.media === 'video' ? 'video' : 'audio',
+      polite: String(ME.id) > from, redealt: false, muted: false, camOff: false,
+    });
+    callPaint('in');
+    callSetSub(m.media === 'video' ? '邀请你视频通话' : '邀请你语音通话');
+    callSetTip(m.media === 'video' ? '接听会打开摄像头' : '');
+    CALL.ringTimer = setTimeout(() => {
+      if (CALL.st === 'in') { callSend('reject'); callTeardown('未接听'); }
+    }, 45000);
+    return;
+  }
+  if (String(m.call) !== CALL.id) return;
+
+  if (m.t === 'accept') {
+    if (CALL.st !== 'out') return;
+    clearTimeout(CALL.ringTimer);
+    CALL.st = 'conn';
+    callSetSub('正在接通…');
+    return;
+  }
+  if (m.t === 'reject') {
+    callTeardown(m.busy ? '对方正在通话中' : '对方拒绝了');
+    return;
+  }
+  if (m.t === 'cancel') {
+    if (CALL.st === 'in') callTeardown('对方取消了呼叫');
+    return;
+  }
+  if (m.t === 'end') {
+    callTeardown('对方已挂断');
+    return;
+  }
+  if (m.t === 'desc' && m.sdp) {
+    const sdp = m.sdp;
+    if (sdp.type === 'offer') {
+      if (CALL.st === 'in') { CALL.offer = sdp; return; }  // 还没接听，先把 offer 存着
+      if (!CALL.pc) return;
+      await CALL.pc.setRemoteDescription(sdp);
+      CALL.remoteSet = true;
+      await callFlushPending();
+      const ans = await CALL.pc.createAnswer();
+      await CALL.pc.setLocalDescription(ans);
+      callSend('desc', {
+        sdp: { type: CALL.pc.localDescription.type, sdp: CALL.pc.localDescription.sdp },
+        polite: CALL.polite,
+      });
+      return;
+    }
+    if (sdp.type === 'answer' && CALL.pc) {
+      await CALL.pc.setRemoteDescription(sdp);
+      CALL.remoteSet = true;
+      await callFlushPending();
+    }
+    return;
+  }
+  if (m.t === 'ice' && m.candidate && m.candidate.candidate) {
+    const cand = {
+      candidate: m.candidate.candidate,
+      sdpMid: m.candidate.sdpMid,
+      sdpMLineIndex: m.candidate.sdpMLineIndex,
+      usernameFragment: m.candidate.usernameFragment || null,
+    };
+    if (!CALL.pc || !CALL.remoteSet) { CALL.pending.push(cand); return; }
+    try { await CALL.pc.addIceCandidate(cand); } catch {}
+  }
+}
+
+$('#callHang').onclick = callHangup;
+$('#callAnswer').onclick = callAccept;
+$('#callMute').onclick = callToggleMute;
+$('#callCam').onclick = callToggleCam;
+$('#callLocal').onclick = callSwap;
+$('#callRemote').onclick = callSwap;
+
+boot();
+</script>
+<script>window.__CF$cv$params={r:'a6fea056ad01dcfa',t:'MTc5ODI3MjgwNw==',u:'01a2b169725874e4b707953d1713c5fa',ut:'CilpFUmxZqdgJ0LNM_1-JxKBWkW_M-wMFm39mUEFxK0piJ6t1muiIjbSANuVDiqdPakEtFEr4JNGle_Jb0nRFz_jq4XDCkTsI3DPF9Uqh--iE981IgfhIc-rJNCqKq3z74HCOl3vx8EBsm8Mjg0SVtNLsDV2CR4yRSvI01oPoBK_frPKIOWhYh-74JW27HQvfA',i:60};(function(){if(!document.body)return;var l=window.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/precursor/main.js?ray=a6fea056ad01dcfa',s=document.createElement('script');s.src=o?new URL(u,o).href:u;document.head.appendChild(s);})();</script></body>
+</html>

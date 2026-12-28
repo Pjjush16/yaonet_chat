@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f6f3">
+<title>YAONET · 下载 App</title>
+<link rel="stylesheet" href="https://yaonet.de5.net/fonts/manrope/manrope.css">
+<link rel="stylesheet" href="https://yaonet.de5.net/assets/yaonet-ui.css">
+<link rel="icon" href="./favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="./icon-192.png" sizes="192x192">
+<style>
+  :root{
+    --bg:#f7f6f3; --panel:#fffefc; --ink:#1a1a1a; --muted:#8a8781;
+    --accent:#2d5a4a; --accent-soft:#e6efe9; --line:rgba(0,0,0,.07);
+    --font:'Manrope',system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);
+    font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  a{color:inherit}
+
+  /* 顶栏直接吃公共文件的沉浸式变体，跟 IM 里一模一样：68px / 18px gutter / 无垂直 padding */
+  .site-header{
+    --yn-header-z:1;
+    --yn-immersive-height:68px;
+    --yn-immersive-gutter:18px;
+    --yn-immersive-bg:color-mix(in srgb,var(--panel) 94%,transparent);
+    --yn-brand-size:1.3rem; --yn-brand-tracking:-.035em;
+    padding-top:env(safe-area-inset-top);
+    font-family:var(--font);
+    box-shadow:inset 0 -1px 0 var(--line);
+  }
+  .site-brand{display:flex;align-items:baseline;text-decoration:none}
+  .site-brand .sub{font-style:normal;font-size:.55em;font-weight:700;letter-spacing:.16em;
+    color:var(--muted);margin-left:8px;vertical-align:.16em;text-transform:uppercase}
+  .spacer{flex:1}
+  .icon-btn{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;
+    background:var(--accent-soft);color:var(--accent);text-decoration:none;transition:transform .12s ease}
+  .icon-btn:active{transform:scale(.94)}
+
+  .wrap{max-width:560px;margin:0 auto;padding:22px 16px calc(34px + env(safe-area-inset-bottom))}
+
+  .hero{display:flex;align-items:center;gap:14px;margin-bottom:20px}
+  .appicon{width:64px;height:64px;border-radius:18px;flex:0 0 auto;display:grid;place-items:center;
+    background:linear-gradient(160deg,#3a6f5c,#24493c);color:#eaf3ee;
+    box-shadow:0 10px 22px -12px rgba(45,90,74,.65)}
+  .hero h1{margin:0;font-size:21px;font-weight:800;letter-spacing:-.02em}
+  .hero p{margin:4px 0 0;font-size:13px;color:var(--muted)}
+
+  .btn-main{display:flex;align-items:center;justify-content:center;gap:8px;
+    width:100%;padding:15px;border-radius:16px;background:var(--accent);color:#fff;
+    font-weight:800;font-size:15.5px;text-decoration:none;
+    box-shadow:0 12px 24px -14px rgba(45,90,74,.8);transition:transform .12s ease}
+  .btn-main:active{transform:scale(.985)}
+  .btn-main small{font-weight:600;opacity:.8;font-size:12px;margin-left:2px}
+
+  .meta{display:flex;justify-content:center;gap:14px;margin:10px 0 22px;
+    font-size:12px;color:var(--muted)}
+  .meta b{color:var(--ink);font-weight:700}
+
+  .why{background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+  .why-sec{padding:13px 16px;font-size:12px;font-weight:700;letter-spacing:.02em;
+    color:var(--muted);background:#faf9f6;border-bottom:1px solid var(--line)}
+  .why-row{display:flex;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+  .why-row:last-child{border-bottom:0}
+  .why-ico{width:30px;height:30px;border-radius:10px;flex:0 0 auto;display:grid;place-items:center;
+    background:var(--accent-soft);color:var(--accent)}
+  .why-main{min-width:0}
+  .why-t{font-weight:700;font-size:14px}
+  .why-d{color:var(--muted);font-size:12.5px;margin-top:2px}
+
+  .warn{margin:18px 0 0;padding:13px 15px;border-radius:14px;background:#fbf1ee;
+    border:1px solid #f2ddd6;color:#8a4a3c;font-size:12.5px;line-height:1.6}
+  .warn b{color:#7a3d30}
+
+  .foot{margin-top:22px;text-align:center;font-size:12px;color:var(--muted)}
+  .foot a{color:var(--accent);font-weight:700;text-decoration:none}
+</style>
+</head>
+<body class="yn-immersive">
+
+<header class="site-header">
+  <div class="header-inner">
+    <a class="site-brand" href="https://yaonet.de5.net/">YAO<span>NET</span><i class="sub">Chat</i></a>
+    <div class="spacer"></div>
+    <a class="icon-btn" href="./" title="返回聊天">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 5 8 12l7 7"/>
+      </svg>
+    </a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="appicon">
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="8.5" y="2.3" width="7" height="11.6" rx="3.5"/>
+        <path d="M5.9 11.4a6.1 6.1 0 0 0 12.2 0"/>
+        <path d="M12 18.2v3"/>
+      </svg>
+    </div>
+    <div>
+      <h1>YAONET Chat</h1>
+      <p>原生安卓客户端 · 端到端加密 · 语音只在本机认</p>
+    </div>
+  </div>
+
+  <a class="btn-main" href="/dl/app.apk" download>
+    下载安装包
+    <small>Android</small>
+  </a>
+  <div class="meta">
+    <span>约 <b>19.9 MB</b></span>
+    <span>Android <b>7.0+</b></span>
+    <span>包名 <b>org.yaonet.chat</b></span>
+  </div>
+
+  <div class="why">
+    <div class="why-sec">为什么语音要用 App</div>
+
+    <div class="why-row">
+      <div class="why-ico">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>
+        </svg>
+      </div>
+      <div class="why-main">
+        <div class="why-t">模型只下一次</div>
+        <div class="why-d">识别模型装在应用私有目录里，下载一次就一直有效。浏览器版存在 Cache 里，
+          清缓存、空间不足、隐私模式都会把它整份抹掉，下次还得重下 60 多 MB。</div>
+      </div>
+    </div>
+
+    <div class="why-row">
+      <div class="why-ico">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h6v6H9z"/>
+        </svg>
+      </div>
+      <div class="why-main">
+        <div class="why-t">原生推理，不看浏览器脸色</div>
+        <div class="why-d">走 CPU 原生库直接算，不需要 WebView 100+ 那些新语法。
+          浏览器版要求 Chrome / Edge 100 以上，老旧 WebView 直接跑不起来。</div>
+      </div>
+    </div>
+
+    <div class="why-row">
+      <div class="why-ico">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 19.5V5.2"/><path d="M5.4 11.6 12 5l6.6 6.6"/>
+        </svg>
+      </div>
+      <div class="why-main">
+        <div class="why-t">按住说话，松手就发</div>
+        <div class="why-d">按住话筒说话、松手自动识别并发出；不想发就拖到底部左边的垃圾桶上松手，
+          这段直接丢掉，不会上传、也不会被识别。</div>
+      </div>
+    </div>
+
+    <div class="why-row">
+      <div class="why-ico">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4.5" y="10.5" width="15" height="10" rx="3"/>
+          <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>
+        </svg>
+      </div>
+      <div class="why-main">
+        <div class="why-t">同一个账号，同一份聊天记录</div>
+        <div class="why-d">用 YAONET One 登录，和网页版共用会话与端到端密钥；
+          可以在「我 · 配对新设备」用配对码搬运密钥。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="warn">
+    <b>装之前知道一下：</b>这不是应用商店版本，是签名后的 APK，安装时安卓会提示"未知来源"，
+    允许一次即可。签名与 <b>one.yaonet.de5.net</b> 里登记的一致，升级覆盖安装不会丢数据。
+  </div>
+
+  <div class="foot">
+    想继续用网页版？<a href="./">返回聊天</a>
+  </div>
+</main>
+
+</body>
+</html>
