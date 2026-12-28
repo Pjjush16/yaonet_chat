@@ -28,8 +28,16 @@ import java.util.Map;
  */
 final class Updater {
 
-    /** 版本信息文件。带查询串是为了绕过 Cloudflare 边缘缓存，否则刚发的版本要等缓存过期才看见。 */
-    static final String LATEST_URL = "/dl/latest.json";
+    /**
+     * 版本信息按顺序试：先自家下载站（GitHub Pages，安装包也在那里），
+     * 站点挂了或域名还没解析就退回聊天站的两个入口。
+     * 带查询串是为了绕过边缘缓存，否则刚发的版本要等缓存过期才看见。
+     */
+    static final String[] LATEST_URLS = {
+            "https://dl.chat.yaonet.de5.net/latest.json",
+            ImApi.IM_BASE + "/api/latest",
+            ImApi.IM_BASE + "/dl/latest.json",
+    };
 
     private Updater() {
     }
@@ -81,10 +89,20 @@ final class Updater {
     static Map<String, Object> latest(Context c) throws Exception {
         // 查询串按分钟取整：既保证最多一分钟就能看见刚发的版本，也不会让每次请求
         // 都变成一个新 URL 把边缘缓存打成筛子。不节流之后这个粒度刚好。
-        String url = ImApi.IM_BASE + LATEST_URL + "?t=" + (System.currentTimeMillis() / 60000L);
-        Http.Resp r = Http.get(url, null);
-        if (!r.ok()) throw new IllegalStateException("HTTP " + r.code);
-        Map<String, Object> m = r.json();
+        Map<String, Object> m = null;
+        String lastErr = "";
+        for (String base : LATEST_URLS) {
+            try {
+                Http.Resp r = Http.get(base + "?t=" + (System.currentTimeMillis() / 60000L), null);
+                if (!r.ok()) { lastErr = "HTTP " + r.code; continue; }
+                m = r.json();
+                if (m != null) break;
+            } catch (Exception e) {
+                lastErr = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+        }
+        // 三条路都走不通才抛：调用方据此保留上一次的提示，不误判成「没有新版本」
+        if (m == null) throw new IllegalStateException(lastErr.isEmpty() ? "检查更新失败" : lastErr);
         long code = Json.num(m.get("versionCode"), 0);
         long size = Json.num(m.get("size"), 0);
         String name = Json.str(m.get("versionName"), "");

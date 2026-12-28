@@ -5,7 +5,6 @@ on:
     branches: [yaonet]
     paths:
       - 'yaonet_app/**'
-      - 'yaonet_im/**'
       - '.github/workflows/build_app.yml'
   workflow_dispatch:
 
@@ -13,8 +12,14 @@ concurrency:
   group: build_app
   cancel-in-progress: true
 
+# 下载站：和 App 一起更新，永不落后于最新版本
+env:
+  DL_SITE: https://dl.chat.yaonet.de5.net
+
 permissions:
   contents: write      # 发 Release 用，不需要额外 secret
+  pages: write         # 发布下载站
+  id-token: write      # deploy-pages 用它换 OIDC 令牌
 
 jobs:
   build:
@@ -57,54 +62,55 @@ jobs:
           "$BT/apksigner" verify --print-certs "$APK" | head -8
           "$BT/aapt2" dump badging "$APK" | head -2
 
-      # 下载区（/dl）不入库：这里整目录重建，于是「只保留最新版」是部署语义自带的，
-      # 不需要任何清理逻辑。分片 + latest.json 都是这一步现场生成。
-      - name: 生成下载区（整包 + 分片 + latest.json）
-        working-directory: yaonet_im
+      # 产物只进 Release。Workers 那边已经不放安装包了：静态资源单文件 25MiB、
+      # 整套也有上限，40MB 的包塞不进去；线上 Worker 也不该天天重传几十兆二进制。
+      # 客户端仍只认 /dl/latest.json（Worker 转发），内容里的地址就是这里的绝对地址。
+      - name: 发布到 GitHub Release（含 latest.json）
         env:
-          APK64: ${{ github.workspace }}/yaonet_app/app/build/outputs/apk/release/app-arm64-v8a-release.apk
-          APK32: ${{ github.workspace }}/yaonet_app/app/build/outputs/apk/release/app-armeabi-v7a-release.apk
-          APKU: ${{ github.workspace }}/yaonet_app/app/build/outputs/apk/release/app-universal-release.apk
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           COMMIT_AUTHOR: ${{ github.event.head_commit.author.name }}
           COMMIT_DATE: ${{ github.event.head_commit.timestamp }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          chmod +x tools/publish_dl.sh
-          ./tools/publish_dl.sh
-
-      # 前端和后端在同一个 Worker 里：这次部署同时更新网页、接口与下载区。
-      # 没配凭据就只编译不部署，别让 fork 到你仓库的人一推就红。
-      - name: 部署到 Cloudflare（Worker + 静态资源）
-        working-directory: yaonet_im/worker
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          if [ -z "$CF_TOKEN" ]; then
-            echo "::warning::未配置 CLOUDFLARE_API_TOKEN，跳过部署（构建产物仍会作为 artifact 上传）"
-            exit 0
-          fi
-          # 账号 ID 不用人填：令牌自己就能列出它属于哪个账号（令牌跨多账号时才会有歧义）
-          ACC=$(curl -s -H "Authorization: Bearer $CF_TOKEN" https://api.cloudflare.com/client/v4/accounts \
-                | python3 -c "import json,sys; a=json.load(sys.stdin).get('result') or []; print(a[0]['id'] if len(a)==1 else '')")
-          if [ -z "$ACC" ]; then
-            echo "::error::这个令牌看不到唯一的账号（可能跨多账号），请显式提供 CLOUDFLARE_ACCOUNT_ID"
-            exit 1
-          fi
-          echo "账号：$ACC"
-          CLOUDFLARE_API_TOKEN="$CF_TOKEN" CLOUDFLARE_ACCOUNT_ID="$ACC" ./deploy.sh
-
-      # 放进 GitHub Release：以后无论人还是脚本，从 Release 下都比 artifact 快得多
-      - name: 发布到 GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
         run: |
           cd yaonet_app/app/build/outputs/apk/release
-          VER=$(grep -m1 "versionName" ../../../../build.gradle | sed "s/.*'\(.*\)'.*/\1/")
+          GRADLE=../../../../build.gradle
+          VER=$(grep -m1 "versionName" $GRADLE | sed "s/.*'\\(.*\\)'.*/\\1/")
+          CODE=$(grep -m1 "versionCode" $GRADLE | sed 's/[^0-9]*\\([0-9]*\\).*/\\1/')
           TAG="app-v${VER}"
-          echo "版本 $VER -> $TAG"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$VER" --notes "CI 构建产物（${{ github.sha }}）"
+          echo "版本 $VER ($CODE) -> $TAG"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$VER" --notes "CI 构建产物（$SHA）"
           gh release upload "$TAG" *.apk --clobber
+
+          # latest.json：字段沿用老结构，url 换成 Release 绝对地址（老客户端本来就认）
+          python3 "${GITHUB_WORKSPACE}/yaonet_im/tools/make_latest.py" "$VER" "$CODE" "$TAG" "$REPO"
+          gh release upload "$TAG" latest.json --clobber
+
+      # 下载站：整站每次重建，只保留最新版的三个包 + latest.json，
+      # 手机上拉的就是 dl 域名下的 latest.json，安装包也从这里下（Pages 单文件上限 100MB，
+      # 比 Workers 的 25MiB 宽松得多，通用包 46MB 也塞得下）。
+      - name: 组装下载站
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          SITE="$RUNNER_TEMP/site"
+          mkdir -p "$SITE"
+          cp yaonet_app/app/build/outputs/apk/release/*.apk "$SITE/"
+          cd "$SITE"
+          VER=$(grep -m1 "versionName" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | sed "s/.*'\(.*\)'.*/\1/")
+          CODE=$(grep -m1 "versionCode" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | sed 's/[^0-9]*\([0-9]*\).*/\1/')
+          BASE_URL="${{ env.DL_SITE }}/" python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_latest.py" \
+            "$VER" "$CODE" "app-v${VER}" "${{ github.repository }}" ./ 
+          python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_dl_index.py" "$VER" "$(date -u +%FT%TZ)" > index.html
+          ls -l
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+      - uses: actions/deploy-pages@v4
 
       - uses: actions/upload-artifact@v4
         with:
