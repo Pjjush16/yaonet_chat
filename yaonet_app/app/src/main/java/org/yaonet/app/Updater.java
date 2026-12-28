@@ -59,6 +59,25 @@ final class Updater {
      * 「服务器说没有新版」和「这次没问着」。前者应该撤掉提示，
      * 后者必须留着上次的提示，否则一断网绿条就消失了。
      */
+    /**
+     * 把 abis 里选中的那一条摊到顶层——下载器只认顶层这几个键。
+     * 同一条里可能既有整包 url 又有分片清单：新客户端优先分片，老客户端只读 url。
+     */
+    private static boolean take(Map<String, Object> m, Map<String, Object> one) {
+        if (one == null) return false;
+        String u = Json.str(one.get("url"), "");
+        java.util.List<Object> ps = Json.arr(one.get("parts"));
+        boolean hasP = ps != null && ps.size() > 0;
+        if (u.isEmpty() && !hasP) return false;
+        if (!u.isEmpty()) m.put("url", u);
+        long sz = Json.num(one.get("size"), 0);
+        if (sz > 0) m.put("size", sz);
+        String sh = Json.str(one.get("sha256"), "");
+        if (!sh.isEmpty()) m.put("sha256", sh);
+        if (hasP) m.put("parts", ps);
+        return true;
+    }
+
     static Map<String, Object> latest(Context c) throws Exception {
         // 查询串按分钟取整：既保证最多一分钟就能看见刚发的版本，也不会让每次请求
         // 都变成一个新 URL 把边缘缓存打成筛子。不节流之后这个粒度刚好。
@@ -75,23 +94,14 @@ final class Updater {
         // 分 ABI 出包：按本机 64/32 位挑对应那份，装完体积少一半。
         // 老客户端不认识 abis，仍用顶层 url（GitHub 上的通用包）兜底。
         Map<String, Object> abis = ImApi.asMap(m.get("abis"));
+        boolean hit = false;
         if (abis != null) {
             for (String a : Build.SUPPORTED_ABIS) {
-                Map<String, Object> one = ImApi.asMap(abis.get(a));
-                if (one == null) continue;
-                String u = Json.str(one.get("url"), "");
-                long sz = Json.num(one.get("size"), 0);
-                java.util.List<Object> ps = Json.arr(one.get("parts"));
-                boolean hasP = ps != null && ps.size() > 0;
-                if (u.isEmpty() && !hasP) continue;
-                // 这一条同时可能带「整包地址」和「分片清单」：新客户端优先分片，老客户端只看 url
-                if (!u.isEmpty()) m.put("url", u);
-                if (sz > 0) m.put("size", sz);
-                String sh = Json.str(one.get("sha256"), "");
-                if (!sh.isEmpty()) m.put("sha256", sh);
-                if (hasP) m.put("parts", ps);
-                break;
+                if (take(m, ImApi.asMap(abis.get(a)))) { hit = true; break; }
             }
+            // 一个 ABI 都没命中（x86 / x86_64 模拟器等）：退到通用包。
+            // 通用包含四种 ABI、42 MB，超过静态资源单文件上限，所以它是按 20 MiB 切的，只有 parts。
+            if (!hit) take(m, ImApi.asMap(abis.get("universal")));
         }
         // 挑完 ABI 之后要重新读一次：上面这行可能已经把 url 换成了相对路径
         pkg = Json.str(m.get("url"), "");

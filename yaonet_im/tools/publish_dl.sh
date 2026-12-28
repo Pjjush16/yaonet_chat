@@ -45,21 +45,31 @@ BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-# 切片：每片一个文件，客户端按片下、下齐再拼（NetworkInterruption 只作废单片）
+# 切片：每片一个文件，客户端按片下、下齐再拼（断网只作废单片）
+#   $1 源文件  $2 输出名  $3 片数（0 = 按 20 MiB 上限自动算）
 slice() {
-  local src="$1" name="$2" total chunk n off
+  local src="$1" name="$2" want="$3" total chunk n off
   total="$(size "$src")"
-  chunk=$(( (total + PARTS - 1) / PARTS ))
-  cp "$src" "$OUT/$name.apk"
-  for n in $(seq 1 "$PARTS"); do
+  if [ "$want" -le 0 ]; then
+    want=$(( (total + MAXCHUNK - 1) / MAXCHUNK ))     # 至少 1 片，每片不超过 20 MiB
+    [ "$want" -lt 1 ] && want=1
+  fi
+  chunk=$(( (total + want - 1) / want ))
+  echo "$want" > "$OUT/.n.$name"
+  if [ "$total" -le $((25 * 1024 * 1024)) ]; then
+    cp "$src" "$OUT/$name.apk"
+  fi
+  for n in $(seq 1 "$want"); do
     off=$(( (n - 1) * chunk ))
     dd if="$src" of="$OUT/$name.p$n" bs=1M iflag=skip_bytes,count_bytes \
        skip="$off" count="$chunk" status=none
   done
 }
 
-slice "$APK64" app-arm64
-slice "$APK32" app-v7a
+MAXCHUNK=$((20 * 1024 * 1024))     # Cloudflare 静态资源单文件上限 25 MiB，留 5 MiB 余量
+slice "$APK64" app-arm64 "$PARTS"
+slice "$APK32" app-v7a "$PARTS"
+[ -n "$APKU" ] && [ -f "$APKU" ] && slice "$APKU" app-universal 0
 
 UNIV_URL=""
 UNIV_SHA=""
@@ -86,11 +96,11 @@ def meta(path):
             h.update(b)
     return size, h.hexdigest()
 
-def abi(path, name):
+def abi(path, name, n):
     size, sha = meta(path)
-    chunk = -(-size // parts)
+    chunk = -(-size // n)
     items = []
-    for i in range(parts):
+    for i in range(n):
         got = min(chunk, size - i * chunk)
         if got <= 0:
             break
@@ -122,14 +132,31 @@ doc = {
         "run": os.environ.get("RUN_URL", ""),
     },
     "abis": {
-        "arm64-v8a": abi(os.environ["APK64"], "app-arm64"),
-        "armeabi-v7a": abi(os.environ["APK32"], "app-v7a"),
+        "arm64-v8a": abi(os.environ["APK64"], "app-arm64", parts),
+        "armeabi-v7a": abi(os.environ["APK32"], "app-v7a", parts),
     },
 }
+# 通用包：4 个 ABI，42 MB，按 20 MiB 切开放自己域名。
+# 键名 universal 不是 ABI 名，客户端的 SUPPORTED_ABIS 循环不会误命中它，
+# 只有「一个 ABI 都没匹配上」时才走这条（模拟器、x86 设备）。
+univ = os.environ.get("APKU")
+if univ and os.path.exists(univ):
+    n = 0
+    try:
+        with open(os.path.join(out, ".n.app-universal")) as f:
+            n = int(f.read().strip())
+    except Exception:
+        n = 3
+    entry = abi(univ, "app-universal", n)
+    if not os.path.exists(os.path.join(out, "app-universal.apk")):
+        entry.pop("url", None)          # 42 MB 超上限，只留分片
+    doc["abis"]["universal"] = entry
+
 with open(os.path.join(out, "latest.json"), "w") as f:
     json.dump(doc, f, ensure_ascii=False, indent=2)
 print("latest.json →", doc["versionCode"], doc["versionName"], doc["commit"]["short"])
 PY
 
+rm -f "$OUT"/.n.*
 echo "== $OUT =="
 ls -l "$OUT"
