@@ -33,6 +33,7 @@ public final class AsrVoice {
     private Thread thread;
     private volatile boolean running;
     private volatile boolean keep;
+    private volatile boolean holding;   // rec 一定还没 release 的标记（外部据此兜底释放）
     private File out;
     private long t0;
 
@@ -80,6 +81,7 @@ public final class AsrVoice {
         }
         running = true;
         keep = false;
+        holding = true;
         t0 = System.currentTimeMillis();
         final AudioRecord r = rec;
 
@@ -135,6 +137,7 @@ public final class AsrVoice {
                     } catch (Exception ignored) {
                     }
                     if (rec == r) rec = null;
+                    holding = false;
                     running = false;
                     long ms = samples * 1000L / RATE;
                     if (ms <= 0) ms = System.currentTimeMillis() - t0;
@@ -187,6 +190,7 @@ public final class AsrVoice {
     public void abort() {
         running = false;
         keep = false;
+        holding = false;
         AudioRecord r = rec;
         rec = null;
         if (r != null) {
@@ -199,6 +203,15 @@ public final class AsrVoice {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** 交给页面做定时兜底：松手后 X 毫秒还没放开，就强制放。 */
+    public boolean holding() {
+        return holding;
+    }
+
+    public void abortIfHolding() {
+        if (holding) abort();
     }
 
     private static byte[] wavHeader(long dataBytes) {

@@ -217,6 +217,13 @@ public class ChatActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        // 页面不在前台了，麦克风不该再被这个页面握着
+        voice.abortIfHolding();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         // 录音时切后台（按 Home、来电、跳授权页）：ACTION_UP / ACTION_CANCEL 都不会再来，
@@ -950,6 +957,17 @@ public class ChatActivity extends Activity {
         if (!recording) return;
         recording = false;
         voice.stop(!cancel);
+        /*
+         * 兜底：正常路径是工作线程自己在 finally 里 stop+release。万一它卡在
+         * read() 或已经异常死掉，这里 350ms 后强制把麦克风还回去——识别用的是
+         * 已经落盘的 wav，不受影响。
+         */
+        Ui.ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                voice.abortIfHolding();
+            }
+        }, 350);
         leaveRecUi();
         tip(cancel ? "已取消" : "正在识别…", cancel ? 1000 : 0);
     }

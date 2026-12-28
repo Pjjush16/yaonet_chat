@@ -143,9 +143,24 @@ public class MsgService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // 用户从最近任务里划掉 App：服务还活着，通话状态也就还活着，
+        // 于是麦克风一直被占着。这里直接把通话拆干净。
+        try {
+            CallCenter.get(this).forceRelease();
+        } catch (Exception ignored) {
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         stopped = true;
         instance = null;
+        try {
+            CallCenter.get(this).forceRelease();
+        } catch (Exception ignored) {
+        }
         closeWs();
         super.onDestroy();
     }

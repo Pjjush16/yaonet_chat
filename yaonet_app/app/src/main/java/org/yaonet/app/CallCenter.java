@@ -219,11 +219,12 @@ public final class CallCenter {
     // ================= 引擎 =================
 
     private void ensureEngine() {
+        // eglBase 只做 GL 上下文，不碰麦克风，留着复用；factory/adm 每次通话结束都会被释放
+        if (eglBase == null) eglBase = EglBase.create();
         if (factory != null) return;
         PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions.builder(app).createInitializationOptions());
-        adm = JavaAudioDeviceModule.builder(app).createAudioDeviceModule();
-        eglBase = EglBase.create();
+        if (adm == null) adm = JavaAudioDeviceModule.builder(app).createAudioDeviceModule();
         factory = PeerConnectionFactory.builder()
                 .setOptions(new PeerConnectionFactory.Options())
                 .setAudioDeviceModule(adm)
@@ -364,7 +365,11 @@ public final class CallCenter {
     }
 
     public void hangup() {
-        if (!busy()) return;
+        if (!busy()) {
+            // 状态说已经空闲，但媒体对象还在（外部信令丢了、被系统打断等），照样拆干净
+            forceRelease();
+            return;
+        }
         if (IN.equals(st)) {
             send("reject", null);
         } else if (OUT.equals(st)) {
@@ -979,6 +984,18 @@ public final class CallCenter {
         }, ms);
     }
 
+    /**
+     * 不看状态，只要还握着媒体就拆掉。给「任务被划掉」「服务被杀」「页面销毁」这类
+     * 收不到正常挂断信令的场景兜底——这些场景下麦克风会被一直占着。
+     */
+    public void forceRelease() {
+        boolean hasMedia = pc != null || localAudio != null || audioSource != null
+                || capturer != null || localVideo != null || remoteVideo != null
+                || factory != null || adm != null;
+        if (!busy() && !hasMedia) return;
+        teardown("");
+    }
+
     public void teardown(String reason) {
         cancel(ringTimer);
         cancel(failTimer);
@@ -1039,9 +1056,25 @@ public final class CallCenter {
         }
         if (adm != null) {
             try {
-                adm.requestStopRecording();   // 兜底：让 ADM 把采集端停掉
+                adm.requestStopRecording();   // 先让采集线程停
             } catch (Exception ignored) {
             }
+        }
+        // 再往下拆引擎：ADM 和 factory 里各有一份 native 音频对象，
+        // 拆掉它们才是"这个进程不再持有麦克风"的硬保证。下一次通话会重建（几百毫秒）。
+        if (factory != null) {
+            try {
+                factory.dispose();
+            } catch (Exception ignored) {
+            }
+            factory = null;
+        }
+        if (adm != null) {
+            try {
+                adm.release();
+            } catch (Exception ignored) {
+            }
+            adm = null;
         }
 
         pendingOffer = null;
