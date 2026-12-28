@@ -78,7 +78,7 @@ jobs:
           cd yaonet_app/app/build/outputs/apk/release
           GRADLE=../../../../build.gradle
           VER=$(grep -m1 "versionName" $GRADLE | sed "s/.*'\\(.*\\)'.*/\\1/")
-          CODE=$(grep -m1 "versionCode" $GRADLE | sed 's/[^0-9]*\\([0-9]*\\).*/\\1/')
+          CODE=$(grep -m1 "versionCode" $GRADLE | grep -oE '[0-9]+' | head -1)
           TAG="app-v${VER}"
           echo "版本 $VER ($CODE) -> $TAG"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$VER" --notes "CI 构建产物（$SHA）"
@@ -100,7 +100,7 @@ jobs:
           cp yaonet_app/app/build/outputs/apk/release/*.apk "$SITE/"
           cd "$SITE"
           VER=$(grep -m1 "versionName" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | sed "s/.*'\(.*\)'.*/\1/")
-          CODE=$(grep -m1 "versionCode" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | sed 's/[^0-9]*\([0-9]*\).*/\1/')
+          CODE=$(grep -m1 "versionCode" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | grep -oE '[0-9]+' | head -1)
           BASE_URL="${{ env.DL_SITE }}/" python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_latest.py" \
             "$VER" "$CODE" "app-v${VER}" "${{ github.repository }}" ./ 
           python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_dl_index.py" "$VER" "$(date -u +%FT%TZ)" > index.html
