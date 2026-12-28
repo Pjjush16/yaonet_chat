@@ -1,0 +1,16 @@
+# 二进制与第三方产物不参与语言统计，GitHub 的语言卡片只该反映我们自己写的代码
+*.so      binary linguist-vendored linguist-detectable=false
+*.wasm    binary linguist-vendored linguist-detectable=false
+*.onnx    binary linguist-vendored linguist-detectable=false
+*.p1      binary linguist-detectable=false
+*.p2      binary linguist-detectable=false
+*.p3      binary linguist-detectable=false
+*.apk     binary linguist-detectable=false
+*.jar     binary linguist-detectable=false
+*.ico     binary linguist-detectable=false
+*.png     binary linguist-detectable=false
+*.jpg     binary linguist-detectable=false
+
+# 本地模型与下载区：仓库里不该被当成源码
+yaonet_im/web/dl/**      linguist-detectable=false
+yaonet_im/web/models/**  linguist-vendored linguist-detectable=false
