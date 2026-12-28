@@ -297,6 +297,20 @@ public class MsgService extends Service {
                 return;
             }
         }
+        // 群邀请：别人拉我进群，得我自己点头。这里先弹一条，点开进 App 去「新的朋友」处理。
+        if (text.contains("group_invite")) {
+            try {
+                Map<String, Object> ge = Json.obj(text);
+                if (ge != null && "group_invite".equals(Json.str(ge.get("type"), ""))) {
+                    String who = Json.str(ge.get("inviter"), "");
+                    String title = Json.str(ge.get("title"), "群聊");
+                    if (who.isEmpty()) who = "有人";
+                    Notifier.message(this, "", "群邀请 · " + title, who + " 邀请你加入群聊，点开确认加入");
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+        }
         if (!text.contains("message")) return;
         Map<String, Object> ev;
         try {

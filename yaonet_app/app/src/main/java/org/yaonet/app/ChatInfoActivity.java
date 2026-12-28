@@ -1017,7 +1017,7 @@ public class ChatInfoActivity extends Activity {
                 String err = null;
                 try {
                     boolean pending = apiOf().addMember(convId, uid);
-                    msg = pending ? "已提交，等群主确认" : ("已把 " + nick + " 拉进群");
+                    msg = pending ? "已发出邀请，等对方同意后进群" : ("已把 " + nick + " 拉进群");
                 } catch (Exception e) {
                     err = e.getMessage();
                 }

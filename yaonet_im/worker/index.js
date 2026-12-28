@@ -592,6 +592,32 @@ async function isMember(env, convId, userId) {
   return !!row;
 }
 
+/**
+ * 真正把人放进群：换 epoch、踢掉旧 socket、发系统消息。
+ * 群主直接拉人、被邀请人自己点加入、群主审核通过，三条路都走这里，
+ * 免得三份逻辑各写一遍、哪天改一处忘两处。
+ */
+async function addMember(env, ctx, convId, target, invitedBy) {
+  if (await isMember(env, convId, target)) return false;
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO members (conversation_id, user_id, role, joined_at, invited_by) VALUES (?, ?, 'member', ?, ?)").bind(convId, target, Date.now(), invitedBy || ''),
+    // 新人拿不到旧 epoch 的密钥（WhatsApp 也不给历史），所以直接从下一轮开始
+    env.DB.prepare('UPDATE conversations SET epoch = epoch + 1 WHERE id = ?').bind(convId),
+    env.DB.prepare('DELETE FROM group_invites WHERE conversation_id = ? AND user_id = ?').bind(convId, target),
+  ]);
+  const stub = env.CONV.get(env.CONV.idFromName(convId));
+  const kick = stub.fetch('https://conv/kick', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ user_id: target }),
+    signal: AbortSignal.timeout(1500),
+  }).catch(() => null);
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(kick);
+  await notifyHub(env, target, { type: 'conv_added', conversation_id: convId });
+  await sysMessage(env, convId, `${await displayName(env, target)} 加入了群聊`);
+  return true;
+}
+
 async function getMessages(env, convId, after, limit) {
   const rows = await env.DB.prepare(
     `SELECT id, seq, sender_id, device_id, kind, body, iv, epoch, created_at, revoked_at
@@ -1709,7 +1735,67 @@ export default {
         ]);
         return json({ ok: true, disbanded: true });
       }
-      // 群主审核：同意才真正入群（同意时会重新走一遍加人流程，连同 epoch 轮换和系统消息）
+      // 我收到的群邀请：被拉的人自己看、自己点加入。别人不能再替我做主把我塞进群。
+      if (path === '/api/invites' && request.method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT g.id, g.conversation_id, g.invited_by, g.status, g.created_at,
+                  c.title, c.join_approval,
+                  COALESCE(b.nickname, bu.username, '') AS inviter
+             FROM group_invites g
+             JOIN conversations c ON c.id = g.conversation_id
+             LEFT JOIN users bu ON bu.id = g.invited_by
+             LEFT JOIN profiles b ON b.user_id = g.invited_by
+            WHERE g.user_id = ? AND g.status IN ('pending', 'approved', 'waiting_owner')
+            ORDER BY g.created_at DESC LIMIT 50`
+        ).bind(user.id).all();
+        const list = (rows.results || []).map((r) => ({
+          ...r,
+          join_approval: Number(r.join_approval || 0),
+          title: r.title || '群聊',
+        }));
+        return json({ invites: list });
+      }
+
+      // 被邀请人自己的处理：接受（可能还要等群主）/ 拒绝
+      const myInv = path.match(/^\/api\/invites\/([^/]+)\/(accept|reject)$/);
+      if (myInv && request.method === 'POST') {
+        const [, invId, act] = myInv;
+        const inv = await env.DB.prepare(
+          "SELECT * FROM group_invites WHERE id = ? AND user_id = ? AND status IN ('pending', 'approved', 'waiting_owner')"
+        ).bind(invId, user.id).first();
+        if (!inv) return bad('这条邀请已经处理过了', 409);
+        const conv = await env.DB.prepare('SELECT kind, epoch, join_approval, title FROM conversations WHERE id = ?')
+          .bind(inv.conversation_id).first();
+        if (!conv || conv.kind !== 'group') return bad('群已经不存在了', 404);
+        if (await isMember(env, inv.conversation_id, user.id)) {
+          await env.DB.prepare("UPDATE group_invites SET status = 'accepted', handled_at = ? WHERE id = ?").bind(Date.now(), invId).run();
+          return json({ ok: true, joined: true, epoch: conv.epoch });
+        }
+        const now = Date.now();
+        if (act === 'reject') {
+          await env.DB.prepare("UPDATE group_invites SET status = 'rejected', handled_at = ? WHERE id = ?").bind(now, invId).run();
+          return json({ ok: true, status: 'rejected' });
+        }
+        // 群主开了「进群需我确认」：我点加入只是把申请递上去，还得等他点头
+        if (Number(conv.join_approval) === 1 && inv.status !== 'approved') {
+          await env.DB.prepare("UPDATE group_invites SET status = 'waiting_owner', handled_at = ? WHERE id = ?").bind(now, invId).run();
+          const owner = await env.DB.prepare(
+            "SELECT user_id FROM members WHERE conversation_id = ? AND role = 'owner' LIMIT 1"
+          ).bind(inv.conversation_id).first();
+          if (owner) {
+            await notifyHub(env, owner.user_id, {
+              type: 'group_invite_pending', conversation_id: inv.conversation_id, user_id: user.id,
+            });
+          }
+          return json({ ok: true, pending: true, need_owner: true });
+        }
+        await addMember(env, ctx, inv.conversation_id, user.id, inv.invited_by);
+        await env.DB.prepare("UPDATE group_invites SET status = 'accepted', handled_at = ? WHERE id = ?").bind(now, invId).run();
+        return json({ ok: true, joined: true, epoch: conv.epoch + 1 });
+      }
+
+      // 群主审核：被邀请人已经同意（waiting_owner）→ 直接放人；
+      // 还没同意（pending）→ 记成 approved 并通知他「群主同意了，你来点加入」。
       const invMatch = path.match(/^\/api\/conversations\/([^/]+)\/invites\/([^/]+)\/(accept|reject)$/);
       if (invMatch && request.method === 'POST') {
         const [, convId2, invId, act] = invMatch;
@@ -1717,24 +1803,29 @@ export default {
         const mine = await env.DB.prepare('SELECT role FROM members WHERE conversation_id = ? AND user_id = ?')
           .bind(convId2, user.id).first();
         if (!mine || mine.role !== 'owner') return bad('只有群主能审核邀请', 403);
-        const inv = await env.DB.prepare("SELECT * FROM group_invites WHERE id = ? AND status = 'pending'").bind(invId).first();
+        const inv = await env.DB.prepare(
+          "SELECT * FROM group_invites WHERE id = ? AND status IN ('pending', 'waiting_owner')"
+        ).bind(invId).first();
         if (!inv) return bad('这条邀请已经处理过了', 409);
         const now = Date.now();
         if (act === 'reject') {
           await env.DB.prepare("UPDATE group_invites SET status = 'rejected', handled_at = ? WHERE id = ?").bind(now, invId).run();
+          await notifyHub(env, inv.user_id, { type: 'group_invite_rejected', conversation_id: convId2 });
           return json({ ok: true, status: 'rejected' });
         }
-        await env.DB.prepare("UPDATE group_invites SET status = 'accepted', handled_at = ? WHERE id = ?").bind(now, invId).run();
-        const conv = await env.DB.prepare('SELECT epoch FROM conversations WHERE id = ?').bind(convId2).first();
-        if (!(await isMember(env, convId2, inv.user_id))) {
-          await env.DB.batch([
-            env.DB.prepare("INSERT INTO members (conversation_id, user_id, role, joined_at, invited_by) VALUES (?, ?, 'member', ?, ?)").bind(convId2, inv.user_id, now, inv.invited_by),
-            env.DB.prepare('UPDATE conversations SET epoch = epoch + 1 WHERE id = ?').bind(convId2),
-          ]);
-          await notifyHub(env, inv.user_id, { type: 'conv_added', conversation_id: convId2 });
-          await sysMessage(env, convId2, `${await displayName(env, inv.user_id)} 加入了群聊`);
+        if (inv.status === 'waiting_owner') {
+          await addMember(env, ctx, convId2, inv.user_id, inv.invited_by);
+          await env.DB.prepare("UPDATE group_invites SET status = 'accepted', handled_at = ? WHERE id = ?").bind(now, invId).run();
+          const conv = await env.DB.prepare('SELECT epoch FROM conversations WHERE id = ?').bind(convId2).first();
+          return json({ ok: true, status: 'accepted', epoch: (conv ? conv.epoch : 1) + 1 });
         }
-        return json({ ok: true, status: 'accepted', epoch: (conv ? conv.epoch : 1) + 1 });
+        const convT = await env.DB.prepare('SELECT title FROM conversations WHERE id = ?').bind(convId2).first();
+        await env.DB.prepare("UPDATE group_invites SET status = 'approved', handled_at = ? WHERE id = ?").bind(now, invId).run();
+        await notifyHub(env, inv.user_id, {
+          type: 'group_invite', conversation_id: convId2,
+          inviter: '群主', title: convT ? (convT.title || '') : '',
+        });
+        return json({ ok: true, status: 'approved' });
       }
 
         // 撤回自己 5 分钟内发的消息。清空密文，只留一条「已撤回」的占位给两端渲染。
@@ -1879,27 +1970,37 @@ export default {
         const target = String(body.user_id || '');
         if (!target) return bad('缺少成员');
         if (target === user.id) return bad('你已经在群里了', 400);
-        const conv = await env.DB.prepare('SELECT kind, epoch, join_approval FROM conversations WHERE id = ?').bind(convId).first();
+        const conv = await env.DB.prepare('SELECT kind, epoch, join_approval, title FROM conversations WHERE id = ?').bind(convId).first();
         if (!conv || conv.kind !== 'group') return bad('只有群聊能加成员', 400);
         const u = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(target).first();
         if (!u) return bad('没有这个用户', 404);
         if (await isMember(env, convId, target)) return json({ ok: true, already: true, epoch: conv.epoch });
         const mine = await env.DB.prepare('SELECT role FROM members WHERE conversation_id = ? AND user_id = ?')
           .bind(convId, user.id).first();
-        const isOwner = mine && mine.role === 'owner';
+        const mineRole = mine ? mine.role : '';
 
-        // 群主开着「拉人需我确认」时，普通成员的邀请先进待审队列，不直接进群。
-        // 群主自己拉人不用审自己——否则每次加人都得同意一遍自己。
-        if (conv.join_approval && !isOwner) {
-          const now = Date.now();
-          const exist = await env.DB.prepare(
-            "SELECT id FROM group_invites WHERE conversation_id = ? AND user_id = ? AND status = 'pending'"
-          ).bind(convId, target).first();
-          if (exist) return json({ ok: true, pending: true });
-          await env.DB.prepare(
-            "INSERT INTO group_invites (id, conversation_id, user_id, invited_by, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)"
-          ).bind(newId('gi'), convId, target, user.id, now).run();
-          // 只叫群主，不惊动被邀请人：他这会儿还不是成员，进来之前不该收到任何东西
+        // 群主和管理员有直接拉人的权力，人立刻进群；普通成员不行——
+        // 别人没点头就把他塞进群，等于替他做主，微信也是这个规矩。
+        if (mineRole === 'owner' || mineRole === 'admin') {
+          await addMember(env, ctx, convId, target, user.id);
+          return json({ ok: true, epoch: conv.epoch + 1 });
+        }
+
+        // 普通成员拉人：只发一条邀请，等他自己在「新的朋友」里点加入。
+        // 群主开了「进群需我确认」时，他点完加入还要再过群主这一道。
+        const now = Date.now();
+        await env.DB.prepare(
+          `INSERT INTO group_invites (id, conversation_id, user_id, invited_by, status, created_at)
+           VALUES (?, ?, ?, ?, 'pending', ?)
+           ON CONFLICT(conversation_id, user_id) DO UPDATE SET
+             invited_by = excluded.invited_by, status = 'pending',
+             created_at = excluded.created_at, handled_at = NULL`
+        ).bind(newId('gi'), convId, target, user.id, now).run();
+        await notifyHub(env, target, {
+          type: 'group_invite', conversation_id: convId,
+          inviter: await displayName(env, user.id), title: conv.title || '',
+        });
+        if (conv.join_approval) {
           const owner = await env.DB.prepare(
             "SELECT user_id FROM members WHERE conversation_id = ? AND role = 'owner' LIMIT 1"
           ).bind(convId).first();
@@ -1908,27 +2009,8 @@ export default {
               type: 'group_invite_pending', conversation_id: convId, user_id: target,
             });
           }
-          return json({ ok: true, pending: true });
         }
-
-        await env.DB.batch([
-          env.DB.prepare("INSERT INTO members (conversation_id, user_id, role, joined_at, invited_by) VALUES (?, ?, 'member', ?, ?)").bind(convId, target, Date.now(), user.id),
-          // 新人拿不到旧 epoch 的密钥（WhatsApp 也不给历史），所以直接从下一轮开始
-          env.DB.prepare('UPDATE conversations SET epoch = epoch + 1 WHERE id = ?').bind(convId),
-          env.DB.prepare("DELETE FROM group_invites WHERE conversation_id = ? AND user_id = ?").bind(convId, target),
-        ]);
-        const stub = env.CONV.get(env.CONV.idFromName(convId));
-        const kick = stub.fetch('https://conv/kick', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ user_id: target }),
-          signal: AbortSignal.timeout(1500),
-        }).catch(() => null);
-        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(kick);
-
-        await notifyHub(env, target, { type: 'conv_added', conversation_id: convId });
-        await sysMessage(env, convId, `${await displayName(env, target)} 加入了群聊`);
-        return json({ ok: true, epoch: conv.epoch + 1 });
+        return json({ ok: true, pending: true });
       }
 
       // 待审的进群邀请：群主看全部，别人只看得到自己发出的（用来解释「为什么人还没进来」）
@@ -1938,14 +2020,15 @@ export default {
           .bind(convId, user.id).first();
         const isOwner = mine && mine.role === 'owner';
         const rows = await env.DB.prepare(
-          `SELECT g.id, g.user_id, g.invited_by, g.created_at,
+          `SELECT g.id, g.user_id, g.invited_by, g.created_at, g.status,
                   u.username, COALESCE(p.nickname, '') AS nickname, COALESCE(p.avatar, '') AS avatar,
                   COALESCE(b.nickname, bu.username, '') AS invited_name
              FROM group_invites g JOIN users u ON u.id = g.user_id
              LEFT JOIN profiles p ON p.user_id = u.id
              LEFT JOIN users bu ON bu.id = g.invited_by
              LEFT JOIN profiles b ON b.user_id = g.invited_by
-            WHERE g.conversation_id = ? AND g.status = 'pending'
+            WHERE g.conversation_id = ?
+              AND g.status IN ('pending', 'waiting_owner', 'approved')
               ${isOwner ? '' : 'AND g.invited_by = ?'}
             ORDER BY g.created_at ASC`
         ).bind(...(isOwner ? [convId] : [convId, user.id])).all();

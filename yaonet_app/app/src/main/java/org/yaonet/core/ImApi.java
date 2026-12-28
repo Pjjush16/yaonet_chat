@@ -580,6 +580,21 @@ public final class ImApi {
         return msg.isEmpty() ? "操作失败（" + r.code + "）" : msg;
     }
 
+    /** 我收到的群邀请：被拉进群得本人点头，别人不能替我做主。 */
+    public List<Object> groupInvites() throws Exception {
+        Http.Resp r = get("/api/invites");
+        return r.ok() ? Json.arr(r.json().get("invites")) : java.util.Collections.<Object>emptyList();
+    }
+
+    /** 接受 / 忽略一条群邀请。返回 null 表示成功，否则是给用户看的错误文案。 */
+    public String handleGroupInvite(String inviteId, String act) throws Exception {
+        Http.Resp r = post("/api/invites/" + inviteId + "/" + act, "{}");
+        if (r.ok()) return null;
+        String msg = "";
+        try { msg = Json.str(r.json().get("error"), ""); } catch (Exception ignored) { }
+        return msg.isEmpty() ? "操作失败（" + r.code + "）" : msg;
+    }
+
     /** 改自己视角的备注与标签。 */
     public void updateFriend(String uid, String remark, List<String> tags) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();

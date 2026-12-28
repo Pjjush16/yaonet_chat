@@ -1134,13 +1134,17 @@ async function renderGroupAdmin() {
 
   const list = info.invites || [];
   if (!list.length) { inv.innerHTML = ''; return; }
-  inv.innerHTML = '<div class="me-sec">待确认的进群申请</div>' + list.map((iv) => {
+  inv.innerHTML = '<div class="me-sec">进群申请</div>' + list.map((iv) => {
     const name = iv.nickname || iv.username;
     const by = (iv.invited_name || '').trim();
+    const st = iv.status || 'pending';
+    const sub = st === 'waiting_owner' ? '本人已同意，等你确认'
+      : (st === 'approved' ? '你已同意，等他点加入' : '等你和被邀请人双方确认');
+    const act = st === 'approved' ? '<span class="fr-state">等对方加入</span>'
+      : '<button class="kick" style="color:var(--accent)" data-ok="1">同意</button>' +
+        '<button class="kick" data-no="1">拒绝</button>';
     return `<div class="me-row" data-inv="${iv.id}"><span class="gm-who">${avatarHtml(iv.user_id, name, iv.avatar)}
-        <span class="gm-name">${escapeHtml(name)}${by ? `<em>由 ${escapeHtml(by)} 邀请</em>` : ''}</span></span><span>
-      <button class="kick" style="color:var(--accent)" data-ok="1">同意</button>
-      <button class="kick" data-no="1">拒绝</button></span></div>`;
+        <span class="gm-name">${escapeHtml(name)}${by ? `<em>由 ${escapeHtml(by)} 邀请 · ${sub}</em>` : `<em>${sub}</em>`}</span></span><span>${act}</span></div>`;
   }).join('');
   inv.querySelectorAll('.me-row[data-inv]').forEach((row) => {
     const invId = row.dataset.inv;
@@ -1151,8 +1155,8 @@ async function renderGroupAdmin() {
 
 async function reviewInvite(invId, accept) {
   try {
-    await api('/conversations/' + CUR.id + '/invites/' + invId + '/' + (accept ? 'accept' : 'reject'), { method: 'POST', body: '{}' });
-    toast(accept ? '已同意，他进群了' : '已拒绝');
+    const r = await api('/conversations/' + CUR.id + '/invites/' + invId + '/' + (accept ? 'accept' : 'reject'), { method: 'POST', body: '{}' });
+    toast(!accept ? '已拒绝' : (r && r.status === 'approved' ? '已同意，等他点加入' : '已同意，他进群了'));
     const openId = CUR.id;
     await loadConvs();
     const fresh = CONVS.find((c) => c.id === openId);
@@ -1167,8 +1171,8 @@ async function changeMember(method, uid) {
     else {
       const r = await api('/conversations/' + CUR.id + '/members', { method: 'POST', body: JSON.stringify({ user_id: uid }) });
       if (r && r.pending) {
-        // 群主开了邀请确认：人还没进来，排到群主那边去了
-        toast('已发出邀请，等群主确认后才进群');
+        // 普通成员拉人：人还没进来，邀请已经发到他那边，等他点加入
+        toast('已发出邀请，等对方同意后进群');
         await renderGroupAdmin();
         return;
       }
@@ -1450,6 +1454,19 @@ function connectUserHub() {
       if (fn) { KEYWAIT.delete(k); fn(true); }
     }
     if (m.type === 'call') { callOnSignal(m); return; }
+    if (m.type === 'group_invite') {
+      const who = (m.inviter || '').trim();
+      const what = (m.title || '').trim();
+      toast(who ? who + ' 邀请你加入「' + (what || '群聊') + '」' : '有人邀请你加入群聊');
+      refreshFrBadge();
+      if ($('#sheetFr').classList.contains('open')) renderFrList();
+      return;
+    }
+    if (m.type === 'group_invite_rejected') {
+      refreshFrBadge();
+      if ($('#sheetFr').classList.contains('open')) renderFrList();
+      return;
+    }
     if (m.type === 'friend_request' || m.type === 'friend_accepted') {
       refreshFrBadge();
       if ($('#sheetFr').classList.contains('open')) renderFrList();
@@ -2152,13 +2169,19 @@ async function deleteFriend() {
 }
 
 async function refreshFrBadge() {
+  let n = 0;
   try {
-    const { requests } = await api('/friends/requests?box=in');
-    const n = requests.filter((r) => r.status === 'pending').length;
-    const b = $('#frBadge');
-    b.textContent = n > 99 ? '99+' : n;
-    b.hidden = !n;
+    const [{ requests }, inv] = await Promise.all([
+      api('/friends/requests?box=in'),
+      api('/invites').catch(() => ({ invites: [] })),
+    ]);
+    n += requests.filter((r) => r.status === 'pending').length;
+    // 群邀请里只有「等我点头」的才算我的待办，waiting_owner 是等群主
+    n += (inv.invites || []).filter((iv) => iv.status !== 'waiting_owner').length;
   } catch {}
+  const b = $('#frBadge');
+  b.textContent = n > 99 ? '99+' : n;
+  b.hidden = !n;
 }
 
 function openFrSheet() {
@@ -2179,13 +2202,32 @@ async function renderFrList() {
       ${right}
     </div>`;
   try {
-    const [{ requests: inc }, { requests: out }] = await Promise.all([
+    const [{ requests: inc }, { requests: out }, { invites: ginv }] = await Promise.all([
       api('/friends/requests?box=in'), api('/friends/requests?box=out'),
+      api('/invites').catch(() => ({ invites: [] })),
     ]);
     const pend = inc.filter((r) => r.status === 'pending');
     const done = inc.filter((r) => r.status !== 'pending');
     const outgoing = out.filter((r) => r.status === 'pending');
     let html = '';
+    if ((ginv || []).length) {
+      html += '<div class="fr-list-sec">群邀请</div>' + ginv.map((iv) => {
+        const title = iv.title || '群聊';
+        const by = (iv.inviter || '').trim();
+        const waitOwner = iv.status === 'waiting_owner';
+        const right = waitOwner
+          ? '<span class="fr-state">等待群主确认</span>'
+          : '<div class="fr-act"><button class="fr-btn ok" data-gok="1">加入</button><button class="fr-btn no" data-gno="1">忽略</button></div>';
+        return `<div class="fr-row" data-inv="${iv.id}">
+          <div class="avatar-wrap">${avatarHtml(iv.conversation_id, title, '')}</div>
+          <div class="fr-row-main">
+            <div class="fr-row-name">${escapeHtml(title)}</div>
+            <div class="fr-row-sub">${by ? escapeHtml(by) + ' 邀请你加入' : '邀请你加入群聊'}</div>
+          </div>
+          ${right}
+        </div>`;
+      }).join('');
+    }
     if (pend.length) {
       html += '<div class="fr-list-sec">待处理</div>' + pend.map((r) => row(r,
         '<div class="fr-act"><button class="fr-btn ok" data-act="accept">接受</button><button class="fr-btn no" data-act="reject">拒绝</button></div>')).join('');
@@ -2198,6 +2240,24 @@ async function renderFrList() {
         `<span class="fr-state">${r.status === 'accepted' ? '已添加' : '已拒绝'}</span>`)).join('');
     }
     box.innerHTML = html || '<div class="empty">还没有人申请加你。<br>把用户名告诉朋友，让 TA 来搜你。</div>';
+    box.querySelectorAll('.fr-row[data-inv]').forEach((r) => {
+      const act = async (kind) => {
+        r.querySelectorAll('.fr-btn').forEach((x) => { x.disabled = true; });
+        try {
+          const res = await api('/invites/' + r.dataset.inv + '/' + kind, { method: 'POST', body: '{}' });
+          if (res && res.need_owner) toast('已申请，等群主确认');
+          else if (kind === 'accept') toast('已加入群聊');
+          else toast('已忽略');
+        } catch (e) { alert('失败：' + e.message); }
+        await renderFrList();
+        await refreshFrBadge();
+        await loadConvs();
+      };
+      const ok = r.querySelector('[data-gok]');
+      const no = r.querySelector('[data-gno]');
+      if (ok) ok.onclick = () => act('accept');
+      if (no) no.onclick = () => act('reject');
+    });
     box.querySelectorAll('.fr-row[data-id]').forEach((r) => {
       r.querySelectorAll('.fr-btn').forEach((btn) => {
         btn.onclick = async () => {

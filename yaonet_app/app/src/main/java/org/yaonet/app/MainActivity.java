@@ -3361,26 +3361,35 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
                 // 角标顺手一起刷，省一次切页时的空窗
+                List<Object> invs = new ArrayList<>();
                 try {
                     reqs.addAll(api.friendRequests("in"));
                 } catch (Exception ignored) {
                 }
-                final List<Object> fl = list, rl = reqs;
+                try {
+                    invs.addAll(api.groupInvites());
+                } catch (Exception ignored) {
+                }
+                final List<Object> fl = list, rl = reqs, rv = invs;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
                         renderFriends(fl, q);
-                        applyFrBadge(rl);
+                        applyFrBadge(rl, rv);
                     }
                 });
             }
         });
     }
 
-    private void applyFrBadge(List<Object> reqs) {
+    private void applyFrBadge(List<Object> reqs, List<Object> invites) {
         int n = 0;
         for (Object o : reqs) {
             if ("pending".equals(Json.str(ImApi.asMap(o).get("status"), ""))) n++;
+        }
+        for (Object o : invites) {
+            // 等群主确认的不算我的待办
+            if (!"waiting_owner".equals(Json.str(ImApi.asMap(o).get("status"), ""))) n++;
         }
         if (frBadge == null) return;
         if (n <= 0) {
@@ -4164,26 +4173,36 @@ public class MainActivity extends Activity {
             public void run() {
                 List<Object> in = new ArrayList<>();
                 List<Object> out = new ArrayList<>();
+                List<Object> inv = new ArrayList<>();
                 try {
                     ensureApi();
                     in.addAll(api.friendRequests("in"));
                     out.addAll(api.friendRequests("out"));
+                    inv.addAll(api.groupInvites());
                 } catch (Exception ignored) {
                 }
-                final List<Object> fi = in, fo = out;
+                final List<Object> fi = in, fo = out, fv = inv;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        renderReqs(list, fi, fo, sh);
-                        applyFrBadge(fi);
+                        renderReqs(list, fi, fo, fv, sh);
+                        applyFrBadge(fi, fv);
                     }
                 });
             }
         });
     }
 
-    private void renderReqs(LinearLayout list, List<Object> in, List<Object> out, final Ui.Sheet sh) {
+    private void renderReqs(LinearLayout list, List<Object> in, List<Object> out,
+                            List<Object> invites, final Ui.Sheet sh) {
         list.removeAllViews();
+        // 群邀请排在最前：被拉进群要本人点头，这条不能藏在好友申请下面
+        for (Object o : invites) {
+            Map<String, Object> iv = ImApi.asMap(o);
+            if (iv == null) continue;
+            if (list.getChildCount() == 0) list.addView(secLabel("群邀请"));
+            list.addView(inviteRow(iv, list, sh));
+        }
         List<Object> pend = new ArrayList<>();
         List<Object> done = new ArrayList<>();
         List<Object> outgoing = new ArrayList<>();
@@ -4196,7 +4215,7 @@ public class MainActivity extends Activity {
             Map<String, Object> r = ImApi.asMap(o);
             if ("pending".equals(Json.str(r.get("status"), ""))) outgoing.add(o);
         }
-        if (pend.isEmpty() && done.isEmpty() && outgoing.isEmpty()) {
+        if (list.getChildCount() == 0 && pend.isEmpty() && done.isEmpty() && outgoing.isEmpty()) {
             TextView t = Ui.text(this, "还没有人申请加你。\n把用户名告诉朋友，让 TA 来搜你。", 13, Ui.SUB, Typeface.NORMAL);
             t.setGravity(Gravity.CENTER);
             t.setLineSpacing(Ui.dp(this, 3), 1.15f);
@@ -4278,6 +4297,94 @@ public class MainActivity extends Activity {
             row.addView(Ui.text(this, tail, 12.5f, Ui.SUB, Typeface.NORMAL));
         }
         return row;
+    }
+
+    /** 一条群邀请：群名 + 谁邀请的 + 加入/忽略。等群主确认的只显示状态，不给按钮。 */
+    private View inviteRow(final Map<String, Object> iv, final LinearLayout list, final Ui.Sheet sh) {
+        String title = Json.str(iv.get("title"), "");
+        if (title.isEmpty()) title = "群聊";
+        String by = Json.str(iv.get("inviter"), "");
+        String status = Json.str(iv.get("status"), "");
+        String invId = Json.str(iv.get("id"), "");
+
+        LinearLayout row = Ui.row(this);
+        row.setPadding(0, Ui.dp(this, 9), 0, Ui.dp(this, 9));
+        Ui.AvatarView av = new Ui.AvatarView(this, title, Ui.dp(this, 42));
+        row.addView(av);
+
+        LinearLayout col = Ui.column(this);
+        col.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
+        col.addView(Ui.text(this, title, 14.5f, Ui.TEXT, Ui.W700));
+        String sub = "waiting_owner".equals(status) ? "已申请，等待群主确认"
+                : (by.isEmpty() ? "邀请你加入群聊" : by + " 邀请你加入");
+        TextView subTv = Ui.text(this, sub, 12.5f, Ui.SUB, Typeface.NORMAL);
+        subTv.setSingleLine(true);
+        subTv.setEllipsize(TextUtils.TruncateAt.END);
+        subTv.setPadding(0, Ui.dp(this, 2), 0, 0);
+        col.addView(subTv);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if ("waiting_owner".equals(status)) {
+            row.addView(Ui.text(this, "等待确认", 12.5f, Ui.SUB, Typeface.NORMAL));
+            return row;
+        }
+        TextView ok = Ui.text(this, "加入", 13, 0xFFFFFFFF, Ui.W700);
+        ok.setGravity(Gravity.CENTER);
+        ok.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 10, this));
+        ok.setPadding(Ui.dp(this, 13), Ui.dp(this, 7), Ui.dp(this, 13), Ui.dp(this, 7));
+        ok.setClickable(true);
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                actInvite(invId, "accept", list, sh);
+            }
+        });
+        TextView no = Ui.text(this, "忽略", 13, Ui.TEXT, Ui.W700);
+        no.setGravity(Gravity.CENTER);
+        no.setBackground(Ui.pressable(Ui.FIELD, 0xFFE4E1DA, 10, this));
+        no.setPadding(Ui.dp(this, 13), Ui.dp(this, 7), Ui.dp(this, 13), Ui.dp(this, 7));
+        no.setClickable(true);
+        no.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                actInvite(invId, "reject", list, sh);
+            }
+        });
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.leftMargin = Ui.dp(this, 8);
+        row.addView(ok);
+        row.addView(no, nlp);
+        return row;
+    }
+
+    private void actInvite(final String invId, final String act,
+                           final LinearLayout list, final Ui.Sheet sh) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    ensureApi();
+                    err = api.handleGroupInvite(invId, act);
+                } catch (Exception e) {
+                    err = "操作失败，检查一下网络";
+                }
+                final String msg = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (msg != null) {
+                            Ui.sheet(MainActivity.this, "没能完成", msg, null, "知道了", null);
+                            return;
+                        }
+                        if ("accept".equals(act)) Ui.toast(MainActivity.this, "已加入群聊");
+                        reload();
+                        reloadReqs(list, sh);
+                    }
+                });
+            }
+        });
     }
 
     private void handleReq(final String rid, final String act,
