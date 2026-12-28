@@ -31,6 +31,7 @@ final class PushPreview {
         if (api == null || session == null || convId == null || convId.isEmpty()) {
             return new String[]{title, body};
         }
+        String senderName = "";
         try {
             // 群聊：标题给群名、正文给「发送者：内容」，这样通知栏一眼能分清是哪个群、谁在说
             String convTitle = "";
@@ -45,7 +46,6 @@ final class PushPreview {
                 }
             } catch (Exception ignored) {
             }
-            String senderName = "";
             List<Object> members = api.members(convId);
             if (members != null && members.size() == 2) {
                 for (Object o : members) {
