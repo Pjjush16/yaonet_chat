@@ -103,7 +103,8 @@ cd yaonet_im/worker
 ./deploy.sh          # 内部就是 wrangler deploy --config wrangler.toml
 ```
 
-需要 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。
+只需要 `CLOUDFLARE_API_TOKEN` 一个 secret —— 账号 ID 由流水线自己从令牌里查（`GET /accounts`）；
+只有令牌同时能访问多个账号时，才需要额外提供 `CLOUDFLARE_ACCOUNT_ID` 消除歧义。
 
 令牌按最小权限给：**Workers Scripts:Edit + D1:Read** 就够部署了——部署只把 `wrangler.toml` 里的绑定写进脚本元数据，不往库里写任何东西，不需要 `D1:Edit`（那是给 `wrangler d1 execute` / migrations 用的，建表和迁移请在本地手工跑）。如果 wrangler 报「绑定无权限」，再补一条 `D1:Edit` 即可。
 
@@ -144,7 +145,7 @@ public static final String IM_BASE = System.getProperty("yaonet.im", "https://ch
 |---|---|
 | `YAONET_KEYSTORE_B64` | 签名库的 base64（`base64 -w0 app.jks`） |
 | `YAONET_KEYSTORE_PASSWORD` / `YAONET_KEY_PASSWORD` / `YAONET_KEY_ALIAS` | 签名库口令与别名 |
-| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | 没配就只编译、跳过部署 |
+| `CLOUDFLARE_API_TOKEN` | 没配就只编译、跳过部署；账号 ID 自动从令牌推断 |
 
 本地编译：
 
