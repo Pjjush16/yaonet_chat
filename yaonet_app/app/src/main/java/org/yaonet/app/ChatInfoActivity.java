@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -18,6 +19,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -59,6 +61,7 @@ public class ChatInfoActivity extends Activity {
 
     private final List<Object> members = new ArrayList<>();
     private boolean iAmOwner;
+    private boolean iAmAdmin;
     private String myRole = "member";
     private String notice = "";
     private String myAlias = "";
@@ -221,6 +224,7 @@ public class ChatInfoActivity extends Activity {
     /** 从成员表里挑出自己那一条：角色、群内昵称、进群时间、谁拉进来的。 */
     private void parseMe() {
         iAmOwner = false;
+        iAmAdmin = false;
         myRole = "member";
         myAlias = "";
         myJoined = 0;
@@ -230,6 +234,7 @@ public class ChatInfoActivity extends Activity {
             if (!session.userId.equals(Json.str(m.get("id"), ""))) continue;
             myRole = Json.str(m.get("role"), "member");
             iAmOwner = "owner".equals(myRole);
+            iAmAdmin = iAmOwner || "admin".equals(myRole);
             myAlias = Json.str(m.get("alias"), "");
             myJoined = Json.num(m.get("joined_at"), 0);
             invitedName = Json.str(m.get("invited_name"), "");
@@ -540,6 +545,148 @@ public class ChatInfoActivity extends Activity {
                     }
                 }));
         body.addView(card);
+
+        if (iAmAdmin) {
+            LinearLayout qr = card();
+            qr.addView(row("群二维码 / 邀请链接", "7 天有效", true, false, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openGroupQr();
+                }
+            }));
+            body.addView(qr);
+        }
+    }
+
+    /** 群二维码：微信那套——管理员生成、7 天有效、重新生成就换一张，扫的人自己点加入。 */
+    private void openGroupQr() {
+        final Ui.Sheet sh = Ui.newSheet(this);
+        TextView title = Ui.text(this, "群二维码", 17.5f, Ui.TEXT, Ui.W800);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.bottomMargin = Ui.dp(this, 6);
+        sh.body.addView(title, tl);
+        TextView hint = Ui.text(this, "扫码或点链接就能申请进群，7 天后自动失效", 12.5f, Ui.SUB, Typeface.NORMAL);
+        sh.body.addView(hint);
+
+        final ImageView img = new ImageView(this);
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 200));
+        il.gravity = Gravity.CENTER_HORIZONTAL;
+        il.topMargin = Ui.dp(this, 12);
+        sh.body.addView(img, il);
+
+        final TextView url = Ui.text(this, "正在生成…", 11.5f, Ui.SUB, Typeface.NORMAL);
+        url.setGravity(Gravity.CENTER);
+        url.setPadding(0, Ui.dp(this, 10), 0, 0);
+        sh.body.addView(url);
+
+        final TextView copy = actionBtn("复制链接", true);
+        final TextView regen = actionBtn("重新生成", false);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bl.topMargin = Ui.dp(this, 14);
+        bl.leftMargin = Ui.dp(this, 8);
+        sh.body.addView(copy, bl);
+        sh.body.addView(regen, bl);
+
+        sh.show();
+        fetchQr(img, url);
+        regen.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                regen.setEnabled(false);
+                fetchQr(img, url, true);
+                Ui.ui.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        regen.setEnabled(true);
+                    }
+                }, 800);
+            }
+        });
+        copy.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String u = Json.str(qrUrlField, "");
+                if (u.isEmpty()) return;
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                            getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("invite", u));
+                    toast("链接已复制");
+                } catch (Exception e) {
+                    toast("复制失败");
+                }
+            }
+        });
+    }
+
+    private TextView actionBtn(String text, boolean primary) {
+        TextView b = Ui.text(this, text, 13.5f, primary ? 0xFFFFFFFF : Ui.TEXT, Ui.W700);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(Ui.pressable(primary ? Ui.ACCENT : Ui.FIELD, primary ? 0xFF24493C : 0xFFE4E1DA, 12, this));
+        b.setPadding(Ui.dp(this, 18), Ui.dp(this, 9), Ui.dp(this, 18), Ui.dp(this, 9));
+        b.setClickable(true);
+        return b;
+    }
+
+    private String qrUrlField = "";
+
+    private void fetchQr(final ImageView img, final TextView url) {
+        fetchQr(img, url, false);
+    }
+
+    private void fetchQr(final ImageView img, final TextView url, final boolean forceNew) {
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String link = "";
+                Exception err = null;
+                try {
+                    Map<String, Object> r = apiOf().joinToken(convId, false);
+                    if (forceNew || Json.str(r.get("token"), "").isEmpty()) r = apiOf().joinToken(convId, true);
+                    link = Json.str(r.get("url"), "");
+                } catch (Exception e) {
+                    err = e;
+                }
+                final String lk = link;
+                final Exception e2 = err;
+                Ui.ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (e2 != null || lk.isEmpty()) {
+                            url.setText(e2 == null ? "生成失败" : e2.getMessage());
+                            return;
+                        }
+                        qrUrlField = lk;
+                        url.setText(lk);
+                        try {
+                            img.setImageBitmap(qrBitmap(lk, Ui.dp(ChatInfoActivity.this, 200)));
+                        } catch (Exception e) {
+                            url.setText("二维码画不出来，复制链接发给他吧");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /** 本地画二维码：纯 Java 编码，不联网、不装扫码库的拍照权限。 */
+    private Bitmap qrBitmap(String text, int size) throws Exception {
+        com.google.zxing.qrcode.QRCodeWriter w = new com.google.zxing.qrcode.QRCodeWriter();
+        java.util.Map<com.google.zxing.EncodeHintType, Object> hints = new java.util.HashMap<>();
+        hints.put(com.google.zxing.EncodeHintType.MARGIN, 1);
+        hints.put(com.google.zxing.EncodeHintType.CHARACTER_SET, "UTF-8");
+        com.google.zxing.common.BitMatrix m = w.encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size, hints);
+        int[] px = new int[size * size];
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                px[y * size + x] = m.get(x, y) ? 0xFF111111 : 0xFFFFFFFF;
+            }
+        }
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        bmp.setPixels(px, 0, size, 0, 0, size, size);
+        return bmp;
     }
 
     private View notifyCard() {

@@ -604,6 +604,10 @@
   <div class="sheet-card">
     <div class="sheet-head"><h3 id="groupSheetTitle">群聊</h3><button class="sheet-link" id="groupRename" hidden>改名</button></div>
     <div class="hint" id="groupEpoch" style="margin:0 0 10px"></div>
+    <div id="groupQr" hidden>
+      <div class="me-sec">邀请</div>
+      <div class="me-row"><span>群二维码 / 邀请链接</span><span><button class="sheet-link" id="groupQrBtn">查看</button></span></div>
+    </div>
     <div id="groupApproval" hidden></div>
     <div id="groupInvites"></div>
     <div class="me-sec">成员</div>
@@ -615,6 +619,25 @@
       <button class="sheet-link" id="groupLeave" style="flex:1;color:#b4442f">退出群聊</button>
       <button class="sheet-link" id="groupDisband" style="flex:1;color:#b4442f" hidden>解散群聊</button>
     </div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetQr">
+  <div class="sheet-card">
+    <div class="sheet-head"><h3>群二维码</h3><button class="sheet-link" id="qrRegen">重新生成</button></div>
+    <p class="hint" style="margin:0 0 10px">扫码或点链接就能申请进群，7 天后自动失效。群开了「进群需我确认」时，扫完还得你点同意。</p>
+    <div id="qrBox" style="display:flex;justify-content:center;padding:6px 0 10px"></div>
+    <div class="hint" id="qrUrl" style="word-break:break-all"></div>
+    <button class="primary" id="qrCopy" style="margin-top:12px">复制链接</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetJoin">
+  <div class="sheet-card">
+    <h3 id="joinTitle">加入群聊</h3>
+    <p class="hint" id="joinSub" style="margin:0 0 14px"></p>
+    <button class="primary" id="btnJoinNow">加入</button>
+    <button class="primary" id="btnJoinCancel" style="background:var(--field);color:var(--text);margin-top:8px">先不了</button>
   </div>
 </div>
 
@@ -1086,12 +1109,16 @@ async function getConvKey(convId, epoch) {
 
 // ============ 群详情：成员、加人、移出、退群、解散、邀请确认 ============
 let GROUP_OWNER = false;
+let GROUP_ADMIN = false;
 
 async function renderGroupMembers() {
   const { members } = await api('/conversations/' + CUR.id + '/members');
   CUR.members = members.map((m) => ({ id: m.id, username: m.username, nickname: m.nickname || '', avatar: m.avatar || '', role: m.role }));
   const me = members.find((m) => m.id === ME.id);
   GROUP_OWNER = !!(me && me.role === 'owner');
+  GROUP_ADMIN = !!(me && (me.role === 'owner' || me.role === 'admin'));
+  const qrRow = $('#groupQr');
+  if (qrRow) qrRow.hidden = !GROUP_ADMIN;
   $('#groupEpoch').textContent = `第 ${CUR.epoch || 1} 轮密钥 · ${members.length} 人`;
   $('#groupRename').hidden = !GROUP_OWNER;
   $('#groupDisband').hidden = !GROUP_OWNER;
@@ -2004,6 +2031,12 @@ async function boot() {
   const qc = new URLSearchParams(location.search).get('c'); // 也认 ?c=，外部分享链接能直接进会话
   if (qc && !/^#c=/.test(location.hash)) { try { history.replaceState(null, '', '#c=' + qc); } catch {} }
   await applyRoute();
+  // 外部进来的邀请链接：?join=<token>。问一次服务器，然后弹「加入群聊」。
+  const jt = new URLSearchParams(location.search).get('join');
+  if (jt) {
+    try { history.replaceState(null, '', location.pathname + location.hash); } catch {}
+    await showJoinSheet(jt);
+  }
   window.BOOTED = 'app'; // 只有这里才算真正进到应用（登录页/恢复页会写别的值）
 }
 
@@ -2812,6 +2845,112 @@ async function patchPrefs(convId, patch) {
   return d;
 }
 
+// ---------------- 群二维码 / 邀请链接 ----------------
+// 微信的做法：群主或管理员生成一张 7 天有效的码，谁扫都能申请进群；
+// 码里只有一个随机令牌，不暴露群 ID，也拿不到任何历史消息的密钥。
+
+let QR_URL = '';
+
+function drawQr(text) {
+  const box = $('#qrBox');
+  try {
+    // 这份 qrcode.js 不认 typeNumber=0（不会自动选版本），从 3 往上试到能装下为止
+    let qr = null;
+    for (let t = 3; t <= 20 && !qr; t++) {
+      try {
+        const q = qrcode(t, 'M');
+        q.addData(text);
+        q.make();
+        qr = q;
+      } catch (e) { /* 装不下就换更大的版本 */ }
+    }
+    if (!qr) throw new Error('too long');
+    box.innerHTML = qr.createImgTag(5, 8);
+    const img = box.querySelector('img');
+    if (img) { img.style.borderRadius = '10px'; img.style.background = '#fff'; img.style.padding = '8px'; }
+  } catch (e) {
+    box.innerHTML = '<div class="hint">二维码画不出来，用下面的链接吧。</div>';
+  }
+}
+
+async function openGroupQr() {
+  if (!CUR) return;
+  let info = { token: null };
+  try { info = await api('/conversations/' + CUR.id + '/join-token'); }
+  catch (e) { toast('取不到邀请：' + e.message); return; }
+  if (!info.token) {
+    try { info = await api('/conversations/' + CUR.id + '/join-token', { method: 'POST', body: '{}' }); }
+    catch (e) { toast('生成失败：' + e.message); return; }
+  }
+  QR_URL = info.url || '';
+  drawQr(QR_URL);
+  $('#qrUrl').textContent = QR_URL;
+  $('#sheetQr').classList.add('open');
+}
+
+async function regenQr() {
+  if (!CUR) return;
+  try {
+    const info = await api('/conversations/' + CUR.id + '/join-token', { method: 'POST', body: '{}' });
+    QR_URL = info.url || '';
+    drawQr(QR_URL);
+    $('#qrUrl').textContent = QR_URL;
+    toast('旧二维码已经失效');
+  } catch (e) { toast('生成失败：' + e.message); }
+}
+
+function copyQr() {
+  if (!QR_URL) return;
+  const done = () => toast('链接已复制');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(QR_URL).then(done, () => prompt('复制这个链接：', QR_URL));
+  } else {
+    prompt('复制这个链接：', QR_URL);
+  }
+}
+
+// ---------------- 扫码 / 点链接进来 ----------------
+// URL 上是 ?join=<token>：先问服务器这个群叫什么、要不要审核，再让本人点加入。
+async function showJoinSheet(token) {
+  let info;
+  try {
+    info = await api('/join/' + encodeURIComponent(token));
+  } catch (e) {
+    toast(e.message || '这个邀请已经失效了');
+    return;
+  }
+  if (info.member && info.conversation_id) {
+    await loadConvs();
+    openConv(info.conversation_id);
+    return;
+  }
+  const title = info.title || '群聊';
+  $('#joinTitle').textContent = '加入「' + title + '」';
+  $('#joinSub').textContent = info.pending
+    ? '你已经申请过了，等群主确认。'
+    : (info.need_approval
+      ? (info.members || 0) + ' 人的群 · 需要群主确认才能进'
+      : (info.members || 0) + ' 人的群 · 点一下就能进');
+  const btn = $('#btnJoinNow');
+  btn.disabled = !!info.pending;
+  btn.textContent = info.pending ? '等待群主确认' : '加入';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const r = await api('/join/' + encodeURIComponent(token), { method: 'POST', body: '{}' });
+      $('#sheetJoin').classList.remove('open');
+      if (r.pending) { toast('已申请，等群主确认'); return; }
+      toast('已加入群聊');
+      await loadConvs();
+      if (r.conversation_id) openConv(r.conversation_id);
+    } catch (e) {
+      btn.disabled = false;
+      alert('失败：' + e.message);
+    }
+  };
+  $('#sheetJoin').classList.add('open');
+}
+
 function openConvMenu(el, x, y) {
   closeConvMenu();
   const id = el.dataset.id;
@@ -3473,6 +3612,10 @@ async function createConv() {
 
 // ============ 交互绑定 ============
 function wireUI() {
+  if ($('#groupQrBtn')) $('#groupQrBtn').onclick = () => openGroupQr();
+  if ($('#qrRegen')) $('#qrRegen').onclick = () => regenQr();
+  if ($('#qrCopy')) $('#qrCopy').onclick = () => copyQr();
+  if ($('#btnJoinCancel')) $('#btnJoinCancel').onclick = () => $('#sheetJoin').classList.remove('open');
   $('#btnNew').onclick = openNew;
   $('#groupRename').onclick = openRenameSheet;
   $('#btnRenameSave').onclick = saveRename;

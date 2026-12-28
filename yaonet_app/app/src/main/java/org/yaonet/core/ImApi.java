@@ -580,6 +580,29 @@ public final class ImApi {
         return msg.isEmpty() ? "操作失败（" + r.code + "）" : msg;
     }
 
+    /** 群邀请码：create=false 读现有的，true 生成新的（旧的当场失效）。 */
+    public Map<String, Object> joinToken(String convId, boolean create) throws Exception {
+        String path = "/api/conversations/" + convId + "/join-token";
+        Http.Resp r = create ? post(path, "{}") : get(path);
+        if (!r.ok()) {
+            String msg = "";
+            try { msg = Json.str(r.json().get("error"), ""); } catch (Exception ignored) { }
+            throw new Exception(msg.isEmpty() ? "取不到邀请码（" + r.code + "）" : msg);
+        }
+        return r.json();
+    }
+
+    /** 扫码/链接里的令牌：先看是什么群、要不要审核。 */
+    public Map<String, Object> joinInfo(String token) throws Exception {
+        Http.Resp r = get("/api/join/" + token);
+        if (!r.ok()) {
+            String msg = "";
+            try { msg = Json.str(r.json().get("error"), ""); } catch (Exception ignored) { }
+            throw new Exception(msg.isEmpty() ? "这个邀请已经失效了" : msg);
+        }
+        return r.json();
+    }
+
     /** 我收到的群邀请：被拉进群得本人点头，别人不能替我做主。 */
     public List<Object> groupInvites() throws Exception {
         Http.Resp r = get("/api/invites");

@@ -52,6 +52,10 @@ async function ensureSchema(env) {
     // 群拉人要不要群主点头：0 拉完直接进，1 先进待审队列。默认 0，和原来行为一致
     `CREATE TABLE IF NOT EXISTS group_invites (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, user_id TEXT NOT NULL, invited_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, handled_at INTEGER, UNIQUE (conversation_id, user_id))`,
     `CREATE INDEX IF NOT EXISTS idx_ginv_conv ON group_invites(conversation_id, status)`,
+    // 群二维码 / 邀请链接背后的令牌：只代表「这个群可加入」，跟群 ID 无关，
+    // 泄露了也只能用来申请入群，拿不到任何历史消息（密钥按 epoch 轮换）。
+    `CREATE TABLE IF NOT EXISTS group_join_tokens (token TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE INDEX IF NOT EXISTS idx_gjt_conv ON group_join_tokens(conversation_id, revoked_at)`,
   ];
   await env.DB.batch(stmts.map((sql) => env.DB.prepare(sql)));
   // 老库没有这一列，加一次即可；再来一次会抛「duplicate column」，吞掉就行
@@ -253,6 +257,13 @@ async function currentUser(request, env) {
 
 function sha256hex(str) {
   return crypto.subtle.digest('SHA-256', enc.encode(str)).then((b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''));
+}
+
+/** 群邀请令牌：22 个 base64url 字符（~128 bit），猜不出来，也不带群 ID。 */
+function joinToken() {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return btoa(String.fromCharCode.apply(null, b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 function newId(prefix) {
@@ -1735,6 +1746,98 @@ export default {
         ]);
         return json({ ok: true, disbanded: true });
       }
+      // 群二维码 / 邀请链接：群主和管理员才能发。旧令牌一并作废，
+      // 「重新生成」就是让上一张二维码当场失效——和微信一样。
+      const jtMatch = path.match(/^\/api\/conversations\/([^/]+)\/join-token$/);
+      if (jtMatch) {
+        const convId = jtMatch[1];
+        const conv = await env.DB.prepare('SELECT kind FROM conversations WHERE id = ?').bind(convId).first();
+        if (!conv || conv.kind !== 'group') return bad('只有群聊能生成邀请', 400);
+        const mine = await env.DB.prepare('SELECT role FROM members WHERE conversation_id = ? AND user_id = ?')
+          .bind(convId, user.id).first();
+        if (!mine || (mine.role !== 'owner' && mine.role !== 'admin')) return bad('只有群主或管理员能生成邀请', 403);
+        const origin = env.PUBLIC_ORIGIN || 'https://chat.yaonet.de5.net';
+        if (request.method === 'GET') {
+          const cur = await env.DB.prepare(
+            'SELECT token, expires_at FROM group_join_tokens WHERE conversation_id = ? AND revoked_at = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 1'
+          ).bind(convId, Date.now()).first();
+          return json(cur
+            ? { token: cur.token, expires_at: cur.expires_at, url: `${origin}/?join=${cur.token}` }
+            : { token: null });
+        }
+        if (request.method === 'DELETE') {
+          await env.DB.prepare('UPDATE group_join_tokens SET revoked_at = ? WHERE conversation_id = ? AND revoked_at = 0')
+            .bind(Date.now(), convId).run();
+          return json({ ok: true, token: null });
+        }
+        if (request.method === 'POST') {
+          const expires = Date.now() + 7 * 24 * 3600 * 1000;   // 微信也是 7 天
+          const token = joinToken();
+          await env.DB.batch([
+            env.DB.prepare('UPDATE group_join_tokens SET revoked_at = ? WHERE conversation_id = ? AND revoked_at = 0')
+              .bind(Date.now(), convId),
+            env.DB.prepare('INSERT INTO group_join_tokens (token, conversation_id, created_by, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, 0)')
+              .bind(token, convId, user.id, Date.now(), expires),
+          ]);
+          return json({ token, expires_at: expires, url: `${origin}/?join=${token}` });
+        }
+        return bad('不支持的方法', 405);
+      }
+
+      // 扫码/点链接的人看这里：只回群名、人数、要不要审核，不回群 ID 之外的任何东西
+      const joinMatch = path.match(/^\/api\/join\/([A-Za-z0-9_-]{8,64})$/);
+      if (joinMatch) {
+        const token = joinMatch[1];
+        const row = await env.DB.prepare(
+          `SELECT t.conversation_id, t.expires_at, t.revoked_at, c.title, c.join_approval
+             FROM group_join_tokens t JOIN conversations c ON c.id = t.conversation_id
+            WHERE t.token = ?`
+        ).bind(token).first();
+        if (!row || row.revoked_at || Number(row.expires_at) < Date.now()) return bad('这个邀请已经失效了', 410);
+        const members = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE conversation_id = ?')
+          .bind(row.conversation_id).first();
+        const isM = await isMember(env, row.conversation_id, user.id);
+        const pending = await env.DB.prepare(
+          "SELECT status FROM group_invites WHERE conversation_id = ? AND user_id = ? AND status IN ('pending', 'waiting_owner')"
+        ).bind(row.conversation_id, user.id).first();
+        if (request.method === 'GET') {
+          return json({
+            title: row.title || '群聊', members: members ? members.n : 0,
+            need_approval: Number(row.join_approval || 0), member: isM,
+            pending: !!pending, expires_at: row.expires_at,
+            // 已经是成员时回一个会话 ID，客户端直接进去；不是成员就不给
+            conversation_id: isM ? row.conversation_id : undefined,
+          });
+        }
+        if (request.method === 'POST') {
+          if (isM) return json({ ok: true, joined: true, conversation_id: row.conversation_id });
+          if (pending) return json({ ok: true, pending: true, conversation_id: row.conversation_id });
+          if (Number(row.join_approval) === 1) {
+            // 扫码进一个有审核的群：等同他自己发了一条入群申请，等群主点头
+            const now = Date.now();
+            await env.DB.prepare(
+              `INSERT INTO group_invites (id, conversation_id, user_id, invited_by, status, created_at)
+               VALUES (?, ?, ?, ?, 'waiting_owner', ?)
+               ON CONFLICT(conversation_id, user_id) DO UPDATE SET
+                 invited_by = excluded.invited_by, status = 'waiting_owner',
+                 created_at = excluded.created_at, handled_at = NULL`
+            ).bind(newId('gi'), row.conversation_id, user.id, user.id, now).run();
+            const owner = await env.DB.prepare(
+              "SELECT user_id FROM members WHERE conversation_id = ? AND role = 'owner' LIMIT 1"
+            ).bind(row.conversation_id).first();
+            if (owner) {
+              await notifyHub(env, owner.user_id, {
+                type: 'group_invite_pending', conversation_id: row.conversation_id, user_id: user.id,
+              });
+            }
+            return json({ ok: true, pending: true, conversation_id: row.conversation_id });
+          }
+          await addMember(env, ctx, row.conversation_id, user.id, '');
+          return json({ ok: true, joined: true, conversation_id: row.conversation_id });
+        }
+        return bad('不支持的方法', 405);
+      }
+
       // 我收到的群邀请：被拉的人自己看、自己点加入。别人不能再替我做主把我塞进群。
       if (path === '/api/invites' && request.method === 'GET') {
         const rows = await env.DB.prepare(
