@@ -1,13 +1,10 @@
 package org.yaonet.app;
 
-import android.app.DownloadManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
 import android.provider.Settings;
 
 import org.yaonet.core.Http;
@@ -20,13 +17,14 @@ import java.util.Map;
 /**
  * 自更新。
  *
- * 三道工序都没有自己的服务器逻辑：
- *   1. 版本信息就是静态文件 /dl/latest.json，发版时和 apk 一起放进静态目录；
- *   2. 下载交给系统 DownloadManager（通知栏有进度、后台能续传、进程被杀也不断）；
- *   3. 安装拉起系统安装器，Android 8+ 先要「安装未知应用」的授权。
+ *   1. 版本信息是静态文件 /dl/latest.json（附带每个 ABI 的地址与体积）；
+ *   2. 下载自己来：HttpURLConnection 流式写进 cache/upd，前台就能看见进度条，
+ *      不再依赖系统 DownloadManager（它的进度只能轮询、装包还要 content:// 授权）；
+ *   3. 安装走 PackageInstaller 会话：缓存目录里的文件不需要任何存储权限，
+ *      也不需要 FileProvider，arm64/32 位各装自己那份。
  *
- * 之所以不复用自己那套下载代码：装 apk 是系统沙箱边界上的动作，交给系统下载器
- * 才能保证文件落在公共目录、通知点击能直达安装器，也省掉一堆存储权限的兼容分支。
+ * 分片（parts）只是兜底：单包一旦又超过 Workers 的 25 MiB 静态资源上限，
+ * 就切成几片放自己域名下，客户端下齐拼回整包再校验 sha256。
  */
 final class Updater {
 
@@ -89,6 +87,8 @@ final class Updater {
                 break;
             }
         }
+        // 挑完 ABI 之后要重新读一次：上面这行可能已经把 url 换成了相对路径
+        pkg = Json.str(m.get("url"), "");
         // 服务器给的是相对路径，拼成绝对地址，DownloadManager 只认绝对的
         if (pkg.startsWith("/")) m.put("url", ImApi.IM_BASE + pkg);
         if (size <= 0) m.put("size", 0L);
@@ -101,94 +101,10 @@ final class Updater {
         return String.format(Locale.US, "%.1f MB", bytes / 1048576.0);
     }
 
-    static long start(Context c, String url, String verName) {
-        DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
-        r.setTitle("YAONET Chat " + verName);
-        r.setDescription("正在下载更新包");
-        r.setMimeType("application/vnd.android.package-archive");
-        r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE);
-        try {
-            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
-                    "yaonet-chat-" + verName + ".apk");
-        } catch (Exception ignored) {
-            // 落到默认目录也能装，只是文件名不好看；不让它把更新整个打断
-        }
-        DownloadManager dm = (DownloadManager) c.getSystemService(Context.DOWNLOAD_SERVICE);
-        if (dm == null) return -1;
-        try {
-            return dm.enqueue(r);
-        } catch (Exception e) {
-            return -1;
-        }
-    }
-
-    /** {状态, 百分比, 已下载, 总大小}。查不到时按失败处理，让界面能提示重试。 */
-    static long[] progress(Context c, long id) {
-        DownloadManager dm = (DownloadManager) c.getSystemService(Context.DOWNLOAD_SERVICE);
-        Cursor cur = null;
-        try {
-            cur = dm.query(new DownloadManager.Query().setFilterById(id));
-            if (cur != null && cur.moveToNext()) {
-                long st = cur.getLong(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-                long got = cur.getLong(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
-                long total = cur.getLong(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
-                int pct = total > 0 ? (int) (got * 100 / total) : 0;
-                return new long[]{st, pct, got, total};
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (cur != null) cur.close();
-        }
-        return new long[]{DownloadManager.STATUS_FAILED, 0, 0, 0};
-    }
-
-    static boolean done(long[] p) {
-        return p[0] == DownloadManager.STATUS_SUCCESSFUL;
-    }
-
-    static boolean failed(long[] p) {
-        return p[0] == DownloadManager.STATUS_FAILED;
-    }
-
+    // ================= 下载 / 拼接 / 安装 =================
     /**
-     * 拉起安装器。Android 8+ 没给「安装未知应用」就直接跳设置页，
-     * 不抛 ActivityNotFoundException 给用户看。
-     */
-    static boolean install(Context c, long id) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                if (!c.getPackageManager().canRequestPackageInstalls()) {
-                    Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:" + c.getPackageName()));
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    c.startActivity(i);
-                    return false;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        try {
-            DownloadManager dm = (DownloadManager) c.getSystemService(Context.DOWNLOAD_SERVICE);
-            Uri uri = dm.getUriForDownloadedFile(id);
-            if (uri == null) return false;
-            Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(uri, "application/vnd.android.package-archive");
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            c.startActivity(i);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    // ================= 分片下载 =================
-    /**
-     * 为什么要有这一套：Workers 静态资源单文件上限 25 MiB，带 libwebrtc 的包 30 MB 根本塞不进
-     * 自己的域名，只能挂在 GitHub Release 上下——国内拉 GitHub 又慢又不稳。
-     * 所以把同一个 apk 切几片放回 /dl/ 下，客户端下齐了再拼回一个整包。
-     *
-     * 拼接后的文件在应用缓存目录里，没有 content:// 授权，DownloadManager 那套
-     * ACTION_VIEW 用不上，改走 PackageInstaller 会话安装（顺带能校验包名）。
+     * 状态机放在静态字段里，界面就轮询这三个值，不需要自己再搭一套回调。
+     * pct 的取值是有约定的：-1 = 没开始或失败（看 err），0..99 下载中，100 = 下好了可安装。
      */
     static final class Chunk {
         static volatile int pct = -1;        // -1 没开始或失败；0..99 下载中；100 完成
@@ -202,13 +118,20 @@ final class Updater {
         return ps != null && ps.size() > 0;
     }
 
-    /** 逐片下载 + 拼接 + 校验，全在后台线程；进度塞进 Chunk 让界面轮询。 */
-    static void downloadParts(final Context c, final Map<String, Object> m) {
+    /** 下载（整包或分片）+ 校验，全在后台线程。整包也走同一条流水线，只是「分片」只有一个。 */
+    static void downloadUpdate(final Context c, final Map<String, Object> m) {
         if (Chunk.worker != null && Chunk.worker.isAlive()) return;
         Chunk.pct = 0;
         Chunk.err = "";
         Chunk.apk = null;
-        final java.util.List<Object> parts = Json.arr(m.get("parts"));
+        java.util.List<Object> list = Json.arr(m.get("parts"));
+        if (list == null || list.isEmpty()) {
+            list = new java.util.ArrayList<Object>();
+            Map<String, Object> one = new java.util.HashMap<String, Object>();
+            one.put("url", Json.str(m.get("url"), ""));
+            list.add(one);
+        }
+        final java.util.List<Object> parts = list;
         final long total = Json.num(m.get("size"), 0);
         final String wantSha = Json.str(m.get("sha256"), "");
         Thread t = new Thread(new Runnable() {
@@ -219,16 +142,16 @@ final class Updater {
                 java.io.FileOutputStream fo = null;
                 try {
                     dir.mkdirs();
-                    java.io.File[] old = dir.listFiles();
-                    if (old != null) for (java.io.File f : old) f.delete();   // 上一轮残片
+                    java.io.File[] oldFiles = dir.listFiles();
+                    if (oldFiles != null) for (java.io.File f : oldFiles) f.delete();   // 上一轮残片
                     fo = new java.io.FileOutputStream(out);
                     long gotAll = 0;
                     for (int i = 0; i < parts.size(); i++) {
                         Map<String, Object> p = ImApi.asMap(parts.get(i));
-                        if (p == null) throw new IllegalStateException("分片信息不完整");
+                        if (p == null) throw new IllegalStateException("更新地址缺失");
                         String u = Json.str(p.get("url"), "");
                         if (u.startsWith("/")) u = ImApi.IM_BASE + u;
-                        if (u.isEmpty()) throw new IllegalStateException("分片缺地址");
+                        if (u.isEmpty()) throw new IllegalStateException("更新地址缺失");
                         gotAll = fetchPart(u, fo, gotAll, total);
                     }
                     fo.flush();

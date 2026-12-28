@@ -97,10 +97,7 @@ public class MainActivity extends Activity {
     private FrameLayout updateBar;
     private TextView updateText;
     private View updateProg;
-    private long updId = -1;
-    /** 这次更新是分片包（自己下载拼接，不走系统下载器）。 */
-    private boolean updParts = false;
-    /** 分片清单原文：点「下载」时要按它逐片拉。 */
+    /** latest.json 原文：点「下载」时按它挑地址（ABI 单包或分片都在这份里）。 */
     private Map<String, Object> updMeta;
     private String updVer = "";
     private String updUrl = "";
@@ -373,7 +370,6 @@ public class MainActivity extends Activity {
         autoRefreshBackup();
         askNotifyPermission();
         restoreUpdate();  // 上次发现的新版本先摆出来，不用等网络
-        resumeUpdate();   // 再接上次没下完的下载
         checkUpdate();
     }
 
@@ -3170,7 +3166,7 @@ public class MainActivity extends Activity {
             hideUpdateBar();
             return;
         }
-        if (updId > 0) return;   // 正在下载，界面维持下载态，别被覆盖成「发现新版本」
+        if (Updater.Chunk.pct >= 0) return;   // 正在下载/已下好，界面维持当时那态
         showUpdateBar(m);
     }
 
@@ -3199,8 +3195,7 @@ public class MainActivity extends Activity {
      * 只留两道防止重复请求的闸：正在下载不查、上一次还没回来不叠发。
      */
     private void checkUpdate() {
-        if (updId > 0) return;      // 正在下载，界面归下载态
-        if (updParts && Updater.Chunk.pct >= 0) return;   // 分片下载中，别把绿条重置成「发现新版本」
+        if (Updater.Chunk.pct >= 0) return;   // 正在下载/已下好，别把绿条重置成「发现新版本」
         if (updChecking) return;    // 上一次请求还在路上
         updChecking = true;
         final SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
@@ -3228,7 +3223,7 @@ public class MainActivity extends Activity {
                         } else {
                             // 服务器明确说「不比本机新」：撤提示
                             sp.edit().remove("upd_latest").apply();
-                            if (updId <= 0) hideUpdateBar();
+                            if (Updater.Chunk.pct < 0) hideUpdateBar();
                         }
                     }
                 });
@@ -3243,7 +3238,6 @@ public class MainActivity extends Activity {
         updVer = ver;
         updUrl = url;
         updMeta = m;
-        updParts = Updater.hasParts(m);
         updSize = Json.num(m.get("size"), Json.num(m.get("sizeBytes"), 0));
         // 落盘：下次冷启动不用等网络就能把这条提示画出来。
         // 内容没变就不写——现在每次回前台都会查，稳定态下这一行每几秒会跑一次。
@@ -3282,132 +3276,54 @@ public class MainActivity extends Activity {
         updateProg.setLayoutParams(lp);
     }
 
+    /**
+     * 点绿条：没下就开始下，在下载就报百分比，下好了就装。
+     * 全走自己的下载器 —— 系统 DownloadManager 只管「下到公共目录」，
+     * 拿回来的文件还是 content://，我们要的是缓存的普通文件 + 会话安装。
+     */
     private void onUpdateTap() {
-        if (updParts) {
-            int pct = Updater.Chunk.pct;
-            if (pct >= 100) {
-                if (!Updater.installFile(this, Updater.Chunk.apk)) {
-                    toast("先允许「安装未知应用」，再点一次");
-                }
-                return;
+        int pct = Updater.Chunk.pct;
+        if (pct >= 100) {
+            if (!Updater.installFile(this, Updater.Chunk.apk)) {
+                toast("先允许「安装未知应用」，再点一次");
             }
-            if (pct >= 0) {
-                toast("正在下载 " + pct + "%");
-                return;
-            }
-            startUpdate();      // -1：还没开始，或者上次失败了
             return;
         }
-        if (updId > 0) {
-            long[] p = Updater.progress(this, updId);
-            if (Updater.done(p)) {
-                if (!Updater.install(this, updId)) {
-                    toast("先允许「安装未知应用」，再点一次");
-                }
-                return;
-            }
-            if (Updater.failed(p)) {
-                // 下载器那头失败了就重来一次，不清掉状态用户只能干等
-                updId = -1;
-                getSharedPreferences("yaonet_prefs", 0).edit().remove("upd_id").apply();
-                startUpdate();
-                return;
-            }
-            toast("正在下载 " + (int) p[1] + "%");
+        if (pct >= 0) {
+            toast("正在下载 " + pct + "%");
             return;
         }
         startUpdate();
     }
 
     private void startUpdate() {
-        if (updParts && updMeta != null) {
-            updId = -1;
-            Updater.downloadParts(this, updMeta);
-            paintUpdate("正在下载 0%", 0);
-            Ui.ui.removeCallbacks(updPoll);
-            Ui.ui.postDelayed(updPoll, 600);
-            return;
-        }
-        if (updUrl == null || updUrl.isEmpty()) return;
-        long id = Updater.start(this, updUrl, updVer);
-        if (id <= 0) {
-            toast("调不起系统下载器");
-            return;
-        }
-        updId = id;
-        getSharedPreferences("yaonet_prefs", 0).edit()
-                .putLong("upd_id", id)
-                .putString("upd_ver", updVer)
-                .putString("upd_url", updUrl)
-                .putLong("upd_size", updSize)
-                .apply();
+        if (updMeta == null) return;
+        String url = Json.str(updMeta.get("url"), "");
+        if (url.isEmpty()) return;
+        Updater.downloadUpdate(this, updMeta);
         paintUpdate("正在下载 0%", 0);
         Ui.ui.removeCallbacks(updPoll);
-        Ui.ui.postDelayed(updPoll, 700);
+        Ui.ui.postDelayed(updPoll, 400);
     }
 
-    /** 轮询系统下载器。曲线救国，但比自己去写断点续传稳得多。 */
+    /** 轮询自己那个下载线程；400ms 一跳，屏幕上有进度线就不需要更密。 */
     private final Runnable updPoll = new Runnable() {
         @Override
         public void run() {
-            if (updParts) {
-                int pct = Updater.Chunk.pct;
-                if (pct >= 100) {
-                    paintUpdate("点击安装 " + updVer, -1);
-                    return;
-                }
-                if (pct < 0) {
-                    paintUpdate("下载失败，点击重试", -1);
-                    return;
-                }
-                paintUpdate("正在下载 " + pct + "%", pct);
-                Ui.ui.postDelayed(this, 400);
-                return;
-            }
-            if (updId <= 0) return;
-            long[] p = Updater.progress(MainActivity.this, updId);
-            if (Updater.done(p)) {
+            int pct = Updater.Chunk.pct;
+            if (pct >= 100) {
                 paintUpdate("点击安装 " + updVer, -1);
                 return;
             }
-            if (Updater.failed(p)) {
-                updId = -1;
-                getSharedPreferences("yaonet_prefs", 0).edit().remove("upd_id").apply();
-                paintUpdate("下载失败，点击重试", -1);
+            if (pct < 0) {
+                String e = Updater.Chunk.err;
+                paintUpdate(((e == null || e.isEmpty()) ? "下载失败" : e) + "，点击重试", -1);
                 return;
             }
-            paintUpdate("正在下载 " + (int) p[1] + "%", (int) p[1]);
-            Ui.ui.postDelayed(this, 800);
+            paintUpdate("正在下载 " + pct + "%", pct);
+            Ui.ui.postDelayed(this, 400);
         }
     };
-
-    /** 回到前台时把上次没下完的接回来：下载器是系统进程，App 死了它还在跑。 */
-    private void resumeUpdate() {
-        if (updId > 0 || updateBar == null) return;
-        SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
-        long id = sp.getLong("upd_id", -1);
-        if (id <= 0) return;
-        updVer = sp.getString("upd_ver", "");
-        updUrl = sp.getString("upd_url", "");
-        updSize = sp.getLong("upd_size", 0);
-        if (updVer.isEmpty() || updUrl.isEmpty()) {
-            sp.edit().remove("upd_id").apply();
-            return;
-        }
-        long[] p = Updater.progress(this, id);
-        if (Updater.failed(p)) {
-            sp.edit().remove("upd_id").apply();
-            return;
-        }
-        updId = id;
-        if (Updater.done(p)) {
-            paintUpdate("点击安装 " + updVer, -1);
-        } else {
-            paintUpdate("正在下载 " + (int) p[1] + "%", (int) p[1]);
-            Ui.ui.postDelayed(updPoll, 800);
-        }
-        ensureUpdateBarVisible();
-    }
 
     // ---------------- 联系人 ----------------
 
