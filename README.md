@@ -128,6 +128,13 @@ public static final String IM_BASE = System.getProperty("yaonet.im", "https://ch
 | `app-{arm64,v7a}.p1..p3` | 各切三片，客户端按片下载，单片失败只重下该片 |
 | `latest.json` | 版本号、体积、sha256、分片清单、构建它的提交信息 |
 
+另外每次构建都会把**通用包**（含 `arm64-v8a` / `armeabi-v7a` / `x86` / `x86_64` 四种 ABI，约 42 MB）发到对应 tag 的 GitHub Release。它不进 `/dl`——静态资源单文件上限 25 MiB——只作为两类设备的兜底：
+
+- 不认识 `abis` 字段的老客户端（0.13.6 及更早），它们只会读 `latest.json` 顶层的 `url`；
+- x86 / x86_64 设备（主要是模拟器），`/dl` 里没有它们的包。
+
+注意通用包在 x86 上只保证安装、聊天与通话可用：本地语音转写依赖 `libonnxruntime.so` 和 `libsherpa-onnx-jni.so`，这两个库目前只有 ARM 版本。
+
 因为 Cloudflare 的静态资源是按目录整体部署，`dl/` 每次重建就自然只剩最新版，不需要任何清理逻辑。`latest.json` 用 `web/_headers` 强制 `no-store`，否则新版本会被边缘缓存挡住。
 
 ## 构建与 CI
