@@ -29,10 +29,35 @@ public final class SecretBox {
     private static final String SP = "yaonet_secure";
     private static final String KEY = "master";
 
+    /** 最近一次失败的原因（给设置页显示；成功一次就清空）。 */
+    public static volatile String lastError = null;
+
     private SecretBox() {
     }
 
+    /**
+     * 拿这把「只有本机能解」的钥匙。
+     *
+     * 别名可能已经被系统作废（用户改了锁屏方式、指纹重录、应用从旧版本带过来一个参数不同的别名），
+     * 这时 getEntry 会抛 KeyPermanentlyInvalidatedException / UnrecoverableKeyException。
+     * 旧代码在这里直接失败，用户只看到一句「密钥库不可用」，然后永远是手动输。
+     * 现在遇到任何异常都先删掉别名重来一次 —— 丢的只是本机那层加速副本，主密码本身还在用户脑子里。
+     */
     private static SecretKey key() throws Exception {
+        try {
+            return keyOnce();
+        } catch (Exception e) {
+            try {
+                KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+                ks.load(null);
+                if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS);
+            } catch (Exception ignored) {
+            }
+            return keyOnce();
+        }
+    }
+
+    private static SecretKey keyOnce() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
         if (ks.containsAlias(ALIAS)) {
@@ -65,7 +90,9 @@ public final class SecretBox {
             String v = Base64.encodeToString(iv, Base64.NO_WRAP) + "."
                     + Base64.encodeToString(ct, Base64.NO_WRAP);
             sp(c).edit().putString(KEY, v).apply();
-        } catch (Exception ignored) {
+            lastError = null;
+        } catch (Exception e) {
+            lastError = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : "：" + e.getMessage());
         }
     }
 
@@ -80,8 +107,10 @@ public final class SecretBox {
             byte[] ct = Base64.decode(v.substring(p + 1), Base64.NO_WRAP);
             Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
             ci.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, iv));
+            lastError = null;
             return new String(ci.doFinal(ct), "UTF-8");
         } catch (Exception e) {
+            lastError = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : "：" + e.getMessage());
             return null;
         }
     }

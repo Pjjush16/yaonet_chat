@@ -853,7 +853,8 @@ public class MainActivity extends Activity {
                             SecretBox.put(MainActivity.this, s2);
                             toast(keepReady()
                                     ? "已记住，下次打开不用再输"
-                                    : "这台机器的密钥库不可用，只能手动输");
+                                    : "系统密钥库用不了（" + (SecretBox.lastError == null ? "原因未知" : SecretBox.lastError)
+                                      + "），只能每次手动输");
                             loadMe();
                         }
                     }
