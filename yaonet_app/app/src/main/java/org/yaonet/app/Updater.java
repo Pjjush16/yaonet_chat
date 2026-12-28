@@ -81,9 +81,15 @@ final class Updater {
                 if (one == null) continue;
                 String u = Json.str(one.get("url"), "");
                 long sz = Json.num(one.get("size"), 0);
-                if (u.isEmpty()) continue;
-                m.put("url", u);
+                java.util.List<Object> ps = Json.arr(one.get("parts"));
+                boolean hasP = ps != null && ps.size() > 0;
+                if (u.isEmpty() && !hasP) continue;
+                // 这一条同时可能带「整包地址」和「分片清单」：新客户端优先分片，老客户端只看 url
+                if (!u.isEmpty()) m.put("url", u);
                 if (sz > 0) m.put("size", sz);
+                String sh = Json.str(one.get("sha256"), "");
+                if (!sh.isEmpty()) m.put("sha256", sh);
+                if (hasP) m.put("parts", ps);
                 break;
             }
         }
@@ -118,7 +124,12 @@ final class Updater {
         return ps != null && ps.size() > 0;
     }
 
-    /** 下载（整包或分片）+ 校验，全在后台线程。整包也走同一条流水线，只是「分片」只有一个。 */
+    /**
+     * 下载（分片或整包）+ 拼接 + 校验，全在后台线程。
+     *
+     * 每一片先落到自己的临时文件、单片失败只重下这一片（最多三次，间隔递增），
+     * 全部到手后再顺序拼成 yaonet.apk —— 手机网络抖一下不该让 16 MB 从头再来。
+     */
     static void downloadUpdate(final Context c, final Map<String, Object> m) {
         if (Chunk.worker != null && Chunk.worker.isAlive()) return;
         Chunk.pct = 0;
@@ -126,6 +137,7 @@ final class Updater {
         Chunk.apk = null;
         java.util.List<Object> list = Json.arr(m.get("parts"));
         if (list == null || list.isEmpty()) {
+            // 没有分片清单就当整包是一个「分片」，同一条流水线，省一套分支
             list = new java.util.ArrayList<Object>();
             Map<String, Object> one = new java.util.HashMap<String, Object>();
             one.put("url", Json.str(m.get("url"), ""));
@@ -139,27 +151,52 @@ final class Updater {
             public void run() {
                 java.io.File dir = new java.io.File(c.getCacheDir(), "upd");
                 java.io.File out = new java.io.File(dir, "yaonet.apk");
-                java.io.FileOutputStream fo = null;
                 try {
                     dir.mkdirs();
                     java.io.File[] oldFiles = dir.listFiles();
                     if (oldFiles != null) for (java.io.File f : oldFiles) f.delete();   // 上一轮残片
-                    fo = new java.io.FileOutputStream(out);
                     long gotAll = 0;
+                    java.util.List<java.io.File> pieces = new java.util.ArrayList<java.io.File>();
                     for (int i = 0; i < parts.size(); i++) {
                         Map<String, Object> p = ImApi.asMap(parts.get(i));
                         if (p == null) throw new IllegalStateException("更新地址缺失");
                         String u = Json.str(p.get("url"), "");
                         if (u.startsWith("/")) u = ImApi.IM_BASE + u;
                         if (u.isEmpty()) throw new IllegalStateException("更新地址缺失");
-                        gotAll = fetchPart(u, fo, gotAll, total);
+                        java.io.File piece = new java.io.File(dir, "part" + i);
+                        int tries = 0;
+                        while (true) {
+                            try {
+                                gotAll = fetchPart(u, piece, gotAll, total);
+                                break;
+                            } catch (Exception e) {
+                                if (piece.exists()) piece.delete();
+                                if (++tries >= 3) throw e;
+                                Thread.sleep(600L * tries);
+                            }
+                        }
+                        pieces.add(piece);
                     }
-                    fo.flush();
-                    fo.close();
-                    fo = null;
+                    java.io.FileOutputStream fo = new java.io.FileOutputStream(out);
+                    try {
+                        byte[] buf = new byte[65536];
+                        for (java.io.File piece : pieces) {
+                            java.io.FileInputStream in = new java.io.FileInputStream(piece);
+                            try {
+                                int n;
+                                while ((n = in.read(buf)) > 0) fo.write(buf, 0, n);
+                            } finally {
+                                in.close();
+                            }
+                            piece.delete();
+                        }
+                        fo.flush();
+                    } finally {
+                        fo.close();
+                    }
                     if (!wantSha.isEmpty()) {
-                        String got = sha256(out);
-                        if (!got.equalsIgnoreCase(wantSha)) throw new IllegalStateException("校验不一致");
+                        String gotSha = sha256(out);
+                        if (!gotSha.equalsIgnoreCase(wantSha)) throw new IllegalStateException("校验不一致");
                     }
                     Chunk.apk = out;
                     Chunk.pct = 100;
@@ -167,10 +204,6 @@ final class Updater {
                     Chunk.pct = -1;
                     String msg = e.getMessage();
                     Chunk.err = (msg == null || msg.isEmpty()) ? "下载失败" : msg;
-                    try {
-                        if (fo != null) fo.close();
-                    } catch (Exception ignored) {
-                    }
                     if (out.exists()) out.delete();
                 }
             }
@@ -179,8 +212,8 @@ final class Updater {
         t.start();
     }
 
-    /** 拉一片并接着往同一个输出流写；返回累计字节数（用来算总进度）。 */
-    private static long fetchPart(String url, java.io.FileOutputStream fo, long gotAll, long total)
+    /** 拉一片写进自己的临时文件；返回累计字节数（跨片算总进度）。 */
+    private static long fetchPart(String url, java.io.File dest, long gotAll, long total)
             throws Exception {
         java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
         c.setConnectTimeout(20000);
@@ -190,6 +223,7 @@ final class Updater {
         int code = c.getResponseCode();
         if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code);
         java.io.InputStream in = c.getInputStream();
+        java.io.FileOutputStream fo = new java.io.FileOutputStream(dest);
         byte[] buf = new byte[65536];
         long got = gotAll;
         int n;
@@ -203,6 +237,7 @@ final class Updater {
                 }
             }
         } finally {
+            fo.close();
             in.close();
             c.disconnect();
         }
