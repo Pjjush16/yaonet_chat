@@ -75,7 +75,7 @@ public class ScanActivity extends Activity implements LifecycleOwner {
         super.onCreate(b);
         lifecycle.setCurrentState(Lifecycle.State.CREATED);
 
-        session = Session.load(this);
+        session = Session.load();
         if (session == null || session.accessToken == null) {
             Toast.makeText(this, "请先登录", Toast.LENGTH_SHORT).show();
             finish();
