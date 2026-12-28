@@ -481,17 +481,18 @@ public class MainActivity extends Activity {
         brandBreath.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         brandBreath.start();
 
-        FrameLayout add = new FrameLayout(this);
-        add.setBackground(Ui.pressable(Ui.ACCENT_SOFT, 0xFFD8E5DD, 12, this));
-        add.addView(Ui.icon(this, Ui.IC_ADD, 18, Ui.ACCENT),
+        // 右上角改成「⋯」：新建会话只是其中一项，扫一扫也得有个正经入口。
+        FrameLayout more = new FrameLayout(this);
+        more.setBackground(Ui.pressable(Ui.ACCENT_SOFT, 0xFFD8E5DD, 12, this));
+        more.addView(Ui.icon(this, Ui.IC_MORE, 18, Ui.ACCENT),
                 new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER));
-        add.setOnClickListener(new View.OnClickListener() {
+        more.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openNewSheet();
+                openHomeMenu();
             }
         });
-        bar.addView(add, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
+        bar.addView(more, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
         pane.addView(bar);
         pane.addView(Ui.hLine(this));
 
@@ -1683,6 +1684,70 @@ public class MainActivity extends Activity {
     private String newKind = "dm";
     private List<Object> newPeople = new ArrayList<>();
     private android.app.Dialog newDlg;
+
+    /** 首页右上角的「⋯」：扫一扫、新建会话、新的朋友、设置，一屏之内够用了。 */
+    private void openHomeMenu() {
+        final Ui.Sheet sh = Ui.newSheet(this);
+        LinearLayout head = Ui.row(this);
+        TextView t = Ui.text(this, "更多", 15.5f, Ui.SUB, Ui.W600);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sh.body.addView(head);
+
+        LinearLayout g1 = Ui.column(this);
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gl.topMargin = Ui.dp(this, 10);
+        sh.body.addView(g1, gl);
+
+        g1.addView(menuRow(Ui.IC_QR, "扫一扫", "扫群二维码加入群聊", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sh.d.dismiss();
+                startActivity(new Intent(MainActivity.this, ScanActivity.class));
+            }
+        }));
+        g1.addView(Ui.hLine(this));
+        g1.addView(menuRow(Ui.IC_ADD, "新建会话", "单聊或群聊", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sh.d.dismiss();
+                openNewSheet();
+            }
+        }));
+        g1.addView(Ui.hLine(this));
+        g1.addView(menuRow(Ui.IC_PEOPLE, "新的朋友", "好友申请与群邀请", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sh.d.dismiss();
+                openFriendReqs();
+            }
+        }));
+        g1.addView(Ui.hLine(this));
+        g1.addView(menuRow(Ui.IC_ME, "设置", "资料、备份、通话与通知", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sh.d.dismiss();
+                selectTab(TAB_ME);
+            }
+        }));
+        sh.show();
+    }
+
+    private View menuRow(int icon, String label, String sub, View.OnClickListener click) {
+        LinearLayout r = Ui.row(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui.dp(this, 14), Ui.dp(this, 13), Ui.dp(this, 14), Ui.dp(this, 13));
+        r.setBackground(Ui.pressable(0x00000000, 0x0D000000, 0, this));
+        View ic = Ui.icon(this, icon, 20, Ui.ACCENT);
+        r.addView(ic);
+        LinearLayout col = Ui.column(this);
+        col.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        col.addView(Ui.text(this, label, 15.5f, Ui.TEXT, Ui.W600));
+        if (sub != null) col.addView(Ui.text(this, sub, 12, Ui.SUB, Typeface.NORMAL));
+        r.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        r.setOnClickListener(click);
+        return r;
+    }
 
     private void openNewSheet() {
         picked.clear();

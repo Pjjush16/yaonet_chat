@@ -102,6 +102,13 @@
             android:name="org.yaonet.app.UpdReceiver"
             android:exported="false" />
 
+        <!-- 扫一扫：相机预览取帧，zxing 本地解码，只认自家的群邀请链接 -->
+        <activity
+            android:name="org.yaonet.app.ScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <!-- 通话界面：1:1 语音/视频，libwebrtc 点对点 -->
         <activity
             android:name="org.yaonet.app.CallActivity"

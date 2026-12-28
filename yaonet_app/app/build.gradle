@@ -11,8 +11,8 @@ android {
         applicationId 'org.yaonet.chat'
         minSdk 24
         targetSdk 33
-        versionCode 4992
-        versionName '0.13.15-yaonet'
+        versionCode 4993
+        versionName '0.13.16-yaonet'
 
         // 只出这两种 ABI：真机就这两类，x86 模拟器自己的 so 我们不背。
     // 按 ABI 分包：一台设备只装自己那套 so。
@@ -79,4 +79,10 @@ dependencies {
     implementation 'io.github.webrtc-sdk:android:150.7871.10'
     // 纯 Java 的二维码编码器：群邀请码在客户端本地画出来，不依赖任何在线服务
     implementation 'com.google.zxing:core:3.5.3'
+    // 扫一扫：CameraX 负责预览与取帧，解码还是 zxing（纯 Java，本地跑）
+    implementation 'androidx.camera:camera-core:1.2.3'
+    implementation 'androidx.camera:camera-camera2:1.2.3'
+    implementation 'androidx.camera:camera-lifecycle:1.2.3'
+    implementation 'androidx.camera:camera-view:1.2.3'
+    implementation 'androidx.core:core:1.10.1'
 }

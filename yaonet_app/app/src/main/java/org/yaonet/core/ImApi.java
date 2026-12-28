@@ -592,6 +592,17 @@ public final class ImApi {
         return r.json();
     }
 
+    /** 用令牌进群：没审核直接进，开了审核变成待群主批准的申请。 */
+    public Map<String, Object> joinGroup(String token) throws Exception {
+        Http.Resp r = post("/api/join/" + token, "{}");
+        if (!r.ok()) {
+            String msg = "";
+            try { msg = Json.str(r.json().get("error"), ""); } catch (Exception ignored) { }
+            throw new Exception(msg.isEmpty() ? "加入失败（" + r.code + "）" : msg);
+        }
+        return r.json();
+    }
+
     /** 扫码/链接里的令牌：先看是什么群、要不要审核。 */
     public Map<String, Object> joinInfo(String token) throws Exception {
         Http.Resp r = get("/api/join/" + token);
