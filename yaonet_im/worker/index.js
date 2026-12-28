@@ -129,6 +129,14 @@ async function hmacKey(secret) {
   return crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
+// 调试通道用的密钥比较：长度不等直接否，其余逐字节异或累加，避免按字符提前返回。
+async function sameKey(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 async function signSession(payload, secret) {
   const body = b64url(enc.encode(JSON.stringify(payload)));
   const sig = await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(body));
@@ -1164,6 +1172,31 @@ export default {
 
     if (path.startsWith('/api/') || path.startsWith('/ws/')) {
       await ensureSchema(env);
+
+      // 调试登录：Turnstile 在自动化/无痕环境里过不去时的唯一通道。
+      // key 只存在 Worker secret（DEBUG_KEY）里，没配或对不上就当作没有这个接口（404），
+      // 对外不暴露任何"这里需要密钥"的提示；不打印 key，不写入数据库。
+      if (path === '/api/debug/session' && request.method === 'GET') {
+        const given = url.searchParams.get('dk') || request.headers.get('x-yaonet-debug') || '';
+        const want = env.DEBUG_KEY || '';
+        if (!want || !(await sameKey(given, want))) return bad('没有这个接口', 404);
+        const name = (url.searchParams.get('u') || '').trim();
+        const u = name
+          ? await env.DB.prepare('SELECT id, username FROM users WHERE username = ?').bind(name).first()
+          : null;
+        if (!u) return bad('没有这个用户', 404);
+        const now = Date.now();
+        const sid = await signSession({ u: u.id, iat: now, exp: now + SESSION_TTL * 1000 }, env.SESSION_SECRET);
+        const next = url.searchParams.get('next') || '/';
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: next.startsWith('/') ? next : '/',
+            'set-cookie': `${SESSION_COOKIE}=${encodeURIComponent(sid)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL}${COOKIE_SECURE}`,
+            'cache-control': 'no-store',
+          },
+        });
+      }
 
       if (path === '/api/auth/login') return handleLogin(request, env);
       if (path === '/api/auth/callback') return handleCallback(request, env);

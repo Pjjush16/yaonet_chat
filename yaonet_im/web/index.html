@@ -1,6 +1,14 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<script>
+// 启动排障用：把首屏脚本的异常记下来（线上没有控制台，出错就只剩一句"正在加载"）
+window.__ERR = [];
+addEventListener('error', (e) => { window.__ERR.push({ m: e.message, l: e.lineno, c: e.colno }); });
+addEventListener('unhandledrejection', (e) => {
+  const r = e.reason; window.__ERR.push({ r: String((r && (r.stack || r.message)) || r) });
+});
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
 <meta name="theme-color" content="#f7f6f3">
@@ -1189,7 +1197,7 @@ async function reviewInvite(invId, accept) {
     const fresh = CONVS.find((c) => c.id === openId);
     if (fresh) CUR.epoch = fresh.epoch;
     await renderGroupMembers();
-  } catch (e) { alert('失败：' + e.message); }
+  } catch (e) { toast('失败：' + e.message); }
 }
 
 async function changeMember(method, uid) {
@@ -1211,7 +1219,7 @@ async function changeMember(method, uid) {
     if (fresh) await openConv(openId);
     toast('成员已更新，已换到新一轮密钥');
   } catch (e) {
-    alert('失败：' + e.message);
+    toast('失败：' + e.message);
   }
 }
 
@@ -1222,7 +1230,7 @@ async function leaveGroupNow() {
     await loadConvs();
     navTo('#t=chat');
     toast('已退出群聊');
-  } catch (e) { alert('退群失败：' + e.message); }
+  } catch (e) { toast('退群失败：' + e.message); }
 }
 
 async function disbandGroupNow() {
@@ -1232,7 +1240,7 @@ async function disbandGroupNow() {
     await loadConvs();
     navTo('#t=chat');
     toast('群已解散');
-  } catch (e) { alert('解散失败：' + e.message); }
+  } catch (e) { toast('解散失败：' + e.message); }
 }
 
 async function openGroupSheet() {
@@ -2021,12 +2029,15 @@ async function boot() {
   await api('/devices', { method: 'POST', body: JSON.stringify({ id: dev.id, name: dev.name, pub: JSON.stringify(dev.pubJwk) }) });
   $('#deviceInfo').textContent = '本机设备密钥 ' + dev.id + '（私钥只在本机，丢了就解不开旧消息）';
 
-  await loadConvs();
-  renderMePane();
-  wireUI();
-  connectUserHub();
-  scheduleBackup(6000);
-  initHistory();
+  // 这几步任何一步抛错都不许把后面的绑定一起带走：以前 renderMePane 一崩，输入框就没被 wire，
+  // 整页看着正常其实按回车没反应，还永远停在"正在加载…"。
+  const step = (name, fn) => { try { fn(); } catch (e) { console.error('[boot] ' + name, e); } };
+  try { await loadConvs(); } catch (e) { console.error('[boot] loadConvs', e); }
+  step('renderMePane', renderMePane);
+  step('wireUI', wireUI);
+  step('connectUserHub', connectUserHub);
+  step('scheduleBackup', () => scheduleBackup(6000));
+  step('initHistory', initHistory);
   // 刷新 / 从外部链接进来：地址栏就是唯一真相，照着渲染即可
   const qc = new URLSearchParams(location.search).get('c'); // 也认 ?c=，外部分享链接能直接进会话
   if (qc && !/^#c=/.test(location.hash)) { try { history.replaceState(null, '', '#c=' + qc); } catch {} }
@@ -2035,7 +2046,7 @@ async function boot() {
   const jt = new URLSearchParams(location.search).get('join');
   if (jt) {
     try { history.replaceState(null, '', location.pathname + location.hash); } catch {}
-    await showJoinSheet(jt);
+    try { await showJoinSheet(jt); } catch (e) { console.error('[boot] join', e); }
   }
   window.BOOTED = 'app'; // 只有这里才算真正进到应用（登录页/恢复页会写别的值）
 }
@@ -2182,7 +2193,7 @@ async function saveFriendEdit() {
     $('#sheetEdit').classList.remove('open');
     await loadFriends();
   } catch (e) {
-    alert(e.message);
+    toast(e.message);
   }
   b.disabled = false;
   b.textContent = '保存';
@@ -2197,7 +2208,7 @@ async function deleteFriend() {
     await loadFriends();
     await refreshFrBadge();
   } catch (e) {
-    alert(e.message);
+    toast(e.message);
   }
 }
 
@@ -2281,7 +2292,7 @@ async function renderFrList() {
           if (res && res.need_owner) toast('已申请，等群主确认');
           else if (kind === 'accept') toast('已加入群聊');
           else toast('已忽略');
-        } catch (e) { alert('失败：' + e.message); }
+        } catch (e) { toast('失败：' + e.message); }
         await renderFrList();
         await refreshFrBadge();
         await loadConvs();
@@ -2297,7 +2308,7 @@ async function renderFrList() {
           r.querySelectorAll('.fr-btn').forEach((x) => { x.disabled = true; });
           try {
             await api('/friends/requests/' + r.dataset.id + '/' + btn.dataset.act, { method: 'POST', body: '{}' });
-          } catch (e) { alert(e.message); }
+          } catch (e) { toast(e.message); }
           await renderFrList();
           await refreshFrBadge();
           await loadFriends();
@@ -2373,7 +2384,7 @@ async function sendFriendRequest() {
     b.textContent = '已发送';
     setTimeout(() => { $('#sheetAdd').classList.remove('open'); }, 650);
   } catch (e) {
-    alert(e.message);
+    toast(e.message);
     b.disabled = false;
     b.textContent = '发送';
   }
@@ -2718,7 +2729,7 @@ async function renderMyDevices() {
       try {
         await api('/devices/' + b.dataset.id, { method: 'DELETE' });
         renderMyDevices();
-      } catch (e) { alert('失败：' + e.message); }
+      } catch (e) { toast('失败：' + e.message); }
     };
   });
 }
@@ -2945,7 +2956,7 @@ async function showJoinSheet(token) {
       if (r.conversation_id) openConv(r.conversation_id);
     } catch (e) {
       btn.disabled = false;
-      alert('失败：' + e.message);
+      toast('失败：' + e.message);
     }
   };
   $('#sheetJoin').classList.add('open');
@@ -3505,6 +3516,17 @@ async function send() {
   const box = $('#input');
   const text = box.value.trim();
   if (!text || !CUR) return;
+  // 先确认这台设备手里有这一轮的钥匙，再清空输入框、再画"发送中"气泡。
+  // 反过来做的话：消息已经显示在界面上，紧接着一条失败，用户以为发出去了。
+  let ok = null;
+  try { ok = await getConvKey(CUR.id, CUR.epoch || 1); } catch {}
+  if (!ok) {
+    try { ok = await ensureConvKey(CUR.id, CUR.epoch || 1, (CUR.members || []).map((x) => x.id)); } catch {}
+  }
+  if (!ok) {
+    toast('这台设备还没有这一轮的密钥，等你的另一台设备上线后再发');
+    return;
+  }
   box.value = '';
   box.style.height = 'auto';
   $('#btnSend').classList.remove('has-text');
@@ -3545,7 +3567,7 @@ async function send() {
         el.title = '发送失败：' + e.message;
       }
       if (!box.value.trim()) { box.value = text; box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 120) + 'px'; }
-      alert('发送失败：' + e.message);
+      toast('发送失败：' + e.message);
       return;
     }
   }
@@ -3605,8 +3627,8 @@ async function createConv() {
     await loadConvs();
     await openConv(res.id);
   } catch (e) {
-    if (String(e.message).includes('好友')) alert('还不是好友，先在联系人里发个好友申请。');
-    else alert('开不了这个会话：' + e.message);
+    if (String(e.message).includes('好友')) toast('还不是好友，先在联系人里发个好友申请。');
+    else toast('开不了这个会话：' + e.message);
   }
 }
 
@@ -3668,7 +3690,7 @@ function wireUI() {
       }).join('');
       box.querySelectorAll('.conv').forEach((r) => {
         r.onclick = () => {
-          if (r.dataset.friend) { alert('你们已经是好友了'); return; }
+          if (r.dataset.friend) { toast('你们已经是好友了'); return; }
           pickAddPeer(users.find((u) => u.id === r.dataset.id));
         };
       });
