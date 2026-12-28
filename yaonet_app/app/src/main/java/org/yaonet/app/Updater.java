@@ -1,6 +1,7 @@
 package org.yaonet.app;
 
 import android.app.DownloadManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -73,6 +74,21 @@ final class Updater {
         String pkg = Json.str(m.get("url"), "");
         if (code <= 0 || name.isEmpty() || pkg.isEmpty()) return null;
         if (code <= localCode(c)) return null;
+        // 分 ABI 出包：按本机 64/32 位挑对应那份，装完体积少一半。
+        // 老客户端不认识 abis，仍用顶层 url（GitHub 上的通用包）兜底。
+        Map<String, Object> abis = ImApi.asMap(m.get("abis"));
+        if (abis != null) {
+            for (String a : Build.SUPPORTED_ABIS) {
+                Map<String, Object> one = ImApi.asMap(abis.get(a));
+                if (one == null) continue;
+                String u = Json.str(one.get("url"), "");
+                long sz = Json.num(one.get("size"), 0);
+                if (u.isEmpty()) continue;
+                m.put("url", u);
+                if (sz > 0) m.put("size", sz);
+                break;
+            }
+        }
         // 服务器给的是相对路径，拼成绝对地址，DownloadManager 只认绝对的
         if (pkg.startsWith("/")) m.put("url", ImApi.IM_BASE + pkg);
         if (size <= 0) m.put("size", 0L);
@@ -162,6 +178,179 @@ final class Updater {
             return true;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    // ================= 分片下载 =================
+    /**
+     * 为什么要有这一套：Workers 静态资源单文件上限 25 MiB，带 libwebrtc 的包 30 MB 根本塞不进
+     * 自己的域名，只能挂在 GitHub Release 上下——国内拉 GitHub 又慢又不稳。
+     * 所以把同一个 apk 切几片放回 /dl/ 下，客户端下齐了再拼回一个整包。
+     *
+     * 拼接后的文件在应用缓存目录里，没有 content:// 授权，DownloadManager 那套
+     * ACTION_VIEW 用不上，改走 PackageInstaller 会话安装（顺带能校验包名）。
+     */
+    static final class Chunk {
+        static volatile int pct = -1;        // -1 没开始或失败；0..99 下载中；100 完成
+        static volatile String err = "";
+        static volatile java.io.File apk;
+        static volatile Thread worker;
+    }
+
+    static boolean hasParts(Map<String, Object> m) {
+        java.util.List<Object> ps = Json.arr(m == null ? null : m.get("parts"));
+        return ps != null && ps.size() > 0;
+    }
+
+    /** 逐片下载 + 拼接 + 校验，全在后台线程；进度塞进 Chunk 让界面轮询。 */
+    static void downloadParts(final Context c, final Map<String, Object> m) {
+        if (Chunk.worker != null && Chunk.worker.isAlive()) return;
+        Chunk.pct = 0;
+        Chunk.err = "";
+        Chunk.apk = null;
+        final java.util.List<Object> parts = Json.arr(m.get("parts"));
+        final long total = Json.num(m.get("size"), 0);
+        final String wantSha = Json.str(m.get("sha256"), "");
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.io.File dir = new java.io.File(c.getCacheDir(), "upd");
+                java.io.File out = new java.io.File(dir, "yaonet.apk");
+                java.io.FileOutputStream fo = null;
+                try {
+                    dir.mkdirs();
+                    java.io.File[] old = dir.listFiles();
+                    if (old != null) for (java.io.File f : old) f.delete();   // 上一轮残片
+                    fo = new java.io.FileOutputStream(out);
+                    long gotAll = 0;
+                    for (int i = 0; i < parts.size(); i++) {
+                        Map<String, Object> p = ImApi.asMap(parts.get(i));
+                        if (p == null) throw new IllegalStateException("分片信息不完整");
+                        String u = Json.str(p.get("url"), "");
+                        if (u.startsWith("/")) u = ImApi.IM_BASE + u;
+                        if (u.isEmpty()) throw new IllegalStateException("分片缺地址");
+                        gotAll = fetchPart(u, fo, gotAll, total);
+                    }
+                    fo.flush();
+                    fo.close();
+                    fo = null;
+                    if (!wantSha.isEmpty()) {
+                        String got = sha256(out);
+                        if (!got.equalsIgnoreCase(wantSha)) throw new IllegalStateException("校验不一致");
+                    }
+                    Chunk.apk = out;
+                    Chunk.pct = 100;
+                } catch (Exception e) {
+                    Chunk.pct = -1;
+                    String msg = e.getMessage();
+                    Chunk.err = (msg == null || msg.isEmpty()) ? "下载失败" : msg;
+                    try {
+                        if (fo != null) fo.close();
+                    } catch (Exception ignored) {
+                    }
+                    if (out.exists()) out.delete();
+                }
+            }
+        });
+        Chunk.worker = t;
+        t.start();
+    }
+
+    /** 拉一片并接着往同一个输出流写；返回累计字节数（用来算总进度）。 */
+    private static long fetchPart(String url, java.io.FileOutputStream fo, long gotAll, long total)
+            throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(20000);
+        c.setReadTimeout(30000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent", "YaonetChat");
+        int code = c.getResponseCode();
+        if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code);
+        java.io.InputStream in = c.getInputStream();
+        byte[] buf = new byte[65536];
+        long got = gotAll;
+        int n;
+        try {
+            while ((n = in.read(buf)) > 0) {
+                fo.write(buf, 0, n);
+                got += n;
+                if (total > 0) {
+                    int pct = (int) (got * 100 / total);
+                    Chunk.pct = Math.max(0, Math.min(99, pct));
+                }
+            }
+        } finally {
+            in.close();
+            c.disconnect();
+        }
+        return got;
+    }
+
+    private static String sha256(java.io.File f) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        byte[] buf = new byte[65536];
+        int n;
+        try {
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        } finally {
+            in.close();
+        }
+        StringBuilder sb = new StringBuilder();
+        for (byte x : md.digest()) sb.append(String.format(Locale.US, "%02x", x));
+        return sb.toString();
+    }
+
+    /** 把拼好的 apk 交给系统安装器（PackageInstaller 会话，不需要存储权限）。 */
+    static boolean installFile(Context c, java.io.File apk) {
+        if (apk == null || !apk.exists()) return false;
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                if (!c.getPackageManager().canRequestPackageInstalls()) {
+                    Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + c.getPackageName()));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    c.startActivity(i);
+                    return false;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        android.content.pm.PackageInstaller.Session session = null;
+        try {
+            android.content.pm.PackageInstaller pi = c.getPackageManager().getPackageInstaller();
+            android.content.pm.PackageInstaller.SessionParams sp =
+                    new android.content.pm.PackageInstaller.SessionParams(
+                            android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            sp.setAppPackageName(c.getPackageName());
+            int sid = pi.createSession(sp);
+            session = pi.openSession(sid);
+            java.io.OutputStream os = session.openWrite("base.apk", 0, apk.length());
+            java.io.FileInputStream in = new java.io.FileInputStream(apk);
+            byte[] buf = new byte[65536];
+            int n;
+            try {
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                session.fsync(os);
+            } finally {
+                in.close();
+                os.close();
+            }
+            Intent back = new Intent(c, UpdReceiver.class);
+            back.setAction(UpdReceiver.ACTION);
+            int fl = PendingIntent.FLAG_UPDATE_CURRENT;
+            // 系统要在回执里塞 EXTRA_STATUS / EXTRA_INTENT，不可变的 PendingIntent 收不到
+            if (Build.VERSION.SDK_INT >= 31) fl |= PendingIntent.FLAG_MUTABLE;
+            PendingIntent done = PendingIntent.getBroadcast(c, 79, back, fl);
+            session.commit(done.getIntentSender());
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try {
+                if (session != null) session.close();
+            } catch (Exception ignored) {
+            }
         }
     }
 }

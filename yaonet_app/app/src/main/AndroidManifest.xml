@@ -97,6 +97,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 分片包安装的回执（PackageInstaller 用广播回状态） -->
+        <receiver
+            android:name="org.yaonet.app.UpdReceiver"
+            android:exported="false" />
+
         <!-- 通话界面：1:1 语音/视频，libwebrtc 点对点 -->
         <activity
             android:name="org.yaonet.app.CallActivity"

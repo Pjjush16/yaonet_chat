@@ -98,6 +98,10 @@ public class MainActivity extends Activity {
     private TextView updateText;
     private View updateProg;
     private long updId = -1;
+    /** 这次更新是分片包（自己下载拼接，不走系统下载器）。 */
+    private boolean updParts = false;
+    /** 分片清单原文：点「下载」时要按它逐片拉。 */
+    private Map<String, Object> updMeta;
     private String updVer = "";
     private String updUrl = "";
     private long updSize = 0;
@@ -3196,6 +3200,7 @@ public class MainActivity extends Activity {
      */
     private void checkUpdate() {
         if (updId > 0) return;      // 正在下载，界面归下载态
+        if (updParts && Updater.Chunk.pct >= 0) return;   // 分片下载中，别把绿条重置成「发现新版本」
         if (updChecking) return;    // 上一次请求还在路上
         updChecking = true;
         final SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
@@ -3237,6 +3242,8 @@ public class MainActivity extends Activity {
         if (ver.isEmpty() || url.isEmpty()) return;
         updVer = ver;
         updUrl = url;
+        updMeta = m;
+        updParts = Updater.hasParts(m);
         updSize = Json.num(m.get("size"), Json.num(m.get("sizeBytes"), 0));
         // 落盘：下次冷启动不用等网络就能把这条提示画出来。
         // 内容没变就不写——现在每次回前台都会查，稳定态下这一行每几秒会跑一次。
@@ -3276,6 +3283,21 @@ public class MainActivity extends Activity {
     }
 
     private void onUpdateTap() {
+        if (updParts) {
+            int pct = Updater.Chunk.pct;
+            if (pct >= 100) {
+                if (!Updater.installFile(this, Updater.Chunk.apk)) {
+                    toast("先允许「安装未知应用」，再点一次");
+                }
+                return;
+            }
+            if (pct >= 0) {
+                toast("正在下载 " + pct + "%");
+                return;
+            }
+            startUpdate();      // -1：还没开始，或者上次失败了
+            return;
+        }
         if (updId > 0) {
             long[] p = Updater.progress(this, updId);
             if (Updater.done(p)) {
@@ -3298,6 +3320,14 @@ public class MainActivity extends Activity {
     }
 
     private void startUpdate() {
+        if (updParts && updMeta != null) {
+            updId = -1;
+            Updater.downloadParts(this, updMeta);
+            paintUpdate("正在下载 0%", 0);
+            Ui.ui.removeCallbacks(updPoll);
+            Ui.ui.postDelayed(updPoll, 600);
+            return;
+        }
         if (updUrl == null || updUrl.isEmpty()) return;
         long id = Updater.start(this, updUrl, updVer);
         if (id <= 0) {
@@ -3320,6 +3350,20 @@ public class MainActivity extends Activity {
     private final Runnable updPoll = new Runnable() {
         @Override
         public void run() {
+            if (updParts) {
+                int pct = Updater.Chunk.pct;
+                if (pct >= 100) {
+                    paintUpdate("点击安装 " + updVer, -1);
+                    return;
+                }
+                if (pct < 0) {
+                    paintUpdate("下载失败，点击重试", -1);
+                    return;
+                }
+                paintUpdate("正在下载 " + pct + "%", pct);
+                Ui.ui.postDelayed(this, 400);
+                return;
+            }
             if (updId <= 0) return;
             long[] p = Updater.progress(MainActivity.this, updId);
             if (Updater.done(p)) {

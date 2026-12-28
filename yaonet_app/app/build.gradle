@@ -11,13 +11,21 @@ android {
         applicationId 'org.yaonet.chat'
         minSdk 24
         targetSdk 33
-        versionCode 4984
-        versionName '0.13.7-yaonet'
+        versionCode 4985
+        versionName '0.13.8-yaonet'
 
         // 只出这两种 ABI：真机就这两类，x86 模拟器自己的 so 我们不背。
-        ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
+    // 按 ABI 分包：一台设备只装自己那套 so。
+    // 双 ABI 合起来 31 MB（压缩后），拆开后 arm64 18 MB / v7a 14 MB，
+    // 两个都在 Workers 静态资源 25 MiB 上限内，不用再走 GitHub 或分片。
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a'
+            universalApk true   // 通用包只在 GitHub Release 上做兜底，不进 /dl/
         }
+    }
     }
 
     // 和 ONE 里登记的那把一致：CI 把 keystore 从 secrets 还原成文件再走环境变量。
