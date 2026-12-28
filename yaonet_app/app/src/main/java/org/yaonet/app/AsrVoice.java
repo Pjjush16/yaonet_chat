@@ -81,6 +81,7 @@ public final class AsrVoice {
         running = true;
         keep = false;
         t0 = System.currentTimeMillis();
+        final AudioRecord r = rec;
 
         /*
          * 每次只读 100ms 的数据，跟网页 setInterval(...,100) 的节奏对齐。
@@ -103,7 +104,7 @@ public final class AsrVoice {
                     fos = new FileOutputStream(out);
                     fos.write(wavHeader(0));
                     while (running) {
-                        int n = rec.read(s, 0, s.length);
+                        int n = r.read(s, 0, s.length);
                         if (n <= 0) continue;
                         for (int i = 0; i < n; i++) {
                             short v = s[i];
@@ -126,14 +127,14 @@ public final class AsrVoice {
                     } catch (Exception ignored) {
                     }
                     try {
-                        rec.stop();
+                        r.stop();
                     } catch (Exception ignored) {
                     }
                     try {
-                        rec.release();
+                        r.release();
                     } catch (Exception ignored) {
                     }
-                    rec = null;
+                    if (rec == r) rec = null;
                     running = false;
                     long ms = samples * 1000L / RATE;
                     if (ms <= 0) ms = System.currentTimeMillis() - t0;
@@ -172,6 +173,32 @@ public final class AsrVoice {
         if (!running) return;
         keep = keepIt;
         running = false;
+        // 线程卡在 read() 里最多等 100ms；但如果它已经被异常打死，标志位就没人清了。
+        if (thread != null && !thread.isAlive()) abort();
+    }
+
+    /**
+     * 立刻把麦克风还回去，不等工作线程。
+     *
+     * 切后台、被杀、用户长按后手指没抬起来（ACTION_UP 再也不会来）这些情况下，
+     * 光把 running 置 false 是不够的：AudioRecord 还开着，系统就一直认为
+     * 这个应用在录音，别的应用拿不到麦克风。
+     */
+    public void abort() {
+        running = false;
+        keep = false;
+        AudioRecord r = rec;
+        rec = null;
+        if (r != null) {
+            try {
+                r.stop();
+            } catch (Exception ignored) {
+            }
+            try {
+                r.release();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private static byte[] wavHeader(long dataBytes) {

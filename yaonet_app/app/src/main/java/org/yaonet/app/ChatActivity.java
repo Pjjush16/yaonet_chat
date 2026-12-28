@@ -219,6 +219,18 @@ public class ChatActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        // 录音时切后台（按 Home、来电、跳授权页）：ACTION_UP / ACTION_CANCEL 都不会再来，
+        // 麦克风就一直被这一个页面占着。这里直接按「取消」处理，并立刻释放录音器。
+        if (holdTask != null) {
+            Ui.ui.removeCallbacks(holdTask);
+            holdTask = null;
+        }
+        if (recording) {
+            recording = false;
+            voice.abort();
+            leaveRecUi();
+            tip("已取消", 1200);
+        }
         polling = false;
         if (convId != null && convId.equals(VISIBLE_CONV)) VISIBLE_CONV = null;
         closeWs();

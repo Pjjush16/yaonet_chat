@@ -989,7 +989,10 @@ public final class CallCenter {
         if (remoteView != null && remoteVideo != null) remoteVideo.removeSink(remoteView);
 
         try {
-            if (pc != null) pc.close();
+            if (pc != null) {
+                pc.close();
+                pc.dispose();        // close 只是断连，native 对象要 dispose 才真的放掉
+            }
         } catch (Exception ignored) {
         }
         pc = null;
@@ -1017,7 +1020,29 @@ public final class CallCenter {
             capHelper.dispose();
             capHelper = null;
         }
-        // 音频轨道留着复用（每次 build 都会 addTrack，不 dispose 更省事且不会泄漏有意义的内存）
+        // 音频链路按通话建、按通话拆。以前为了省事留着复用，代价是挂断后
+        // WebRTC 的录音端仍然握着 AudioRecord，系统层面这个应用一直在用麦克风。
+        if (localAudio != null) {
+            try {
+                localAudio.setEnabled(false);
+                localAudio.dispose();
+            } catch (Exception ignored) {
+            }
+            localAudio = null;
+        }
+        if (audioSource != null) {
+            try {
+                audioSource.dispose();
+            } catch (Exception ignored) {
+            }
+            audioSource = null;
+        }
+        if (adm != null) {
+            try {
+                adm.requestStopRecording();   // 兜底：让 ADM 把采集端停掉
+            } catch (Exception ignored) {
+            }
+        }
 
         pendingOffer = null;
         pendingCand.clear();

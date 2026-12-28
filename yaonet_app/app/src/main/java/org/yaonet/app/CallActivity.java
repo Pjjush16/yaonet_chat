@@ -379,6 +379,8 @@ public class CallActivity extends Activity implements CallCenter.Listener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        // 划掉任务卡片、系统回收页面时不会走返回键；通话若还在，就会一直占着麦克风和摄像头
+        if (cc.busy()) cc.hangup();
         cc.setListener(null);
         cc.unbindRenderers();
         if (remote != null) {
