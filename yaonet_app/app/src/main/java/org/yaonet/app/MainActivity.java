@@ -20,6 +20,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.yaonet.core.Crypto;
 import org.yaonet.core.KeyBackup;
@@ -4378,7 +4379,7 @@ public class MainActivity extends Activity {
                             Ui.sheet(MainActivity.this, "没能完成", msg, null, "知道了", null);
                             return;
                         }
-                        if ("accept".equals(act)) Ui.toast(MainActivity.this, "已加入群聊");
+                        if ("accept".equals(act)) Toast.makeText(MainActivity.this, "已加入群聊", Toast.LENGTH_SHORT).show();
                         reload();
                         reloadReqs(list, sh);
                     }
