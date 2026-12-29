@@ -212,6 +212,18 @@ jobs:
           python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_dl_index.py" "$VER" "$(date -u +%FT%TZ)" > index.html
           ls -l
 
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+      - uses: actions/deploy-pages@v4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yaonet_app_apk
+          path: yaonet_app/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
       # Cloudflare Pages 下载站：GitHub Pages 在国内直连太差（CNAME 到 github.io，
       # 骨干网绕出去再绕回来），改成自己账号下的 Pages 项目 yaonet-download，
       # 客户端照旧只认 download.chat.yaonet.de5.net 这一个域，域名指哪儿都行。
@@ -247,15 +259,3 @@ jobs:
           ls -l
           CLOUDFLARE_API_TOKEN="$CF_TOKEN" CLOUDFLARE_ACCOUNT_ID="$ACC" \
             npx --yes wrangler@4 pages deploy . --project-name yaonet-download --branch main --commit-dirty=true
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: ${{ runner.temp }}/site
-
-      - uses: actions/deploy-pages@v4
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: yaonet_app_apk
-          path: yaonet_app/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
