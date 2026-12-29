@@ -1139,33 +1139,6 @@ function assetLinks() {
   });
 }
 
-// 分发源：GitHub Release（CI 每次出包都会顺手传一份 latest.json 上去）
-const GH_RELEASE_REPO = 'Pjjush16/yaonet_chat';
-const GH_LATEST_BASE = `https://github.com/${GH_RELEASE_REPO}/releases/latest/download/`;
-
-/** /dl/* 只做搬运：latest.json 代理（边缘缓存 60 秒），其余直接跳 GitHub。 */
-async function serveDownload(name, ctx) {
-  if (!name || name.includes('/') || name.includes('..')) {
-    return new Response('没有这个文件', { status: 404 });
-  }
-  const target = GH_LATEST_BASE + name;
-
-  // 安装包本体一律跳 GitHub：不走自家带宽，也不占 Workers 配额
-  if (name !== 'latest.json') return Response.redirect(target, 302);
-
-  // latest.json 由这里代取（GitHub 在国内不一定连得上，自家域名一定连得上）。
-  // 响应一律 no-store：版本信息一旦被边缘缓存顶回旧版本，客户端就会以为「没有新版本」。
-  const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store, max-age=0' };
-  try {
-    const r = await fetch(target, { headers: { 'user-agent': 'yaonet-im-dl' } });
-    if (!r.ok) return Response.redirect(target, 302);
-    return new Response(await r.text(), { status: 200, headers });
-  } catch (e) {
-    // 取不到就把人甩给 GitHub 自己拿（curl / HttpURLConnection / OkHttp 都跟 302）
-    return Response.redirect(target, 302);
-  }
-}
-
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -1196,17 +1169,6 @@ export default {
     // 原生客户端的 OAuth 中转页：ONE 授权完把 code 送到这里，
     // 这一页再把它交给 App（App Links / 自定义 scheme），浏览器里不用装任何东西。
     if (path === '/oauth/app') return appHandoffPage(url);
-
-    // 安装包只放 GitHub Release：Workers 静态资源单文件 25MiB、整套 20MiB 装不下 40MB 的包，
-    // 也不该让线上 Worker 背着几十兆的二进制天天重新上传。
-    // 路径形状原样保留，老客户端（只认 /dl/latest.json）不需要改：
-    //   /dl/latest.json  → 代理 Release 里的同名资产（内容里是 GitHub 绝对地址）
-    //   /dl/<其它>       → 302 到同名 Release 资产
-    if (path.startsWith('/dl/')) return serveDownload(path.slice(4), ctx);
-
-    // 版本信息也有一个纯 Worker 路径：/dl/latest.json 会被静态资源层的缓存钉住数小时，
-    // /api/* 从不进资源缓存，所以新客户端都走这里。
-    if (path === '/api/latest') return serveDownload('latest.json', ctx);
 
     if (path.startsWith('/api/') || path.startsWith('/ws/')) {
       await ensureSchema(env);

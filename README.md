@@ -45,7 +45,7 @@ flowchart LR
     D[桌面 Swing]
   end
   W & A & D -->|HTTPS / WebSocket| K[Worker<br/>chat.example.com]
-  K -->|静态资源| S[(ASSETS<br/>网页 · 模型 · /dl)]
+  K -->|静态资源| S[(ASSETS<br/>网页 · 语音模型)]
   K -->|密文 · 信封 · 成员| DB[(D1)]
   K -->|序号 · 扇出| DO[(Durable Objects<br/>每会话一个)]
   A <-->|WebRTC P2P| A2[对方设备]
@@ -53,7 +53,7 @@ flowchart LR
 
 - **身份**：标准 OAuth 2.0 授权码 + PKCE（S256）。公开客户端不带 secret；安卓回跳 `yaonet-shell://oauth/callback`，网页走同域回调。
 - **消息**：明文只在端上出现。轮换密钥时给每台设备各发一份信封，服务端只做转发与存储。
-- **静态资源**：网页、语音模型、下载区都在同一个 Worker 的 `ASSETS` 里；单文件上限 25 MiB，所以模型按 20 MB 分片、APK 也分片。
+- **静态资源**：网页和语音模型在 Worker 的 `ASSETS` 里（单文件上限 25 MiB，模型按 20 MB 分片）；**安装包不进 Worker**，只放 GitHub Pages 下载站与 Release。
 
 ## 目录
 
@@ -61,7 +61,7 @@ flowchart LR
 |---|---|
 | `yaonet_im/web/` | 网页端、`lib/`（onnxruntime + transformers）、`models/`（本地转写模型，分片存放） |
 | `yaonet_im/worker/` | `index.js`（接口 + WebSocket + 静态资源）、`wrangler.toml`、`schema.sql`、`deploy.sh` |
-| `yaonet_im/tools/` | `publish_dl.sh`：把编译出的 APK 切分片、算 sha256、写 `latest.json` |
+| `yaonet_im/tools/` | `make_latest.py`（写 `latest.json`）、`make_dl_index.py`（下载页）；`publish_dl.sh` 是旧的本地分片发布方式，已不再使用 |
 | `yaonet_app/` | 安卓客户端 |
 | `desktop_client/` | 桌面客户端 |
 | `docs/` | 截图与设计稿 |
@@ -119,23 +119,34 @@ public static final String IM_BASE = System.getProperty("yaonet.im", "https://ch
 
 改成自己的域名后重新编译；ONE 那头要把包名 `org.yaonet.chat` 和签名指纹一起换掉，否则登录会被拒。
 
-## 下载区与自更新
+## 下载与自更新
 
-`yaonet_im/web/dl/` **不入库**，是发布时现场生成的 8 个文件：
+安装包**不经过 Worker**：静态资源单文件 25 MiB、整站也有上限，40 MB 的包塞不进去，
+也不该让线上 Worker 天天重传几十兆二进制、以及为每次下载消耗一次请求额度。
+
+产物由 CI 同时发到两处，两处都只保留最新一版：
+
+| 位置 | 用途 |
+|---|---|
+| **GitHub Pages**：`https://download.chat.yaonet.de5.net/` | 给手机用的下载站：三个 APK + `latest.json` + 下载页 |
+| **GitHub Release**：`app-v<版本>` | 归档与人工下载（Pages 挂了也能从这拿） |
+
+下载站的文件：
 
 | 文件 | 说明 |
 |---|---|
-| `app-arm64.apk` / `app-v7a.apk` | 两个 ABI 的整包（64 位约 16.6 MB，32 位约 14.1 MB） |
-| `app-{arm64,v7a}.p1..p3` | 各切三片，客户端按片下载，单片失败只重下该片 |
-| `latest.json` | 版本号、体积、sha256、分片清单、构建它的提交信息 |
+| `app-arm64-v8a-release.apk` / `app-armeabi-v7a-release.apk` | 两个 ABI 的整包 |
+| `app-universal-release.apk` | 通用包（四种 ABI），模拟器 / 不确定机型用 |
+| `latest.json` | 版本号、体积、每个 ABI 的**绝对**下载地址 |
+| `index.html` | 下载页 |
 
-另外每次构建还会生成一个**通用包**（`arm64-v8a` / `armeabi-v7a` / `x86` / `x86_64` 四种 ABI，约 42 MB），它同样放在 `/dl`，按 20 MiB 切成三片（`app-universal.p1..p3`），在 `latest.json` 里挂在一个名为 `universal` 的键下。
+客户端检查更新按顺序试，任一成功即停：
 
-这个键不是 ABI 名字，客户端遍历 `Build.SUPPORTED_ABIS` 时不会误命中，**只有在没有任何 ABI 匹配上时才走它**——也就是 x86 / x86_64 设备（主要是模拟器）。
+1. `https://download.chat.yaonet.de5.net/latest.json`（首选，Pages）
+2. `https://chat.yaonet.de5.net/api/latest`（旧版回落，现已随下载接口一起下线）
+3. `https://chat.yaonet.de5.net/dl/latest.json`（更老的入口，同样已下线）
 
-老客户端（0.13.6 及更早）不认识 `abis`、更不认识分片，只会读顶层 `url`，所以顶层仍然指向一个能直接装上的单文件（arm64 整包）。这意味着**从很老的版本升上来的 32 位机器只能手动装一次 v7a 包**，装上之后就正常了。
-
-通用包在 x86 上只保证安装、聊天与通话可用：本地语音转写依赖 `libonnxruntime.so` 和 `libsherpa-onnx-jni.so`，这两个库目前只有 ARM 版本。
+也就是说 0.13.20 及以后只依赖下载站；更老的客户端会提示「检查更新失败」，需要手动装一次。
 
 ## 构建与 CI
 
