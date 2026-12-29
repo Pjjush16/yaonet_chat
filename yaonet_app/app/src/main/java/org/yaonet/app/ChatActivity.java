@@ -835,8 +835,13 @@ public class ChatActivity extends Activity {
      */
     private void applyComposer() {
         if (fieldBox != null) {
-            // 流式模式：录音中也要把输入框留在上面，边录边往上冒字（微信就是这么摆的）
-            boolean wantVisible = !recording || liveAsr;
+            /*
+             * 输入框永远在：第一行就是「输入框 + 右边一颗键」。
+             * 之前这里是 !recording || liveAsr —— 流式模型没下好时 liveAsr 是 false，
+             * 一按录音输入框就连同左槽一起消失，第一行只剩那颗键甩到最左边，
+             * 看着就是「底栏崩了」。没字的时候给个提示就够，不必把框藏起来。
+             */
+            boolean wantVisible = true;
             boolean wasVisible = fieldBox.getVisibility() == View.VISIBLE;
             fieldBox.setVisibility(wantVisible ? View.VISIBLE : View.GONE);
             // 录音结束 → 输入框从下面弹上来一行（微信的语音转文字就是这么收场的）
@@ -848,6 +853,21 @@ public class ChatActivity extends Activity {
         }
         if (recRow != null) {
             recRow.setVisibility(recording ? View.VISIBLE : View.GONE);
+        }
+        // recBar 建的时候是 GONE（当时它还挂在输入栏里），挪进第二行后必须跟着放出来，
+        // 否则第二行就只剩垃圾桶和红方块、中间一条空的 —— 上一版正是这个 bug。
+        if (recBar != null) {
+            recBar.setVisibility(recording ? View.VISIBLE : View.GONE);
+        }
+        if (input != null) {
+            String h = input.getHint() == null ? "" : input.getHint().toString();
+            boolean has = !input.getText().toString().trim().isEmpty();
+            if (recording && !has && !"正在听…说完点右侧方块".equals(h)) {
+                input.setHint("正在听…说完点右侧方块");
+            } else if (!recording && ("正在听…说完点右侧方块".equals(h) || "正在识别…".equals(h))
+                    && !asrBusy) {
+                input.setHint("写点什么…");
+            }
         }
         setSideMode(recording);
         if (sendBox != null) {
