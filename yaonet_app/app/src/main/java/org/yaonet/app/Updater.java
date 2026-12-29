@@ -33,11 +33,14 @@ final class Updater {
      * 站点挂了或域名还没解析就退回聊天站的两个入口。
      * 带查询串是为了绕过边缘缓存，否则刚发的版本要等缓存过期才看见。
      */
-    static final String[] LATEST_URLS = {
-            "https://download.chat.yaonet.de5.net/latest.json",
-            ImApi.IM_BASE + "/api/latest",
-            ImApi.IM_BASE + "/dl/latest.json",
-    };
+    /**
+     * 更新包和版本信息只走自己的下载站（Cloudflare Pages），一条路，不设 Worker 兜底。
+     * 理由：Worker 有每日调用配额，检查更新是全局最高频的请求，且每装一个新软件都要在
+     * 一个 Worker 里再抄一遍代理路由——纯属为了兜底而给自己加负担。下载站是静态托管，
+     * 请求不经过任何函数，也不吃调用额度，一条路反而更稳。
+     */
+    static final String DOWNLOAD_BASE = "https://download.chat.yaonet.de5.net";
+    static final String[] LATEST_URLS = {DOWNLOAD_BASE + "/latest.json"};
 
     private Updater() {
     }
@@ -124,7 +127,8 @@ final class Updater {
         // 挑完 ABI 之后要重新读一次：上面这行可能已经把 url 换成了相对路径
         pkg = Json.str(m.get("url"), "");
         // 服务器给的是相对路径，拼成绝对地址，DownloadManager 只认绝对的
-        if (pkg.startsWith("/")) m.put("url", ImApi.IM_BASE + pkg);
+        // 相对路径一律拼下载站：拼 IM_BASE 就等于把安装包流量打到 Worker 上，白烧调用额度
+        if (pkg.startsWith("/")) m.put("url", DOWNLOAD_BASE + pkg);
         if (size <= 0) m.put("size", 0L);
         return m;
     }
