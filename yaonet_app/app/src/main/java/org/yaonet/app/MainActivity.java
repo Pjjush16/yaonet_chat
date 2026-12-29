@@ -290,32 +290,50 @@ public class MainActivity extends Activity {
     }
 
     private void gateCreate(final String secret) {
+        gateCreate(secret, false);
+    }
+
+    private void gateCreate(final String secret, final boolean overwriteCloud) {
         toast("正在拉伸密钥并上传…");
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
                 String err = null;
                 int n = 0;
+                KeyBackup.SaveResult r = null;
+                boolean conflict = false;
                 try {
                     ensureApi();
-                    n = KeyBackup.save(api, session.userId, identity, secret);
+                    r = KeyBackup.save(api, session.userId, identity, secret, overwriteCloud);
                     MASTER_SECRET = secret;
                     AutoBackup.setSecret(secret);
                     rememberMaster(secret);
+                } catch (KeyBackup.Conflict c) {
+                    conflict = true;
                 } catch (Exception e) {
                     err = e.getMessage();
                 }
                 final String e2 = err;
-                final int n2 = n;
+                final KeyBackup.SaveResult r2 = r;
+                final boolean c2 = conflict;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (c2) {
+                            showBackupConflictSheet(secret, new Runnable() {
+                                @Override
+                                public void run() {
+                                    gateCreate(secret, true);
+                                }
+                            });
+                            return;
+                        }
                         if (e2 != null) {
                             toast("失败：" + e2);
                             return;
                         }
                         closeIdentityGate();
-                        toast("主密码已设好，含 " + n2 + " 组会话密钥");
+                        toast("主密码已设好，含 " + (r2 == null ? 0 : r2.total) + " 组会话密钥");
                         loadMe();
                     }
                 });
@@ -1481,37 +1499,118 @@ public class MainActivity extends Activity {
     }
 
     private void runBackupSave(final String secret) {
+        runBackupSave(secret, false);
+    }
+
+    private void runBackupSave(final String secret, final boolean overwriteCloud) {
         toast("正在拉伸密钥并上传…");
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
                 String err = null;
-                int n = 0;
+                KeyBackup.SaveResult r = null;
+                boolean conflict = false;
                 try {
                     ensureApi();
-                    n = KeyBackup.save(api, session.userId, identity, secret);
+                    r = KeyBackup.save(api, session.userId, identity, secret, overwriteCloud);
                     MASTER_SECRET = secret;
                     LAST_BACKUP_AT = System.currentTimeMillis();
                     AutoBackup.setSecret(secret);
                     rememberMaster(secret);
+                } catch (KeyBackup.Conflict c) {
+                    conflict = true;
                 } catch (Exception e) {
                     err = e.getMessage();
                 }
                 final String e2 = err;
-                final int n2 = n;
+                final KeyBackup.SaveResult r2 = r;
+                final boolean c2 = conflict;
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (e2 == null) {
-                            toast("已上传，含 " + n2 + " 组会话密钥");
-                            loadMe();
-                        } else {
-                            toast("失败：" + e2);
+                        if (c2) {
+                            showBackupConflictSheet(secret, new Runnable() {
+                                @Override
+                                public void run() {
+                                    runBackupSave(secret, true);
+                                }
+                            });
+                            return;
                         }
+                        if (e2 != null) {
+                            toast("失败：" + e2);
+                            return;
+                        }
+                        toast(uploadSummary(r2));
+                        loadMe();
                     }
                 });
             }
         });
+    }
+
+    /** 上传成功后的那句提示：把「这台手里有几组、云端旧包里另有几组」讲清楚。 */
+    private String uploadSummary(KeyBackup.SaveResult r) {
+        if (r == null) return "已上传";
+        if (r.overwrote) return "已覆盖上传，含 " + r.total + " 组（旧那份打不开，里面的密钥已随之丢弃）";
+        if (r.old > 0 && r.total > r.local) {
+            return "已上传，含 " + r.total + " 组（这台 " + r.local + " 组，云端旧包里另有 " + (r.total - r.local) + " 组一并保留）";
+        }
+        return "已上传，含 " + r.total + " 组（这台就是这些，云端没有额外可并的）";
+    }
+
+    /**
+     * 冲突窗口：云端那份备份打不开时，不能闷头覆盖 —— 里面可能是别的设备留下的历史密钥。
+     *
+     * 默认给的最安全选择是「只记住，不上传」：自动解锁照常生效，云端那份一个字节不动。
+     */
+    private void showBackupConflictSheet(final String secret, final Runnable onOverwrite) {
+        int mine = 0;
+        try {
+            if (api != null) mine = api.convKeyCount();
+        } catch (Exception ignored) {
+        }
+        LinearLayout card = Ui.column(this);
+        card.addView(sheetTitle("云端那份打不开"));
+        card.addView(sheetNote("服务器上这个账号已经有一份主密码备份，但它不是用你刚输的这个密码加密的"
+                + "（可能早先设过别的密码，或在另一台设备上设过）。\n\n"
+                + "直接上传会把那一份整个覆盖掉 —— 里面可能存着这台手机自己没有的那几段历史的钥匙，"
+                + "盖掉就再也找不回。\n\n"
+                + "这台手机目前掌握 " + mine + " 组会话密钥。"));
+
+        card.addView(primaryButton("只记住，不上传", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+                MASTER_SECRET = secret;
+                AutoBackup.setSecret(secret);
+                rememberMaster(secret);
+                toast("已记住，自动解锁可用；云端那份备份没动");
+                loadMe();
+            }
+        }));
+        card.addView(ghostButton("覆盖云端那份", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+                Ui.sheet(MainActivity.this, "确认覆盖？",
+                        "云端那份备份会被这份替换，里面的历史密钥无从找回。\n\n"
+                                + "如果你只是想自动解锁，选「只记住，不上传」就够了。",
+                        "仍然覆盖", "算了", new Runnable() {
+                            @Override
+                            public void run() {
+                                onOverwrite.run();
+                            }
+                        });
+            }
+        }));
+        card.addView(ghostButton("取消", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+            }
+        }));
+        showSheet(card);
     }
 
     private void confirmRestore(final String secret) {

@@ -28,39 +28,98 @@ public final class KeyBackup {
         return new SecretKeySpec(Crypto.pbkdf2(secret + "|" + uid, salt, iters, 32), "AES");
     }
 
+    /** 云端那份打不开（密码不是它当初那个）时抛这个，调用方必须决定要不要覆盖。 */
+    public static final class Conflict extends Exception {
+        public Conflict(String m) { super(m); }
+    }
+
     /**
-     * 上传一份新备份（覆盖同 kind 的旧行），返回包里带了多少组会话密钥。
+     * 上传前的一次「体检」结果：本机掌握多少、云端旧包里有多少、合并后一共多少。
+     * 用来在界面上说清「这台机器手里的密钥全不全」，而不是闷头传一份残缺的上去。
+     */
+    public static final class SaveResult {
+        public int local;      // 本机这次拿出来的组数
+        public int old;        // 云端旧包里解出来的组数（-1 = 没有旧包）
+        public int total;      // 合并去重后实际写上去的组数
+        public boolean overwrote;  // 是否把一份打不开的旧包整个覆盖掉了
+    }
+
+    /** 只读的探针：云端有没有旧包、能不能用这个主密码解开、里面有几组。不写任何东西。 */
+    public static SaveResult probe(ImApi api, String userId, String secret) throws Exception {
+        SaveResult r = new SaveResult();
+        r.local = api.snapshotKeys().size();
+        Map<String, Object> old = status(api);
+        if (old == null) { r.old = -1; r.total = r.local; return r; }
+        try {
+            r.old = openOld(old, userId, secret).size();
+            r.total = r.old;
+        } catch (Exception e) {
+            r.old = -2;   // 有旧包，但这份密码打不开
+            r.total = r.local;
+        }
+        return r;
+    }
+
+    /** 解开云端旧包，返回 convId:epoch → b64 密钥。解不开就抛。 */
+    private static Map<String, String> openOld(Map<String, Object> old, String userId, String secret) throws Exception {
+        Map<String, String> m = new LinkedHashMap<>();
+        byte[] osalt = Crypto.unb64(Json.str(old.get("salt"), ""));
+        byte[] oiv = Crypto.unb64(Json.str(old.get("iv"), ""));
+        byte[] oblob = Crypto.unb64(Json.str(old.get("blob"), ""));
+        int oit = (int) Json.num(old.get("iterations"), ITERS);
+        if (osalt.length == 0 || oiv.length == 0 || oblob.length == 0) throw new IllegalStateException("旧包字段不全");
+        byte[] opt = Crypto.aesGcmDecrypt(kek(secret, userId, osalt, oit), oiv, oblob);
+        Map<String, Object> obj = Json.obj(new String(opt, StandardCharsets.UTF_8));
+        for (Object o : Json.arr(obj.get("keys"))) {
+            Map<String, Object> it = ImApi.asMap(o);
+            String c = Json.str(it.get("c"), "");
+            String kk = Json.str(it.get("k"), "");
+            long ep = Json.num(it.get("e"), 0);
+            if (c.isEmpty() || kk.isEmpty() || ep <= 0) continue;
+            m.put(c + ":" + ep, kk);
+        }
+        return m;
+    }
+
+    public static SaveResult save(ImApi api, String userId, Crypto.Identity dev, String secret) throws Exception {
+        return save(api, userId, dev, secret, false);
+    }
+
+    /**
+     * 上传一份新备份（覆盖同 kind 的旧行）。
      *
      * 覆盖之前先把服务器上那份旧包解开、把只有别的设备才有的会话密钥并进来，再整包传上去。
      * 否则两台设备轮流上传会互相抹掉对方的密钥 —— 那是「换机后能登进去、但读不了某段历史」的来源。
-     * 合并时本机的值为准（同 convId:epoch 用本机那份），旧包解不开就退化成整包覆盖，不阻断。
+     * 合并时本机的值为准（同 convId:epoch 用本机那份）。
+     *
+     * 旧包**解不开**（换了主密码、或在别的设备上用另一个密码设过）时不再静默覆盖：
+     * 除非 allowOverwriteUnreadable=true，否则抛 Conflict 让调用方先问一句 ——
+     * 那一份里可能存着这台机器根本没有的历史密钥，盖掉就没了。
      */
-    public static int save(ImApi api, String userId, Crypto.Identity dev, String secret) throws Exception {
+    public static SaveResult save(ImApi api, String userId, Crypto.Identity dev, String secret,
+                                  boolean allowOverwriteUnreadable) throws Exception {
+        SaveResult res = new SaveResult();
         Map<String, String> all = new LinkedHashMap<>();
-        try {
-            Map<String, Object> old = status(api);
-            if (old != null) {
-                byte[] osalt = Crypto.unb64(Json.str(old.get("salt"), ""));
-                byte[] oiv = Crypto.unb64(Json.str(old.get("iv"), ""));
-                byte[] oblob = Crypto.unb64(Json.str(old.get("blob"), ""));
-                int oit = (int) Json.num(old.get("iterations"), ITERS);
-                if (osalt.length > 0 && oiv.length > 0 && oblob.length > 0) {
-                    SecretKeySpec ok = kek(secret, userId, osalt, oit);
-                    byte[] opt = Crypto.aesGcmDecrypt(ok, oiv, oblob);
-                    Map<String, Object> obj = Json.obj(new String(opt, StandardCharsets.UTF_8));
-                    for (Object o : Json.arr(obj.get("keys"))) {
-                        Map<String, Object> it = ImApi.asMap(o);
-                        String c = Json.str(it.get("c"), "");
-                        String kk = Json.str(it.get("k"), "");
-                        long ep = Json.num(it.get("e"), 0);
-                        if (c.isEmpty() || kk.isEmpty() || ep <= 0) continue;
-                        all.put(c + ":" + ep, kk);
-                    }
+        Map<String, String> mine = api.snapshotKeys();
+        res.local = mine.size();
+        Map<String, Object> old = status(api);
+        if (old == null) {
+            res.old = -1;
+        } else {
+            try {
+                Map<String, String> o = openOld(old, userId, secret);
+                res.old = o.size();
+                all.putAll(o);
+            } catch (Exception e) {
+                res.old = -2;
+                if (!allowOverwriteUnreadable) {
+                    throw new Conflict("云端那份备份不是用这个主密码加密的，直接上传会把它整个覆盖掉");
                 }
+                res.overwrote = true;
             }
-        } catch (Exception ignored) {
-            // 旧包解不开（换过主密码、或那份不是这个账号的）就按本机整包上传
         }
+        all.putAll(mine);
+        res.total = all.size();
         all.putAll(api.snapshotKeys());
 
         byte[] salt = Crypto.random(16);
@@ -99,7 +158,8 @@ public final class KeyBackup {
         body.put("device_id", dev.id);
         Http.Resp r = Http.postJson(ImApi.IM_BASE + "/api/backup", Json.write(body), api.token);
         if (!r.ok()) throw new IllegalStateException("上传失败：" + r);
-        return keys.size();
+        res.total = keys.size();
+        return res;
     }
 
     /** 服务器上那份备份的元信息；没有就返回 null。 */

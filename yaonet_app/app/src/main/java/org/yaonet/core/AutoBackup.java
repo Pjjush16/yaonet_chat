@@ -51,7 +51,12 @@ public final class AutoBackup {
         long now = System.currentTimeMillis();
         if (now - lastAt < GAP) return -1;
         lastAt = now;
-        return KeyBackup.save(api, userId, dev, s);
+        try {
+            return KeyBackup.save(api, userId, dev, s).total;
+        } catch (KeyBackup.Conflict c) {
+            // 云端那份不是用这个密码加密的：自动续备份宁可不上传，也不替用户盖掉它。
+            return -1;
+        }
     }
 
     /** 允许强制传一次（例如刚设完主密码），绕过节流。 */
