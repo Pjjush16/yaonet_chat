@@ -212,6 +212,42 @@ jobs:
           python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_dl_index.py" "$VER" "$(date -u +%FT%TZ)" > index.html
           ls -l
 
+      # Cloudflare Pages 下载站：GitHub Pages 在国内直连太差（CNAME 到 github.io，
+      # 骨干网绕出去再绕回来），改成自己账号下的 Pages 项目 yaonet-download，
+      # 客户端照旧只认 download.chat.yaonet.de5.net 这一个域，域名指哪儿都行。
+      - name: 发布到 Cloudflare Pages（下载站）
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -e
+          if [ -z "$CF_TOKEN" ]; then
+            echo "::error::缺少 CLOUDFLARE_API_TOKEN（Cloudflare 面板 → 我的资料 → API 令牌 → 编辑 Cloudflare Pages 模板）"
+            exit 1
+          fi
+          # 令牌自己查所属账号，不额外要一个 CLOUDFLARE_ACCOUNT_ID
+          ACC=$(curl -s -H "Authorization: Bearer $CF_TOKEN" https://api.cloudflare.com/client/v4/accounts \
+                | python3 -c "import json,sys; a=json.load(sys.stdin).get('result') or []; print(a[0]['id'] if len(a)==1 else '')")
+          if [ -z "$ACC" ]; then echo "::error::令牌跨多个账号，请显式提供 CLOUDFLARE_ACCOUNT_ID"; exit 1; fi
+          echo "账号 $ACC"
+
+          SITE2="$RUNNER_TEMP/site2"
+          rm -rf "$SITE2"; mkdir -p "$SITE2"
+          # CF Pages 单文件 25MiB：通用包 46MB 放不进去，只放两个 ABI 单包（客户端按 ABI 取，通用包只是老客户端兜底）
+          cp yaonet_app/app/build/outputs/apk/release/app-arm64-v8a-release.apk "$SITE2/"
+          cp yaonet_app/app/build/outputs/apk/release/app-armeabi-v7a-release.apk "$SITE2/"
+          cd "$SITE2"
+          VER=$(grep -m1 "versionName" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | sed "s/.*'\(.*\)'.*/\1/")
+          CODE=$(grep -m1 "versionCode" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | grep -oE '[0-9]+' | head -1)
+          BASE_URL="${{ env.DL_SITE }}/" python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_latest.py" \
+            "$VER" "$CODE" "app-v${VER}" "${{ github.repository }}" ./
+          python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_dl_index.py" "$VER" "$(date -u +%FT%TZ)" > index.html
+          # 文件名固定、内容每版都变，所以包不能长缓存；latest.json 更不能缓存
+          printf '/latest.json\n  cache-control: no-store\n\n/*.apk\n  cache-control: no-cache\n' > _headers
+          ls -l
+          CLOUDFLARE_API_TOKEN="$CF_TOKEN" CLOUDFLARE_ACCOUNT_ID="$ACC" \
+            npx --yes wrangler@4 pages deploy . --project-name yaonet-download --branch main --commit-dirty=true
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/site

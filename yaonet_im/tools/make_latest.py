@@ -34,6 +34,10 @@ def main():
         f = prefix + name
         return {"url": base + name, "size": os.path.getsize(f) if os.path.exists(f) else 0}
 
+    # 顶层的 url/size 是给不认识 abis 的老客户端兜底用的。
+    # 下载站不放通用包（CF Pages 单文件 25MiB），这时就指向 arm64 单包，别给个 404 地址。
+    primary = "universal" if os.path.exists(prefix + ABIS["universal"]) else "arm64-v8a"
+
     msg = (os.environ.get("COMMIT_MSG") or "").strip().splitlines()
     doc = {
         "versionCode": code,
@@ -43,9 +47,10 @@ def main():
         .isoformat()
         .replace("+00:00", "Z"),
         "source": "github-release",
-        "url": one(ABIS["universal"])["url"],
-        "size": one(ABIS["universal"])["size"],
-        "abis": {k: one(v) for k, v in ABIS.items()},
+        "url": one(ABIS[primary])["url"],
+        "size": one(ABIS[primary])["size"],
+        # 只列真实存在的包：下载站不放通用包时，别留一条 size 0 的地址让客户端下个空文件
+        "abis": {k: one(v) for k, v in ABIS.items() if os.path.exists(prefix + v)},
         "commit": {
             "short": (os.environ.get("SHA") or "")[:7],
             "message": msg[0][:120] if msg else "",
