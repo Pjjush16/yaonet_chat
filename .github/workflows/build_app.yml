@@ -91,13 +91,33 @@ jobs:
       # 下载站：整站每次重建，只保留最新版的三个包 + latest.json，
       # 手机上拉的就是 dl 域名下的 latest.json，安装包也从这里下（Pages 单文件上限 100MB，
       # 比 Workers 的 25MiB 宽松得多，通用包 46MB 也塞得下）。
+      - name: 语音模型缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/asr
+          key: asr-stream-v1
+
+      - name: 取语音模型（放进下载站）
+        run: |
+          mkdir -p "$RUNNER_TEMP/asr"
+          for f in encoder.int8.onnx decoder.onnx joiner.int8.onnx tokens.txt; do
+            if [ ! -s "$RUNNER_TEMP/asr/$f" ]; then
+              curl -fsSL -o "$RUNNER_TEMP/asr/$f" \
+                "https://github.com/${{ github.repository }}/releases/download/asr-stream-v1/$f"
+            fi
+          done
+          ls -l "$RUNNER_TEMP/asr"
+
       - name: 组装下载站
         env:
           SHA: ${{ github.sha }}
         run: |
           SITE="$RUNNER_TEMP/site"
-          mkdir -p "$SITE"
+          mkdir -p "$SITE/asr"
           cp yaonet_app/app/build/outputs/apk/release/*.apk "$SITE/"
+          # 流式语音模型（四件套 ~23.6MB）：跟安装包一起发在下载站上，
+          # 客户端从 download 域取，不走 Worker，也不占它 25MiB 的单文件上限
+          cp "$RUNNER_TEMP/asr/"* "$SITE/asr/"
           cd "$SITE"
           VER=$(grep -m1 "versionName" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | sed "s/.*'\(.*\)'.*/\1/")
           CODE=$(grep -m1 "versionCode" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | grep -oE '[0-9]+' | head -1)

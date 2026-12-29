@@ -8,6 +8,11 @@ import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
 import com.k2fsa.sherpa.onnx.OfflineStream;
+import com.k2fsa.sherpa.onnx.OnlineModelConfig;
+import com.k2fsa.sherpa.onnx.OnlineRecognizer;
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
+import com.k2fsa.sherpa.onnx.OnlineStream;
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
 
 import java.io.DataInputStream;
 import java.io.File;
@@ -36,7 +41,12 @@ public final class SherpaAsr {
     public interface Listener {
         void onState(String text);
 
+        /** 整段识别的结果（离线模型）：一次性给全句。 */
         void onText(String text);
+
+        /** 流式识别的中间结果：边说边给，可能是半句、还可能被后面的词改写。 */
+        default void onPartial(String text) {
+        }
 
         void onError(String msg);
     }
@@ -50,6 +60,12 @@ public final class SherpaAsr {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
 
     private volatile OfflineRecognizer rec;
+    private volatile OnlineRecognizer lrec;
+    private volatile OnlineStream lstream;
+    private volatile String lBlocker;
+    private volatile String lLast = "";
+    private final java.util.concurrent.atomic.AtomicInteger lPending =
+            new java.util.concurrent.atomic.AtomicInteger();
     private volatile String blockerMsg;
     private volatile boolean destroyed;
 
@@ -59,11 +75,11 @@ public final class SherpaAsr {
     }
 
     static File modelFile(android.content.Context c) {
-        return new File(AsrDownload.dir(c), MODEL_NAME);
+        return AsrDownload.offFile(c, 0);
     }
 
     static File tokensFile(android.content.Context c) {
-        return new File(AsrDownload.dir(c), TOKENS_NAME);
+        return AsrDownload.offFile(c, 1);
     }
 
     /** 返回 null 表示能用，否则是给用户看的原因。 */
@@ -77,6 +93,189 @@ public final class SherpaAsr {
             @Override
             public void run() {
                 ensure();
+            }
+        });
+    }
+
+    // ---------------- 流式（边说边出字） ----------------
+
+    /** 流式模型（四个文件）是否齐全。缺任何一个就退回整段识别。 */
+    static boolean liveReady(android.content.Context c) {
+        return AsrDownload.complete(c);
+    }
+
+    /** 进聊天页就先把这个流式引擎读进内存，省得点话筒之后还要干等一两秒。 */
+    public void warmLive() {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                ensureLive();
+            }
+        });
+    }
+
+    /**
+     * 开一路流式识别：录音时把 100ms 的 PCM 喂进来，边喂边 decode，
+     * 中间结果通过 onPartial 回传。引擎第一次建的时候要读 15MB 的 encoder，慢一点。
+     */
+    public void liveStart() {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (!ensureLive()) {
+                    error("流式语音引擎没启动：" + (lBlocker == null ? "未知原因" : lBlocker));
+                    return;
+                }
+                try {
+                    OnlineStream old = lstream;
+                    lstream = null;
+                    if (old != null) {
+                        try {
+                            old.release();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    lstream = lrec.createStream();
+                    lLast = "";
+                    lPending.set(0);
+                } catch (Throwable e) {
+                    error("流式识别启动失败：" + explain(e));
+                }
+            }
+        });
+    }
+
+    /**
+     * 喂一段 PCM（已经按 16k/mono 采好）。解码跟不上时直接丢帧 ——
+     * 宁可少算几十毫秒，也别让文字越来越落后于嘴。
+     */
+    public void liveFeed(float[] pcm) {
+        // 录音那边是复用同一个数组的，这里必须拷一份再排进队列，否则后台读到的是下一块
+        final float[] buf = new float[pcm.length];
+        System.arraycopy(pcm, 0, buf, 0, pcm.length);
+        if (lPending.incrementAndGet() > 4) {
+            lPending.decrementAndGet();
+            return;
+        }
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    OnlineStream st = lstream;
+                    OnlineRecognizer r = lrec;
+                    if (st == null || r == null) return;
+                    st.acceptWaveform(buf, RATE);
+                    while (r.isReady(st)) r.decode(st);
+                    String t = r.getResult(st).getText().trim();
+                    if (!t.equals(lLast)) {
+                        lLast = t;
+                        partial(t);
+                    }
+                } catch (Throwable ignored) {
+                    // 单帧失败不打断整句：下一帧接着喂
+                } finally {
+                    lPending.decrementAndGet();
+                }
+            }
+        });
+    }
+
+    /** 取消这一轮：把流丢掉，不算尾巴、不出字。 */
+    public void liveAbort() {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                OnlineStream st = lstream;
+                lstream = null;
+                lLast = "";
+                if (st != null) {
+                    try {
+                        st.release();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
+    }
+
+    /** 收尾：把尾巴算完，出最终这句，然后释放这条流。 */
+    public void liveFinish() {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                final OnlineStream st = lstream;
+                final OnlineRecognizer r = lrec;
+                lstream = null;
+                if (st == null || r == null) {
+                    error("流式识别没起来");
+                    return;
+                }
+                try {
+                    st.inputFinished();
+                    while (r.isReady(st)) r.decode(st);
+                    final String t = r.getResult(st).getText().trim();
+                    try {
+                        st.release();
+                    } catch (Throwable ignored) {
+                    }
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!destroyed) listener.onText(t);
+                        }
+                    });
+                } catch (Throwable e) {
+                    error("识别失败：" + explain(e));
+                }
+            }
+        });
+    }
+
+    private synchronized boolean ensureLive() {
+        if (destroyed) return false;
+        if (lrec != null) return true;
+        if (!AsrDownload.complete(act)) {
+            lBlocker = "流式模型还没下载完整（" + AsrDownload.okCount(act) + "/" + AsrDownload.PATHS.length + "）";
+            return false;
+        }
+        try {
+            int cores = Runtime.getRuntime().availableProcessors();
+            OnlineRecognizerConfig cfg = OnlineRecognizerConfig.builder()
+                    .setFeatureConfig(FeatureConfig.builder()
+                            .setSampleRate(RATE)
+                            .setFeatureDim(80)
+                            .build())
+                    .setOnlineModelConfig(OnlineModelConfig.builder()
+                            .setTransducer(OnlineTransducerModelConfig.builder()
+                                    .setEncoder(AsrDownload.fileFor(act, AsrDownload.PATHS[0]).getAbsolutePath())
+                                    .setDecoder(AsrDownload.fileFor(act, AsrDownload.PATHS[1]).getAbsolutePath())
+                                    .setJoiner(AsrDownload.fileFor(act, AsrDownload.PATHS[2]).getAbsolutePath())
+                                    .build())
+                            .setTokens(AsrDownload.fileFor(act, AsrDownload.PATHS[3]).getAbsolutePath())
+                            .setNumThreads(Math.max(1, Math.min(2, cores - 1)))
+                            .setProvider("cpu")
+                            // 中文 zipformer 的声学单元是 CJK 字，别按 BPE 处理
+                            .setModelingUnit("cjkchar")
+                            .setDebug(false)
+                            .build())
+                    .setDecodingMethod("greedy_search")
+                    // 一句到底，不用自动断句：断句会把半句清掉，输入框里的字就跳没了
+                    .setEnableEndpoint(false)
+                    .build();
+            lrec = new OnlineRecognizer(cfg);
+            lBlocker = null;
+            return true;
+        } catch (Throwable e) {
+            lBlocker = explain(e);
+            return false;
+        }
+    }
+
+    private void partial(final String t) {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (!destroyed) listener.onPartial(t);
             }
         });
     }
@@ -128,7 +327,7 @@ public final class SherpaAsr {
         if (rec != null) return true;
         File m = modelFile(act);
         File t = tokensFile(act);
-        if (!m.isFile() || m.length() != AsrDownload.SIZES[0] || !t.isFile()) {
+        if (!m.isFile() || m.length() != AsrDownload.OSIZES[0] || !t.isFile()) {
             blockerMsg = "语音模型还没下载完整（" + asrFilesState() + "）";
             return false;
         }
@@ -162,7 +361,7 @@ public final class SherpaAsr {
     private String asrFilesState() {
         File m = modelFile(act);
         return "模型 " + AsrDownload.human(m.isFile() ? m.length() : 0)
-                + " / " + AsrDownload.human(AsrDownload.SIZES[0]);
+                + " / " + AsrDownload.human(AsrDownload.OSIZES[0]);
     }
 
     private static String explain(Throwable e) {

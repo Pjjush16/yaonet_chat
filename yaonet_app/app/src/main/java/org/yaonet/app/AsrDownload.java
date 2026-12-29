@@ -9,28 +9,43 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * 网页「下载中心」的安卓等价物：把原生转写要用的两个文件真下到本机（files/asr/），
- * 逐个校验字节数。
+ * 语音模型下载与校验。
  *
- * 跟网页的一处不同：decoder 那个 30 MB 在服务器上是两个 <25MiB 分片，Worker 在
- * /models/paraformer/model.int8.onnx 上流式拼回（Worker 端四片拼一片），
- * 所以这里按普通文件下就行，客户端不用懂分片。
+ * 主路径是**流式模型**（streaming zipformer zh-14M int8，四个文件约 23.6MB）：
+ * 边走边出字，sherpa-onnx 的 OnlineRecognizer 吃它。文件放在下载站
+ * （GitHub Pages），不占 Worker 的调用额度，也不受 25MiB 单文件上限约束。
+ *
+ * 兜底是老的整段模型（paraformer-zh-small int8，81MB，Worker 上分片拼回来）：
+ * 只在「流式模型没下、但老的还在」时用，由 SherpaAsr 的离线分支消费。
  */
 public final class AsrDownload {
 
-    static final String BASE = "https://chat.yaonet.de5.net";
+    /** 下载站：静态资源走 Pages，别让下载烧 Worker 配额。 */
+    static final String BASE = "https://download.chat.yaonet.de5.net";
 
     /**
-     * 原生转写只需要两个文件：paraformer-zh-small 的 int8 模型 + 词表。
-     * 以前那七个 whisper/transformers.js 文件是给 WebView 里那套 onnxruntime-web 用的，
-     * 那条路已经整个删掉了（系统 WebView 83 跑不动），这里不再下载它们。
+     * 流式模型的四个文件（sherpa-onnx 官方 streaming zipformer zh-14M int8，Apache-2.0）。
+     * 文件名在站点上是固定的，官方那串 epoch 名字在打包时已经改成这几个。
      */
     static final String[] PATHS = {
-            "/models/paraformer/model.int8.onnx",
-            "/models/paraformer/tokens.txt",
+            "/asr/encoder.int8.onnx",
+            "/asr/decoder.onnx",
+            "/asr/joiner.int8.onnx",
+            "/asr/tokens.txt",
     };
 
     static final long[] SIZES = {
+            15366685L, 7509745L, 1795562L, 48697L,
+    };
+
+    // ---------------- 兜底：老的整段模型 ----------------
+
+    static final String OFF_BASE = "https://chat.yaonet.de5.net";
+    static final String[] OPATHS = {
+            "/models/paraformer/model.int8.onnx",
+            "/models/paraformer/tokens.txt",
+    };
+    static final long[] OSIZES = {
             81828675L, 75352L,
     };
 
@@ -43,7 +58,7 @@ public final class AsrDownload {
 
     static void clearLegacy(Context c) {
         for (String n : LEGACY) {
-            File f = new File(dir(c), n);
+            File f = new File(offDir(c), n);
             if (f.isFile()) f.delete();
             File part = new File(f.getAbsolutePath() + ".part");
             if (part.isFile()) part.delete();
@@ -61,10 +76,30 @@ public final class AsrDownload {
     private AsrDownload() {
     }
 
+    /** 流式模型的落地目录（主路径）。 */
     static File dir(Context c) {
+        File d = new File(c.getFilesDir(), "asr-stream");
+        if (!d.isDirectory()) d.mkdirs();
+        return d;
+    }
+
+    /** 老的整段模型的目录（兜底）。 */
+    static File offDir(Context c) {
         File d = new File(c.getFilesDir(), "asr");
         if (!d.isDirectory()) d.mkdirs();
         return d;
+    }
+
+    static File offFile(Context c, int i) {
+        return new File(offDir(c), name(OPATHS[i]));
+    }
+
+    static boolean offlineComplete(Context c) {
+        for (int i = 0; i < OPATHS.length; i++) {
+            File f = offFile(c, i);
+            if (!f.isFile() || f.length() != OSIZES[i]) return false;
+        }
+        return true;
     }
 
     static long total() {
@@ -123,6 +158,7 @@ public final class AsrDownload {
         return n;
     }
 
+
     static String human(long b) {
         if (b <= 0) return "0 B";
         if (b < 1024 * 1024) return String.format(java.util.Locale.CHINA, "%.1f KB", b / 1024f);
@@ -167,9 +203,13 @@ public final class AsrDownload {
     }
 
     private static void one(Context c, int i, String nm, long base, Progress p) throws Exception {
-        File f = fileFor(c, PATHS[i]);
+        oneAt(BASE, PATHS[i], fileFor(c, PATHS[i]), base, total(), i, nm, p);
+    }
+
+    private static void oneAt(String urlBase, String path, File f, long base, long totalSize,
+                              int index, String nm, Progress p) throws Exception {
         File tmp = new File(f.getAbsolutePath() + ".part");
-        HttpURLConnection cn = (HttpURLConnection) new URL(BASE + PATHS[i]).openConnection();
+        HttpURLConnection cn = (HttpURLConnection) new URL(urlBase + path).openConnection();
         try {
             cn.setConnectTimeout(20000);
             cn.setReadTimeout(60000);
@@ -192,7 +232,7 @@ public final class AsrDownload {
                     long now = System.currentTimeMillis();
                     if (now - last > 180) {
                         last = now;
-                        p.onTick(base + got, total(), i, nm);
+                        p.onTick(base + got, totalSize, index, nm);
                     }
                 }
             } finally {
@@ -205,9 +245,11 @@ public final class AsrDownload {
                 } catch (Exception ignored) {
                 }
             }
-            if (got != SIZES[i]) {
+            long expect = -1;
+            for (int k = 0; k < PATHS.length; k++) if (PATHS[k].equals(path)) expect = SIZES[k];
+            if (expect > 0 && got != expect) {
                 tmp.delete();
-                throw new IllegalStateException("大小不对（下到 " + got + "，应为 " + SIZES[i] + "）");
+                throw new IllegalStateException("大小不对（下到 " + got + "，应为 " + expect + "）");
             }
             if (f.isFile() && !f.delete()) throw new IllegalStateException("旧文件删不掉");
             if (!tmp.renameTo(f)) throw new IllegalStateException("写盘失败");

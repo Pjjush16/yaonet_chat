@@ -121,6 +121,8 @@ public class ChatActivity extends Activity {
     private View recDot;
     private FrameLayout fieldBox;
     private LinearLayout recRow;
+    private boolean liveAsr;          // 这一轮录音走流式（边说边出字）
+    private String livePrefix = "";   // 开录时输入框里已有的字，实时文本接在它后面
     private TextView asrTip;
     private View micIcon, arrowIcon, stopIcon, spinIcon;
     private static final long REC_WATCHDOG_MS = 6000L;
@@ -219,6 +221,11 @@ public class ChatActivity extends Activity {
         if (MsgService.isEnabled(this)) Notifier.idle(this);
         connectWs();
         scheduleFallback();
+        // 流式语音引擎提前读进内存：第一次点话筒就不用再等那一两秒
+        if (AsrDownload.complete(this)) {
+            if (asr == null) asr = new SherpaAsr(this, asrListener);
+            asr.warmLive();
+        }
         // 会话里随时可能落下新 epoch 的密钥，顺手触发一次续备份（内部有 5 分钟节流）
         MainActivity.pokeBackup();
     }
@@ -793,7 +800,8 @@ public class ChatActivity extends Activity {
      */
     private void applyComposer() {
         if (fieldBox != null) {
-            boolean wantVisible = !recording;
+            // 流式模式：录音中也要把输入框留在上面，边录边往上冒字（微信就是这么摆的）
+            boolean wantVisible = !recording || liveAsr;
             boolean wasVisible = fieldBox.getVisibility() == View.VISIBLE;
             fieldBox.setVisibility(wantVisible ? View.VISIBLE : View.GONE);
             // 录音结束 → 输入框从下面弹上来一行（微信的语音转文字就是这么收场的）
@@ -924,7 +932,7 @@ public class ChatActivity extends Activity {
             AsrVoice.ask(this, 771);
             return false;
         }
-        if (!AsrDownload.complete(this)) {
+        if (!AsrDownload.complete(this) && !AsrDownload.offlineComplete(this)) {
             openModelSheet();
             return false;
         }
@@ -942,7 +950,11 @@ public class ChatActivity extends Activity {
                     (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
         }
-        applyComposer();      // 输入框收起、录音条出来、按钮变红，一次到位
+        liveAsr = SherpaAsr.liveReady(this);
+        livePrefix = input == null ? "" : input.getText().toString().trim();
+        if (liveAsr && asr == null) asr = new SherpaAsr(this, asrListener);
+        if (liveAsr && asr != null) asr.liveStart();
+        applyComposer();      // 输入框、录音条、按钮，一次到位
         startDot();
         watchdogTick = System.currentTimeMillis();
         Ui.ui.removeCallbacks(watchdog);
@@ -967,6 +979,11 @@ public class ChatActivity extends Activity {
             }
 
             @Override
+            public void onPcm(float[] pcm) {
+                if (liveAsr && asr != null) asr.liveFeed(pcm);
+            }
+
+            @Override
             public void onDone(final java.io.File wav, final long ms) {
                 Ui.ui.post(new Runnable() {
                     @Override
@@ -974,6 +991,22 @@ public class ChatActivity extends Activity {
                         leaveRecUi();
                         if (wav == null) {
                             tip("已取消", 1000);
+                            if (liveAsr) {
+                                liveAsr = false;
+                                if (asr != null) asr.liveAbort();
+                            }
+                            return;
+                        }
+                        if (liveAsr) {
+                            // 流式：录音线程 finally 已经把最后一块交出来了，这里才收尾，
+                            // 不能在 stopRec 里提前 finish —— 那样最后 100ms 会被丢掉。
+                            if (ms < 400) {
+                                liveAsr = false;
+                                if (asr != null) asr.liveAbort();
+                                tip("太短了，再说一次", 1400);
+                                return;
+                            }
+                            if (asr != null) asr.liveFinish();
                             return;
                         }
                         if (ms < 900 || wav.length() < 3600) {
@@ -1073,12 +1106,16 @@ public class ChatActivity extends Activity {
         @Override
         public void onText(String text) {
             asrBusy = false;
+            final boolean wasLive = liveAsr;
+            liveAsr = false;
             if (text == null || text.trim().isEmpty()) {
+                if (wasLive && input != null) input.setText(livePrefix);
                 sendState();
                 tip("没听清，再说一次？", 1600);
                 return;
             }
-            String old = input.getText().toString();
+            // 流式时输入框里已经写着半句了，这里的前缀要用开录前那份，不能拿半句去拼整句
+            String old = wasLive ? livePrefix : input.getText().toString();
             String merged = (old.trim().isEmpty() ? "" : old + " ") + text.trim();
             input.setHint("写点什么…");
             input.setText(merged);
@@ -1091,8 +1128,20 @@ public class ChatActivity extends Activity {
         }
 
         @Override
+        public void onPartial(String text) {
+            if (!liveAsr || input == null) return;
+            String t = text == null ? "" : text.trim();
+            String merged;
+            if (livePrefix.isEmpty()) merged = t;
+            else merged = t.isEmpty() ? livePrefix : livePrefix + " " + t;
+            input.setText(merged);
+            input.setSelection(merged.length());
+        }
+
+        @Override
         public void onError(String msg) {
             asrBusy = false;
+            liveAsr = false;
             if (input != null && input.getText().toString().trim().isEmpty()) {
                 input.setHint("写点什么…");
             }
@@ -1187,9 +1236,9 @@ public class ChatActivity extends Activity {
         TextView h = Ui.text(this, "语音模型还没下载", 17.5f, Ui.TEXT, Typeface.BOLD);
         card.addView(h);
         TextView body = Ui.text(this,
-                "转写是在这台手机上跑的（paraformer-zh-small · int8），音频不出设备。"
-                        + "先把模型和词表两个文件（" + AsrDownload.human(AsrDownload.total())
-                        + "）下到本机，下完就能直接说话出字。",
+                "转写是在这台手机上跑的（流式中文模型 · int8），音频不出设备。"
+                        + "四件套一共 " + AsrDownload.human(AsrDownload.total())
+                        + "，下完就是「边说边出字」：话还没说完，字已经一行一行往上走了。",
                 13.5f, Ui.SUB, Typeface.NORMAL);
         body.setLineSpacing(Ui.dp(this, 5), 1f);
         body.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 14));

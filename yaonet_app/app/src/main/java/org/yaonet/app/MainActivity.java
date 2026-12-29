@@ -895,7 +895,7 @@ public class MainActivity extends Activity {
         meBody.addView(sectionLabel("下载中心"));
         LinearLayout gDl = groupBox();
         LinearLayout dlRow = meRow3(Ui.IC_CLOUD, "语音识别资源",
-                "paraformer-zh-small · 本机转写 · 约 " + AsrDownload.human(AsrDownload.total()), "", Ui.TEXT,
+                "流式中文模型 · 边说边出字 · 约 " + AsrDownload.human(AsrDownload.total()), "", Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -2411,7 +2411,7 @@ public class MainActivity extends Activity {
         card.addView(t);
 
         TextView note = Ui.text(this,
-                "paraformer 的模型与词表两个文件，共 " + AsrDownload.human(AsrDownload.total())
+                "流式模型的四个文件（encoder / decoder / joiner / 词表），共 " + AsrDownload.human(AsrDownload.total())
                         + "。下完存在本机，说话出字全在本机算，音频不出设备。",
                 12.5f, Ui.SUB, Ui.W400);
         note.setLineSpacing(Ui.dp(this, 3), 1.12f);

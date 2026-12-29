@@ -24,6 +24,10 @@ public final class AsrVoice {
     public interface Callback {
         void onTick(long ms, float peak);
 
+        /** 每 100ms 一块 PCM（-1..1 的 float）。流式识别直接吃这个，不用等录音结束。 */
+        default void onPcm(float[] pcm) {
+        }
+
         void onDone(File wav, long ms);
 
         void onFail(String msg);
@@ -99,6 +103,7 @@ public final class AsrVoice {
             public void run() {
                 short[] s = new short[chunk];
                 byte[] b = new byte[chunk * 2];
+                float[] pcm = new float[chunk];
                 FileOutputStream fos = null;
                 long samples = 0;
                 long lastTick = -1;
@@ -119,6 +124,11 @@ public final class AsrVoice {
                         if (lastTick < 0 || ms - lastTick >= 90) {
                             lastTick = ms;
                             cb.onTick(ms, peakOf(s, n));
+                        }
+                        // 同一块数据顺手交给流式识别：录音和转写并行，说完就已经有一整句了
+                        if (pcm != null) {
+                            for (int i = 0; i < n; i++) pcm[i] = s[i] / 32768f;
+                            cb.onPcm(pcm);
                         }
                     }
                 } catch (Exception e) {
