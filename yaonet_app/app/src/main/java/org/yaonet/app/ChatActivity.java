@@ -516,8 +516,9 @@ public class ChatActivity extends Activity {
         sendBox.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent e) {
-                // 录音中这颗键是禁用的：结束要用下面那颗方块，别让它顺手把半句发出去
-                if (!v.isEnabled()) return true;
+                // 已经靠「点一下」开着录音时，这颗键不再接收新的按下（结束走第二行方块）；
+                // 但长按序列本身必须继续收 MOVE / UP，否则松手停不下来。
+                if (recording && !recHold) return true;
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN: {
                         if (asrBusy) return true;
@@ -871,7 +872,11 @@ public class ChatActivity extends Activity {
         }
         setSideMode(recording);
         if (sendBox != null) {
-            sendBox.setEnabled(!recording);
+            /*
+             * 只淡出，绝不能 setEnabled(false)：那颗键正被手指按着的时候把它关掉，
+             * Android 会立刻取消这条触摸序列，后面的 MOVE / UP 就都收不到了 ——
+             * 长按开启后松手不停、拖到垃圾桶不取消，全是这么来的。
+             */
             sendBox.setAlpha(recording ? 0.45f : 1f);
         }
         sendState();
