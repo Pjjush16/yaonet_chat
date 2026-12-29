@@ -32,9 +32,9 @@ final class TinyAsr {
         void onErr(String msg);
     }
 
-    /** VAD 是跟模型分开下载的（所有语言包共用一份 1.9MB）。 */
+    /** VAD 是跟语言包分开下载的（所有语种共用一份 1.9MB），放在 tiny-shared 目录下。 */
     private static final String VAD_NAME = "silero_vad.onnx";
-    private static final long VAD_GZ_SIZE = 1936861L;
+    private static final String VAD_DIR = "tiny-shared";
     private static final long VAD_RAW_SIZE = 2204103L;
 
     private static Boolean libOk = null;
@@ -83,6 +83,7 @@ final class TinyAsr {
     // ---------------- 实例 ----------------
 
     private final Context app;
+    private final AsrModel mdl;
     private final Cb cb;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
@@ -101,24 +102,26 @@ final class TinyAsr {
     private final AtomicInteger pending = new AtomicInteger(0);
     private volatile boolean destroyed = false;
 
-    TinyAsr(Context c, Cb cb) {
+    TinyAsr(Context c, AsrModel m, Cb cb) {
         this.app = c.getApplicationContext();
+        this.mdl = m;
         this.cb = cb;
     }
 
     /** 参数字符串说清为什么用不了，null = 能用。 */
-    static String blocker(Context c) {
+    static String blocker(Context c, AsrModel m) {
         if (!available()) return "TinyASR 引擎没装进这个包（" + libErr + "）";
-        AsrModel m = AsrModel.byId("tiny");
         if (!AsrDownload.complete(c, m)) {
-            return "TinyASR 中文包还没下完（" + AsrDownload.okCount(c, m) + "/" + m.files.length + "）";
+            return "「" + m.name + "」还没下完（" + AsrDownload.okCount(c, m) + "/" + m.files.length + "）";
         }
         return null;
     }
 
-    /** VAD 跟语言包同目录，缺了就下 1.9MB 那份，解压成 silero_vad.onnx。 */
+    /** VAD 跟语言包分开放，所有语种共用；缺了就下 1.9MB 那份，解压成 silero_vad.onnx。 */
     private static File vad(Context c) {
-        return new File(AsrDownload.dir(c, AsrModel.byId("tiny")), VAD_NAME);
+        File d = new File(c.getFilesDir(), "asr/" + VAD_DIR);
+        if (!d.isDirectory()) d.mkdirs();
+        return new File(d, VAD_NAME);
     }
 
     private static boolean vadOk(Context c) {
@@ -128,51 +131,23 @@ final class TinyAsr {
 
     private static void ensureVad(Context c) throws Exception {
         if (vadOk(c)) return;
-        File dir = AsrDownload.dir(c, AsrModel.byId("tiny"));
-        File gz = new File(dir, VAD_NAME + ".gz");
-        File part = new File(dir, VAD_NAME + ".part");
-        String url = AsrDownload.BASE + "/asr/tiny/" + VAD_NAME + ".gz";
-        java.net.HttpURLConnection cn =
-                (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-        try {
-            cn.setConnectTimeout(20000);
-            cn.setReadTimeout(60000);
-            cn.setInstanceFollowRedirects(true);
-            cn.setRequestProperty("Accept-Encoding", "identity");
-            cn.setRequestProperty("User-Agent", "YAONETChat/Android ASR downloader");
-            int code = cn.getResponseCode();
-            if (code / 100 != 2) throw new IllegalStateException("VAD HTTP " + code);
-            java.io.InputStream in = cn.getInputStream();
-            java.io.FileOutputStream out = new java.io.FileOutputStream(part);
-            try {
-                byte[] buf = new byte[65536];
-                int r;
-                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
-            } finally {
-                try {
-                    out.close();
-                } catch (Exception ignored) {
-                }
-                try {
-                    in.close();
-                } catch (Exception ignored) {
-                }
-            }
-        } finally {
-            cn.disconnect();
-        }
-        if (part.length() != VAD_GZ_SIZE) {
-            part.delete();
-            throw new IllegalStateException("VAD 大小不对（" + part.length() + "）");
-        }
-        if (gz.isFile()) gz.delete();
-        if (!part.renameTo(gz)) throw new IllegalStateException("VAD 写盘失败");
-        File raw = new File(dir, VAD_NAME);
+        File raw = vad(c);
+        long got = AsrDownload.fetch(VAD_DIR, VAD_NAME + ".gz", raw,
+                new AsrDownload.Progress() {
+                    @Override
+                    public void onTick(long done, long total, int index, String name) {
+                    }
+
+                    @Override
+                    public void onFile(int index, String name, long size) {
+                    }
+                }, 0, 1, 0);
+        File gz = new File(raw.getAbsolutePath() + ".part");
         long n = AsrDownload.gunzip(gz, raw);
         gz.delete();
         if (n != VAD_RAW_SIZE) {
             raw.delete();
-            throw new IllegalStateException("VAD 解压大小不对（" + n + "）");
+            throw new IllegalStateException("VAD 解压大小不对（" + n + "，下到 " + got + "）");
         }
     }
 
@@ -188,7 +163,7 @@ final class TinyAsr {
 
     private boolean load() {
         if (h != 0) return true;
-        AsrModel m = AsrModel.byId("tiny");
+        AsrModel m = mdl;
         if (!available()) return false;
         if (!AsrDownload.complete(app, m)) return false;
         try {
@@ -209,8 +184,20 @@ final class TinyAsr {
             err("模型读不进来：" + lastErr(h));
             return false;
         }
-        String ls = langs(h);
-        langCode = ls == null || ls.isEmpty() ? "zh" : ls.split(",")[0].trim();
+        // 语言由模型本身决定：组合包（en-es-it-pt）里按用户选的那一个来
+        String want = AsrModel.langFor(app, m);
+        langCode = want;
+        String have = langs(h);
+        if (have != null && !have.isEmpty()) {
+            boolean ok = false;
+            for (String x : have.split(",")) {
+                if (x.trim().equalsIgnoreCase(want)) {
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) langCode = have.split(",")[0].trim();
+        }
         return true;
     }
 

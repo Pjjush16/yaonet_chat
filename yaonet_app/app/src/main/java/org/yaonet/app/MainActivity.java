@@ -906,10 +906,24 @@ public class MainActivity extends Activity {
         voiceRows = Ui.column(this);
         gDl.addView(voiceRows);
         for (int i = 0; i < AsrModel.ALL.length; i++) buildVoiceRow(AsrModel.ALL[i], i);
+        // 38 个 TinyASR 语种全在清单里，但一次铺 43 行会把「我」页撑得太长：
+        // 默认只留「已下载 + 使用中」的，剩下的收在这一行后面。
+        vMore = Ui.text(this, "", 12.5f, Ui.ACCENT, Ui.W600);
+        vMore.setGravity(Gravity.CENTER);
+        vMore.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        vMore.setBackground(Ui.pressable(0x00000000, 0xFFF5F3EF, 0, this));
+        vMore.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                voiceAll = !voiceAll;
+                paintVoice();
+            }
+        });
+        voiceRows.addView(vMore);
 
         // Whisper 那条要选语言：auto 对长句够用，短句容易判歪，指定了更准
         voiceLangRow = meRow3(Ui.IC_MORE, "识别语言", "只对「多语种（Whisper）」生效",
-                AsrModel.langName(this), Ui.TEXT, new View.OnClickListener() {
+                AsrModel.langNameFor(this, AsrModel.sel(this)), Ui.TEXT, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         openLangSheet();
@@ -2264,6 +2278,12 @@ public class MainActivity extends Activity {
     private LinearLayout voiceLangRow;
     private final java.util.HashMap<String, TextView> vBtn = new java.util.HashMap<>();
     private final java.util.HashMap<String, TextView> vSub = new java.util.HashMap<>();
+    /** 每行的外壳：折叠时把用不上的语种收起来，只留已下载和选中的。 */
+    private final java.util.HashMap<String, View> vRow = new java.util.HashMap<>();
+    private final java.util.HashMap<String, View> vLine = new java.util.HashMap<>();
+    /** 是否展开全部 38 种语种。 */
+    private boolean voiceAll = false;
+    private TextView vMore;
 
     private String dlErr() {
         return getSharedPreferences("yaonet_prefs", MODE_PRIVATE).getString(K_ASR_ERR, "");
@@ -2276,7 +2296,11 @@ public class MainActivity extends Activity {
 
     private void buildVoiceRow(final AsrModel m, int idx) {
         if (voiceRows == null) return;
-        if (idx > 0) voiceRows.addView(Ui.hLine(this));
+        View sep = null;
+        if (idx > 0) {
+            sep = Ui.hLine(this);
+            voiceRows.addView(sep);
+        }
 
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2312,6 +2336,8 @@ public class MainActivity extends Activity {
 
         vBtn.put(m.id, btn);
         vSub.put(m.id, sub);
+        vRow.put(m.id, row);
+        if (sep != null) vLine.put(m.id, sep);
         voiceRows.addView(row);
     }
 
@@ -2454,6 +2480,11 @@ public class MainActivity extends Activity {
             sub.setText(m.kind + " · " + state);
             sub.setTextColor(mine ? Ui.ACCENT : Ui.SUB);
 
+            // 折叠时：只有「用着的」「下好的」「正在下的」留在列表里
+            boolean show = voiceAll || mine || done || busy;
+            View rowV = vRow.get(m.id);
+            if (rowV != null) rowV.setVisibility(show ? View.VISIBLE : View.GONE);
+
             if (busy) {
                 btn.setText("下载中");
                 btn.setTextColor(Ui.SUB);
@@ -2477,6 +2508,31 @@ public class MainActivity extends Activity {
             }
         }
 
+        // 分隔线跟着「上一行是否可见」走，不然收起后会留一条悬空的线
+        boolean prevShown = false;
+        for (AsrModel m : AsrModel.ALL) {
+            View rowV = vRow.get(m.id);
+            View lineV = vLine.get(m.id);
+            if (rowV == null) continue;
+            boolean vis = rowV.getVisibility() == View.VISIBLE;
+            if (lineV != null) lineV.setVisibility(vis && prevShown ? View.VISIBLE : View.GONE);
+            if (vis) prevShown = true;
+        }
+
+        if (vMore != null) {
+            int hidden = 0;
+            for (AsrModel m : AsrModel.ALL) {
+                if (!voiceAll && !m.id.equals(sel) && !AsrDownload.complete(this, m)) hidden++;
+            }
+            if (voiceAll) {
+                vMore.setText("收起没在用的语种");
+            } else if (hidden > 0) {
+                vMore.setText("展开全部语种（TinyASR 38 种 · Whisper 99 语言）");
+            } else {
+                vMore.setText("收起 / 展开语种");
+            }
+        }
+
         AsrModel cur = AsrModel.sel(this);
         boolean done = AsrDownload.complete(this, cur);
         long have = AsrDownload.localBytes(this, cur);
@@ -2497,9 +2553,12 @@ public class MainActivity extends Activity {
             }
         }
         if (voiceLangRow != null) {
-            voiceLangRow.setVisibility("whisper".equals(sel) ? View.VISIBLE : View.GONE);
+            AsrModel curM = AsrModel.sel(this);
+            String[] ps = AsrModel.packLangs(curM);
+            boolean multi = "whisper".equals(sel) || (ps != null && ps.length > 1);
+            voiceLangRow.setVisibility(multi ? View.VISIBLE : View.GONE);
             TextView rv = rightOf(voiceLangRow);
-            if (rv != null) rv.setText(AsrModel.langName(this));
+            if (rv != null) rv.setText(AsrModel.langNameFor(this, curM));
         }
         if (dlErrVal != null) {
             String err = dlErr();
@@ -2518,19 +2577,33 @@ public class MainActivity extends Activity {
         card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
         card.setPadding(Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 8));
 
+        final AsrModel lm = AsrModel.sel(this);
         TextView t = Ui.text(this, "识别语言", 17f, Ui.TEXT, Ui.W800);
         card.addView(t);
-        TextView note = Ui.text(this, "「自动识别」对整句还行，短句容易判错；指定语言会更准。",
+        TextView note = Ui.text(this, lm.tiny
+                        ? "这个包里含几种语言，选哪个就按哪个认；换语言会重建引擎，下次按话筒生效。"
+                        : "「自动识别」对整句还行，短句容易判错；指定语言会更准。",
                 12f, Ui.SUB, Ui.W400);
         note.setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 10));
         card.addView(note);
 
         android.widget.ScrollView sc = new android.widget.ScrollView(this);
         LinearLayout list = Ui.column(this);
-        final String cur = AsrModel.lang(this);
-        for (int i = 0; i < AsrModel.LANG_CODES.length; i++) {
-            final String code = AsrModel.LANG_CODES[i];
-            final String nm = AsrModel.LANG_NAMES[i];
+        final String[] codes;
+        final String[] names;
+        String[] ps = AsrModel.packLangs(lm);
+        if (ps != null) {
+            codes = ps;
+            names = new String[ps.length];
+            for (int i = 0; i < ps.length; i++) names[i] = AsrModel.cn(ps[i]);
+        } else {
+            codes = AsrModel.LANG_CODES;
+            names = AsrModel.LANG_NAMES;
+        }
+        final String cur = AsrModel.langFor(this, lm);
+        for (int i = 0; i < codes.length; i++) {
+            final String code = codes[i];
+            final String nm = names[i];
             if (i > 0) list.addView(Ui.hLine(this));
             LinearLayout row = Ui.row(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2546,7 +2619,7 @@ public class MainActivity extends Activity {
             row.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    AsrModel.setLang(MainActivity.this, code);
+                    AsrModel.setLangFor(MainActivity.this, lm, code);
                     SherpaAsr.dropCache();
                     d.dismiss();
                     paintVoice();

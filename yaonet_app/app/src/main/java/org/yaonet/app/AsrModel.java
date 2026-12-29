@@ -106,24 +106,75 @@ public final class AsrModel {
             new long[]{12937772L, 89855401L, 816730L});
 
     /**
-     * Telegram 2026-12 开源的 TinyASR（Rust，int4 量化，GPL-3.0）。
+     * Telegram 2026-12 开源的 TinyASR（Rust，int4 量化，GPL-3.0），75 种语言分 38 个包。
      *
-     * 跟 sherpa 那几套的区别：它是真流式（边说边更新当前句）+ 说完再跑一遍全上下文，
-     * 自带标点、大写和断句，中文包压缩后 37MB、展开 50MB，比中英混合模型还小一点。
-     * 模型是自有 .tzf 格式（不是 ONNX），所以走我们自己的 JNI 桥 libyaotinyasr.so。
+     * 每个包是一个独立的模型条目：中文 37MB、日语 38MB、英西意葡 等组合包 30–40MB。
+     * 真流式（边说边更新当前句）+ 说完再跑全遍上下文，标点、断句自带。
+     * 模型是自有 .tzf 格式（不是 ONNX），走我们自己的 JNI 桥 libyaotinyasr.so。
+     * 磁盘上要的是展开后的文件（中文 49.8MB），下载的是 .gz（37MB），落地时解压。
      */
-    static final AsrModel TINY = new AsrModel("tiny",
-            "中文 · Telegram 引擎",
-            "TinyASR：边说边出字，标点和断句自带，比老中文模型更准",
-            "流式 · 中文 · TinyASR",
-            true, "cjkchar", true, true,
-            new String[]{"zh.tzf.gz"},
-            new long[]{37248428L},
-            new long[]{49852403L});
+    private static AsrModel tiny(String pack, String name, String desc, long gz, long raw) {
+        return new AsrModel("tiny-" + pack,
+                name + " · TinyASR",
+                desc + "，边说边出字，标点断句自带",
+                "流式 · TinyASR · " + desc,
+                true, "cjkchar", true, true,
+                new String[]{pack + ".tzf.gz"}, new long[]{gz}, new long[]{raw});
+    }
 
-    static final AsrModel[] ALL = {TINY, BIEN, ZH, EN, WHISPER};
+    static final AsrModel TINY_zh = tiny("zh", "中文", "普通话", 37248428L, 49852403L);
+    static final AsrModel TINY_ar = tiny("ar", "阿拉伯", "阿拉伯语", 31288180L, 47732701L);
+    static final AsrModel TINY_yue = tiny("yue", "粤语", "粤语", 39728127L, 44359429L);
+    static final AsrModel TINY_ta_te_kn_ml = tiny("ta-te-kn-ml", "达罗毗荼", "泰米尔/泰卢固/卡纳达/马拉雅拉姆", 38749394L, 43324246L);
+    static final AsrModel TINY_ja = tiny("ja", "日语", "日语", 38764152L, 43302166L);
+    static final AsrModel TINY_hi_mr_ur = tiny("hi-mr-ur", "印地马拉乌尔都", "印地/马拉地/乌尔都", 31845582L, 42916681L);
+    static final AsrModel TINY_gu_bn_pa_si_or_as = tiny("gu-bn-pa-si-or-as", "南亚群", "古吉拉特/孟加拉/旁遮普/僧伽罗/奥里亚/阿萨姆", 38290793L, 42788832L);
+    static final AsrModel TINY_nl_sv_no_da_is_af = tiny("nl-sv-no-da-is-af", "北欧日耳曼", "荷/瑞典/挪/丹/冰岛/南非荷兰", 38278216L, 42774575L);
+    static final AsrModel TINY_kk_ky = tiny("kk-ky", "哈吉", "哈萨克/吉尔吉斯", 37766858L, 42249763L);
+    static final AsrModel TINY_he = tiny("he", "希伯来", "希伯来语", 37799563L, 42249722L);
+    static final AsrModel TINY_tt_ba = tiny("tt-ba", "鞑靼巴什", "鞑靼/巴什基尔", 37754681L, 42248672L);
+    static final AsrModel TINY_ko = tiny("ko", "韩语", "韩语", 37771646L, 42241406L);
+    static final AsrModel TINY_hu_fi_et = tiny("hu-fi-et", "匈芬爱", "匈牙利/芬兰/爱沙尼亚", 37774766L, 42240304L);
+    static final AsrModel TINY_mn = tiny("mn", "蒙古", "蒙古语", 36715471L, 41184009L);
+    static final AsrModel TINY_ka_hy = tiny("ka-hy", "格鲁吉亚", "格鲁吉亚/亚美尼亚", 36813389L, 41183471L);
+    static final AsrModel TINY_th_lo = tiny("th-lo", "泰老", "泰语/老挝语", 36804870L, 41183271L);
+    static final AsrModel TINY_am = tiny("am", "阿姆哈拉", "阿姆哈拉语", 36730123L, 41182851L);
+    static final AsrModel TINY_be = tiny("be", "白俄", "白俄罗斯语", 36771925L, 41182431L);
+    static final AsrModel TINY_tg = tiny("tg", "塔吉克", "塔吉克语", 36742394L, 41182427L);
+    static final AsrModel TINY_vi = tiny("vi", "越南", "越南语", 36794068L, 41179177L);
+    static final AsrModel TINY_bg_sr_hr_bs_sl_mk = tiny("bg-sr-hr-bs-sl-mk", "南斯拉夫群", "保/塞/克/波黑/斯洛文/马其顿", 36792910L, 41178617L);
+    static final AsrModel TINY_tk = tiny("tk", "土库曼", "土库曼语", 36778359L, 41178490L);
+    static final AsrModel TINY_ku = tiny("ku", "库尔德", "库尔德语", 36787158L, 41178347L);
+    static final AsrModel TINY_lt_lv = tiny("lt-lv", "立拉", "立陶宛/拉脱维亚", 36807639L, 41175992L);
+    static final AsrModel TINY_ro_sq = tiny("ro-sq", "罗阿", "罗马尼亚/阿尔巴尼亚", 36809390L, 41175750L);
+    static final AsrModel TINY_my = tiny("my", "缅甸", "缅甸语", 35838550L, 40117529L);
+    static final AsrModel TINY_bn = tiny("bn", "孟加拉", "孟加拉语", 35834382L, 40115488L);
+    static final AsrModel TINY_fa = tiny("fa", "波斯", "波斯语", 35815690L, 40114515L);
+    static final AsrModel TINY_el = tiny("el", "希腊", "希腊语", 35845004L, 40113843L);
+    static final AsrModel TINY_pl_cs_sk = tiny("pl-cs-sk", "波捷斯", "波兰/捷克/斯洛伐克", 31813763L, 39697123L);
+    static final AsrModel TINY_uz = tiny("uz", "乌兹别克", "乌兹别克语", 34192838L, 39151265L);
+    static final AsrModel TINY_en_ru_uk = tiny("en-ru-uk", "英俄乌", "英语/俄语/乌克兰语", 33400935L, 38257705L);
+    static final AsrModel TINY_id_ms = tiny("id-ms", "印尼马来", "印尼/马来语", 31307736L, 37020915L);
+    static final AsrModel TINY_tr_az = tiny("tr-az", "土阿", "土耳其/阿塞拜疆", 31313496L, 37020527L);
+    static final AsrModel TINY_fr_de = tiny("fr-de", "法德", "法语/德语", 32274593L, 37013290L);
+    static final AsrModel TINY_en_es_it_pt = tiny("en-es-it-pt", "英西意葡", "英语/西语/意语/葡语", 32201841L, 36923569L);
+    static final AsrModel TINY_en_fa = tiny("en-fa", "英波斯", "英语/波斯语", 30111631L, 34619127L);
+    static final AsrModel TINY_en_km = tiny("en-km", "英高棉", "英语/高棉语", 30127841L, 34618350L);
 
-    static final String DEF = "bien";
+    /** 列表顺序：TinyASR 全语种在前（中文置顶），再是 sherpa 的三套流式 + Whisper 整段。 */
+    static final AsrModel[] ALL = {
+            TINY_zh, TINY_yue, TINY_ja, TINY_ko,
+            TINY_en_es_it_pt, TINY_en_ru_uk, TINY_en_fa, TINY_en_km,
+            TINY_fr_de, TINY_nl_sv_no_da_is_af, TINY_pl_cs_sk, TINY_hu_fi_et,
+            TINY_ro_sq, TINY_bg_sr_hr_bs_sl_mk, TINY_el, TINY_tr_az,
+            TINY_kk_ky, TINY_uz, TINY_tt_ba, TINY_tk, TINY_tg, TINY_mn,
+            TINY_ka_hy, TINY_he, TINY_ar, TINY_fa,
+            TINY_hi_mr_ur, TINY_bn, TINY_gu_bn_pa_si_or_as, TINY_ta_te_kn_ml,
+            TINY_my, TINY_th_lo, TINY_vi, TINY_id_ms, TINY_am, TINY_be, TINY_ku, TINY_lt_lv,
+            BIEN, ZH, EN, WHISPER,
+    };
+
+    static final String DEF = "tiny-zh";
     private static final String SP = "yaonet_asr";
     private static final String K = "model";
 
@@ -177,6 +228,78 @@ public final class AsrModel {
         String v = lang(c);
         for (int i = 0; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(v)) return LANG_NAMES[i];
         return "自动识别";
+    }
+
+    // ---------------- TinyASR 多语种包内的语言选择 ----------------
+
+    /** 组合包的语言代码（pack 名本身就是语言代码列表，如 en-es-it-pt）。 */
+    static String[] packLangs(AsrModel m) {
+        if (!m.tiny) return null;
+        return m.id.substring("tiny-".length()).split("-");
+    }
+
+    /** 这个模型现在该用哪种语言：组合包取用户选过的那个，没选过的取包里第一个。 */
+    static String langFor(Context c, AsrModel m) {
+        String[] ps = packLangs(m);
+        if (ps == null) return lang(c);
+        String v = null;
+        try {
+            v = c.getSharedPreferences(SP, Context.MODE_PRIVATE).getString("tl-" + m.id, null);
+        } catch (Throwable ignored) {
+        }
+        if (v != null) {
+            for (String p : ps) if (p.equals(v)) return v;
+        }
+        return ps.length == 0 ? "zh" : ps[0];
+    }
+
+    static void setLangFor(Context c, AsrModel m, String code) {
+        try {
+            SharedPreferences.Editor e = c.getSharedPreferences(SP, Context.MODE_PRIVATE).edit();
+            if (m.tiny) e.putString("tl-" + m.id, code);
+            else e.putString("lang", code);
+            e.commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static String langNameFor(Context c, AsrModel m) {
+        String code = langFor(c, m);
+        if (m.tiny) return cn(code);
+        for (int i = 0; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(code)) return LANG_NAMES[i];
+        return "自动识别";
+    }
+
+    /** 语言代码 → 中文名，覆盖 TinyASR 那 70 多种。没收录的就把代码大写顶上。 */
+    static String cn(String code) {
+        String v = CN.get(code);
+        return v == null ? code.toUpperCase(java.util.Locale.ROOT) : v;
+    }
+
+    private static final java.util.HashMap<String, String> CN = new java.util.HashMap<>();
+
+    static {
+        String[] pairs = {
+                "zh", "中文", "yue", "粤语", "ja", "日语", "ko", "韩语", "en", "英语",
+                "es", "西班牙语", "it", "意大利语", "pt", "葡萄牙语", "ru", "俄语",
+                "uk", "乌克兰语", "fa", "波斯语", "km", "高棉语", "fr", "法语", "de", "德语",
+                "nl", "荷兰语", "sv", "瑞典语", "no", "挪威语", "da", "丹麦语", "is", "冰岛语",
+                "af", "南非荷兰语", "pl", "波兰语", "cs", "捷克语", "sk", "斯洛伐克语",
+                "hu", "匈牙利语", "fi", "芬兰语", "et", "爱沙尼亚语", "ro", "罗马尼亚语",
+                "sq", "阿尔巴尼亚语", "bg", "保加利亚语", "sr", "塞尔维亚语", "hr", "克罗地亚语",
+                "bs", "波斯尼亚语", "sl", "斯洛文尼亚语", "mk", "马其顿语", "el", "希腊语",
+                "tr", "土耳其语", "az", "阿塞拜疆语", "kk", "哈萨克语", "ky", "吉尔吉斯语",
+                "uz", "乌兹别克语", "tt", "鞑靼语", "ba", "巴什基尔语", "tk", "土库曼语",
+                "tg", "塔吉克语", "mn", "蒙古语", "ka", "格鲁吉亚语", "hy", "亚美尼亚语",
+                "he", "希伯来语", "ar", "阿拉伯语", "hi", "印地语", "mr", "马拉地语",
+                "ur", "乌尔都语", "bn", "孟加拉语", "pa", "旁遮普语", "si", "僧伽罗语",
+                "or", "奥里亚语", "as", "阿萨姆语", "ta", "泰米尔语", "te", "泰卢固语",
+                "kn", "卡纳达语", "ml", "马拉雅拉姆语", "my", "缅甸语", "th", "泰语",
+                "lo", "老挝语", "vi", "越南语", "id", "印尼语", "ms", "马来语",
+                "am", "阿姆哈拉语", "be", "白俄罗斯语", "ku", "库尔德语",
+                "lt", "立陶宛语", "lv", "拉脱维亚语",
+        };
+        for (int i = 0; i + 1 < pairs.length; i += 2) CN.put(pairs[i], pairs[i + 1]);
     }
 
     static void select(Context c, String id) {

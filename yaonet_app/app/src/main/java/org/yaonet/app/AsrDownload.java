@@ -8,6 +8,8 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
+import org.json.JSONObject;
+
 /**
  * 语音模型的下载与校验。
  *
@@ -17,8 +19,17 @@ import java.net.URL;
  */
 public final class AsrDownload {
 
-    /** 下载站：静态资源走 Pages，别让下载烧 Worker 配额。 */
-    static final String BASE = "https://download.chat.yaonet.de5.net";
+    /**
+     * 语音模型全在 Cloudflare Pages 上（项目 yaonet-asr）。
+     *
+     * 为什么分片：CF Pages 单文件上限 25MiB，而 TinyASR 每个语言包 30–38MiB、
+     * Whisper 的 decoder 89.9MiB，整块传不上去。所以每个文件切成 20MiB 一片，
+     * 旁边放一份 <文件名>.json 说清总长、片数、sha256，客户端按片拉、拼回原文件再校验。
+     */
+    static final String BASE = "https://yaonet-asr.pages.dev";
+
+    /** App 自身的更新（latest.json / apk）还留在 GitHub Pages，跟模型分开。 */
+    static final String APP_BASE = "https://download.chat.yaonet.de5.net";
 
     public interface Progress {
         /** done/total 是本轮总字节；index 是当前第几个文件（0 起），name 是文件名。 */
@@ -205,24 +216,109 @@ public final class AsrDownload {
         String nm = m.files[i];
         File f = fileFor(c, m, i);
         File tmp = new File(f.getAbsolutePath() + ".part");
-        String url = BASE + "/asr/" + m.id + "/" + nm;
+        long got = fetch(m.id, nm, f, p, base, m.total(), i);
+        if (got != m.sizes[i]) {
+            tmp.delete();
+            throw new IllegalStateException("大小不对（下到 " + got + "，应为 " + m.sizes[i] + "）");
+        }
+        // TinyASR 的语言包是 .tzf.gz：下完先解压，校验展开后的字节数再落地
+        if (m.gz && nm.endsWith(".gz")) {
+            File unz = new File(f.getAbsolutePath() + ".unz");
+            long outLen = gunzip(tmp, unz);
+            tmp.delete();
+            if (outLen != m.landSize(i)) {
+                unz.delete();
+                throw new IllegalStateException("解压后大小不对（" + outLen + "，应为 " + m.landSize(i) + "）");
+            }
+            if (f.isFile() && !f.delete()) throw new IllegalStateException("旧文件删不掉");
+            if (!unz.renameTo(f)) throw new IllegalStateException("写盘失败");
+            return;
+        }
+        if (f.isFile() && !f.delete()) throw new IllegalStateException("旧文件删不掉");
+        if (!tmp.renameTo(f)) throw new IllegalStateException("写盘失败");
+    }
+
+    /**
+     * 把一个文件（可能是分片的）拉到 dest。
+     *
+     * 先要 <name>.json：有就按片拉，没有就退回单文件（老下载站上那些没切片的小文件）。
+     * 分片一次一片写进同一个 .part，拼完再统一校验总长 —— 中途断了就是一个 .part，
+     * 下次重来时会被 clearParts 清掉重下，不会把半截当完整文件用。
+     */
+    static long fetch(String dirId, String name, File dest, Progress p,
+                      long base, long total, int index) throws Exception {
+        File part = new File(dest.getAbsolutePath() + ".part");
+        JSONObject meta = manifest(dirId, name);
+        long wrote = 0;
+        long expected = -1;
+        int parts = 1;
+        if (meta != null) {
+            expected = meta.optLong("size", -1);
+            parts = Math.max(1, meta.optInt("parts", 1));
+        }
+        FileOutputStream out = new FileOutputStream(part, false);
+        try {
+            if (meta != null) {
+                for (int k = 0; k < parts; k++) {
+                    String url = BASE + "/asr/" + dirId + "/" + name + String.format(java.util.Locale.US, ".p%03d", k);
+                    wrote += copy(url, out, p, base, total, index, wrote);
+                }
+            } else {
+                wrote += copy(BASE + "/asr/" + dirId + "/" + name, out, p, base, total, index, 0);
+            }
+        } finally {
+            try {
+                out.close();
+            } catch (Exception ignored) {
+            }
+        }
+        if (expected > 0 && wrote != expected) {
+            part.delete();
+            throw new IllegalStateException("分片拼完大小不对（" + wrote + "，应为 " + expected + "）");
+        }
+        return wrote;
+    }
+
+    /** 读 <file>.json 清单；404 表示这个文件没切片，返回 null 让调用方走整文件。 */
+    static JSONObject manifest(String dirId, String name) {
+        HttpURLConnection cn = null;
+        try {
+            cn = (HttpURLConnection) new URL(BASE + "/asr/" + dirId + "/" + name + ".json").openConnection();
+            cn.setConnectTimeout(15000);
+            cn.setReadTimeout(20000);
+            cn.setInstanceFollowRedirects(true);
+            cn.setRequestProperty("User-Agent", "YAONETChat/Android ASR downloader");
+            if (cn.getResponseCode() != 200) return null;
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            InputStream in = cn.getInputStream();
+            byte[] b = new byte[4096];
+            int r;
+            while ((r = in.read(b)) > 0) bo.write(b, 0, r);
+            in.close();
+            return new JSONObject(bo.toString("UTF-8"));
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (cn != null) cn.disconnect();
+        }
+    }
+
+    /** 拉一个 URL 追加写进 out，边写边报进度，返回这段的字节数。 */
+    private static long copy(String url, FileOutputStream out, Progress p,
+                             long base, long total, int index, long already) throws Exception {
         HttpURLConnection cn = (HttpURLConnection) new URL(url).openConnection();
         try {
             cn.setConnectTimeout(20000);
-            cn.setReadTimeout(60000);
+            cn.setReadTimeout(90000);
             cn.setInstanceFollowRedirects(true);
             cn.setRequestProperty("Accept-Encoding", "identity");
             cn.setRequestProperty("User-Agent", "YAONETChat/Android ASR downloader");
             int code = cn.getResponseCode();
-            if (code / 100 != 2) {
-                throw new IllegalStateException("HTTP " + code);
-            }
+            if (code / 100 != 2) throw new IllegalStateException("HTTP " + code + "：" + url);
             InputStream in = cn.getInputStream();
-            FileOutputStream out = new FileOutputStream(tmp);
-            byte[] buf = new byte[65536];
+            byte[] buf = new byte[131072];
             long got = 0, last = 0;
             int r;
-            long totalSize = m.total();
             try {
                 while ((r = in.read(buf)) > 0) {
                     out.write(buf, 0, r);
@@ -230,38 +326,16 @@ public final class AsrDownload {
                     long now = System.currentTimeMillis();
                     if (now - last > 180) {
                         last = now;
-                        p.onTick(base + got, totalSize, i, nm);
+                        p.onTick(base + already + got, total, index, url.substring(url.lastIndexOf('/') + 1));
                     }
                 }
             } finally {
-                try {
-                    out.close();
-                } catch (Exception ignored) {
-                }
                 try {
                     in.close();
                 } catch (Exception ignored) {
                 }
             }
-            if (got != m.sizes[i]) {
-                tmp.delete();
-                throw new IllegalStateException("大小不对（下到 " + got + "，应为 " + m.sizes[i] + "）");
-            }
-            // TinyASR 的语言包是 .tzf.gz：下完先解压，校验展开后的字节数再落地
-            if (m.gz && nm.endsWith(".gz")) {
-                File unz = new File(f.getAbsolutePath() + ".unz");
-                long outLen = gunzip(tmp, unz);
-                tmp.delete();
-                if (outLen != m.landSize(i)) {
-                    unz.delete();
-                    throw new IllegalStateException("解压后大小不对（" + outLen + "，应为 " + m.landSize(i) + "）");
-                }
-                if (f.isFile() && !f.delete()) throw new IllegalStateException("旧文件删不掉");
-                if (!unz.renameTo(f)) throw new IllegalStateException("写盘失败");
-                return;
-            }
-            if (f.isFile() && !f.delete()) throw new IllegalStateException("旧文件删不掉");
-            if (!tmp.renameTo(f)) throw new IllegalStateException("写盘失败");
+            return got;
         } finally {
             cn.disconnect();
         }
