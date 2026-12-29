@@ -4,7 +4,7 @@
 
 线上：<https://chat.yaonet.de5.net>
 
-[![license](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
+[![license](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 ![android](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
 ![runtime](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1-F38020)
 
@@ -180,4 +180,8 @@ cd yaonet_app
 
 ## 许可
 
-GPL-2.0，见 [LICENSE](LICENSE)。
+GPL-3.0，见 [LICENSE](LICENSE)。
+
+2026-12 从 GPL-2.0 升到 GPL-3.0：安卓端的语音识别接入 Telegram 开源的
+[TinyASR](https://github.com/dkaraush/tinyasr)（库与模型均为 GPL-3.0），
+GPL-2.0-only 与它不兼容，整套项目随之上到 v3。

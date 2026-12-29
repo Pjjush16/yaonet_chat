@@ -43,6 +43,61 @@ jobs:
           printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/yaonet.jks"
           ls -l "$RUNNER_TEMP/yaonet.jks"
 
+      # TinyASR（Telegram 开源的本地语音识别，GPL-3.0）：Rust 静态库 + 我们自己的 JNI 桥。
+      # 两个 ABI 各编一次，产物直接拷进 jniLibs，跟 onnxruntime / sherpa 的 .so 并列进包。
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: 取 TinyASR 源码（只取 src/include，不拉 1.3GB 的 models）
+        run: |
+          set -e
+          rm -rf "$RUNNER_TEMP/tinyasr"
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/dkaraush/tinyasr "$RUNNER_TEMP/tinyasr"
+          cd "$RUNNER_TEMP/tinyasr"
+          git sparse-checkout set src include
+          ls src | head; ls include
+
+      - name: 编译 TinyASR 静态库缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tinyasr/target
+          key: tinyasr-target-v10
+
+      - name: 编译 TinyASR 并链接 JNI 桥
+        run: |
+          set -e
+          SRC="$RUNNER_TEMP/tinyasr"
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "NDK=$NDK"
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ls "$TC" | grep -E "aarch64-linux-android[0-9]+-clang$|armv7a-linux-androideabi[0-9]+-clang$" | head
+
+          cd "$SRC"
+          cargo build --release --features c-api --target aarch64-linux-android
+          cargo build --release --features c-api --target armv7-linux-androideabi
+
+          OUT="$GITHUB_WORKSPACE/yaonet_app/app/src/main/jniLibs"
+          mkdir -p "$OUT/arm64-v8a" "$OUT/armeabi-v7a"
+
+          "$TC/aarch64-linux-android24-clang" -shared -O2 -fPIC \
+            -o "$OUT/arm64-v8a/libyaotinyasr.so" \
+            "$GITHUB_WORKSPACE/yaonet_app/app/src/main/cpp/tinyasr_jni.c" \
+            -I "$SRC/include" \
+            -L "$SRC/target/aarch64-linux-android/release" -ltinyasr \
+            -Wl,-z,max-page-size=16384 -lm -ldl
+
+          "$TC/armv7a-linux-androideabi24-clang" -shared -O2 -fPIC \
+            -o "$OUT/armeabi-v7a/libyaotinyasr.so" \
+            "$GITHUB_WORKSPACE/yaonet_app/app/src/main/cpp/tinyasr_jni.c" \
+            -I "$SRC/include" \
+            -L "$SRC/target/armv7-linux-androideabi/release" -ltinyasr \
+            -Wl,-z,max-page-size=16384 -lm -ldl
+
+          ls -l "$OUT/arm64-v8a/libyaotinyasr.so" "$OUT/armeabi-v7a/libyaotinyasr.so"
+          "$TC/llvm-nm" -D --defined-only "$OUT/arm64-v8a/libyaotinyasr.so" | grep -c "Java_org_yaonet_app_TinyAsr" || true
+
       - name: 编译（release，正式签名）
         working-directory: yaonet_app
         env:

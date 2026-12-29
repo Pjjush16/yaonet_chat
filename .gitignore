@@ -17,3 +17,4 @@ yaonet_im/web/dl/
 # wrangler 本地缓存（含账号 id 与邮箱，不能入库）
 .wrangler/
 node_modules/
+yaonet_app/app/src/main/jniLibs/**/libyaotinyasr.so
