@@ -147,6 +147,23 @@ final class Updater {
         static volatile Thread worker;
     }
 
+    /**
+     * 上一轮下载状态作废。
+     *
+     * pct==100 表示「下好了、等人点安装」。可这个状态活在内存里，一旦用户在系统装包界面点了取消、
+     * 或者安装完成后进程没重建、缓存又被系统清掉，pct 会一直停在 100、apk 却已经不在，
+     * 于是检查更新那条 `if (pct >= 0) return` 永远提前返回——界面就再也不弹新版本横条了。
+     * 只清「文件确实没了」这一种，正在下载的 0..99 一律不动。
+     */
+    static void dropStaleChunk() {
+        if (Chunk.pct != 100) return;
+        java.io.File f = Chunk.apk;
+        if (f != null && f.exists()) return;
+        Chunk.pct = -1;
+        Chunk.err = "";
+        Chunk.apk = null;
+    }
+
     static boolean hasParts(Map<String, Object> m) {
         java.util.List<Object> ps = Json.arr(m == null ? null : m.get("parts"));
         return ps != null && ps.size() > 0;

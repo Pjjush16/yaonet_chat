@@ -3652,6 +3652,7 @@ public class MainActivity extends Activity {
      */
     private void restoreUpdate() {
         if (updateBar == null) return;
+        Updater.dropStaleChunk();   // 上一轮的下载状态可能已经作废，别让它挡住提示
         SharedPreferences sp = getSharedPreferences("yaonet_prefs", 0);
         String raw = sp.getString("upd_latest", "");
         if (raw == null || raw.isEmpty()) return;
@@ -3698,6 +3699,7 @@ public class MainActivity extends Activity {
      * 只留两道防止重复请求的闸：正在下载不查、上一次还没回来不叠发。
      */
     private void checkUpdate() {
+        Updater.dropStaleChunk();             // pct 卡在 100 但文件没了时先作废，否则永远查不到新版
         if (Updater.Chunk.pct >= 0) return;   // 正在下载/已下好，别把绿条重置成「发现新版本」
         if (updChecking) return;    // 上一次请求还在路上
         updChecking = true;

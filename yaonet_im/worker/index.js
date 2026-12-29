@@ -995,9 +995,45 @@ const DECODER_PATH = '/models/whisper-tiny/onnx/decoder_model_merged_int8.onnx';
 
 const PARA_MODEL_PATH = '/models/paraformer/model.int8.onnx';
 
+// App 自更新信息的备用通道：download 是 Cloudflare Pages 的独立子域，
+// 国内某些网络对 pages.dev 系域名会抽风，而 chat 这个域（就是 App 一直连着的那条）基本是通的。
+// 客户端 Updater 本来就是「主通道失败就换这条」，所以这里必须能应答，别再 404。
+const LATEST_UPSTREAM = 'https://yaonet-download.pages.dev/latest.json';
+
 // 语音模型（TinyASR 38 语种 / Whisper / sherpa，共 1.5GB）就放在静态资源 web/asr/ 里，
 // 单文件按 20MB 切片（Workers 单文件 25MiB 上限），由资源层直接返回，不进 Worker 逻辑、不吃调用配额。
 const PARA_MODEL_BYTES = 81828675;
+
+/**
+ * /dl/latest.json：把 Pages 上那份版本信息透传回来，当客户端的第二通道。
+ *
+ * 边缘缓存 60 秒：客户端每次回前台都会问一次，不缓存的话一个用户一天能烧掉几十次调用；
+ * 60 秒足够新版本在发布后立刻可见，又能把请求压到可忽略的量级。
+ */
+async function latestProxy() {
+  let r = null;
+  for (let i = 0; i < 3; i++) {
+    try {
+      r = await fetch(LATEST_UPSTREAM + (i === 0 ? '' : '?t=' + Date.now().toString(36)),
+        { cf: { cacheEverything: false, cacheTtl: 0 } });
+    } catch (e) {
+      r = null;
+    }
+    if (r && r.ok) break;
+    r = null;
+    if (i < 2) await new Promise((res) => setTimeout(res, 200));
+  }
+  if (!r) {
+    return new Response('{"error":"latest unavailable"}', {
+      status: 502,
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+  const out = new Headers(r.headers);
+  out.set('cache-control', 'public, max-age=60');
+  out.set('access-control-allow-origin', '*');
+  return new Response(r.body, { status: 200, headers: out });
+}
 
 async function serveStitched(env, origin, name, parts, total) {
   // 先只 HEAD 一遍确认分片都在，别一边流一边才发现缺片
@@ -1167,6 +1203,8 @@ export default {
 
     // Android App Links 校验文件：必须由 Worker 返回，
     // 静态资源层默认不发布 .well-known 这种点开头目录，会被 SPA 兜底成 index.html
+    if (path === '/dl/latest.json') return latestProxy();
+
     if (path === '/.well-known/assetlinks.json') return assetLinks();
 
     // 原生客户端的 OAuth 中转页：ONE 授权完把 code 送到这里，
