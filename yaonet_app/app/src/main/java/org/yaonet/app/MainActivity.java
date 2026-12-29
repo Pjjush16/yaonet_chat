@@ -895,7 +895,7 @@ public class MainActivity extends Activity {
         meBody.addView(sectionLabel("下载中心"));
         LinearLayout gDl = groupBox();
         LinearLayout dlRow = meRow3(Ui.IC_CLOUD, "语音识别资源",
-                "流式中文模型 · 边说边出字 · 约 " + AsrDownload.human(AsrDownload.total()), "", Ui.TEXT,
+                "流式中英混合模型 · 边说边出字 · 约 " + AsrDownload.human(AsrDownload.total()), "", Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {

@@ -11,7 +11,8 @@ import java.net.URL;
 /**
  * 语音模型下载与校验。
  *
- * 主路径是**流式模型**（streaming zipformer zh-14M int8，四个文件约 23.6MB）：
+ * 主路径是**流式模型**（streaming zipformer small bilingual zh-en int8，
+ * 四个文件约 48MB）：
  * 边走边出字，sherpa-onnx 的 OnlineRecognizer 吃它。文件放在下载站
  * （GitHub Pages），不占 Worker 的调用额度，也不受 25MiB 单文件上限约束。
  *
@@ -24,7 +25,8 @@ public final class AsrDownload {
     static final String BASE = "https://download.chat.yaonet.de5.net";
 
     /**
-     * 流式模型的四个文件（sherpa-onnx 官方 streaming zipformer zh-14M int8，Apache-2.0）。
+     * 流式模型的四个文件（sherpa-onnx 官方 streaming zipformer small
+     * bilingual zh-en 2023-02-16 mobile int8，Apache-2.0）。中文英文混着说都能认。
      * 文件名在站点上是固定的，官方那串 epoch 名字在打包时已经改成这几个。
      */
     static final String[] PATHS = {
@@ -35,7 +37,7 @@ public final class AsrDownload {
     };
 
     static final long[] SIZES = {
-            15366685L, 7509745L, 1795562L, 48697L,
+            33028115L, 13877276L, 3228485L, 56317L,
     };
 
     // ---------------- 兜底：老的整段模型 ----------------

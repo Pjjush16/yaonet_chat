@@ -255,7 +255,7 @@ public final class SherpaAsr {
                             .setNumThreads(Math.max(1, Math.min(2, cores - 1)))
                             .setProvider("cpu")
                             // 中文 zipformer 的声学单元是 CJK 字，别按 BPE 处理
-                            .setModelingUnit("cjkchar")
+                            .setModelingUnit("cjkchar+bpe")
                             .setDebug(false)
                             .build())
                     .setDecodingMethod("greedy_search")

@@ -95,7 +95,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/asr
-          key: asr-stream-v1
+          key: asr-stream-v2
 
       - name: 取语音模型（放进下载站）
         run: |
@@ -103,7 +103,7 @@ jobs:
           for f in encoder.int8.onnx decoder.onnx joiner.int8.onnx tokens.txt; do
             if [ ! -s "$RUNNER_TEMP/asr/$f" ]; then
               curl -fsSL -o "$RUNNER_TEMP/asr/$f" \
-                "https://github.com/${{ github.repository }}/releases/download/asr-stream-v1/$f"
+                "https://github.com/${{ github.repository }}/releases/download/asr-stream-v2/$f"
             fi
           done
           ls -l "$RUNNER_TEMP/asr"

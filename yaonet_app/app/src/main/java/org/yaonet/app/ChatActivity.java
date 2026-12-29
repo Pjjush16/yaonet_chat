@@ -727,13 +727,20 @@ public class ChatActivity extends Activity {
 
     /** 长按录音时手指是否落在左边垃圾桶上（外扩 14dp，手指比图标粗）。 */
     private boolean overTrash(MotionEvent e) {
-        if (recDel == null || !recording || recDel.getVisibility() != View.VISIBLE) return false;
+        /*
+         * 垃圾桶已经搬到第二行那颗 recTrash 上（录音时左槽是隐藏的）。
+         * 之前这里还在量 recDel 的矩形，而 recDel 一录音就 GONE，
+         * getWidth() 是 0、坐标也早过期 —— 于是拖到底下垃圾桶永远判不到。
+         */
+        View box = recTrash;
+        if (box == null || !recording) return false;
+        if (box.getVisibility() != View.VISIBLE) return false;
         int[] loc = new int[2];
-        recDel.getLocationOnScreen(loc);
-        int pad = Ui.dp(this, 14);
+        box.getLocationOnScreen(loc);
+        int pad = Ui.dp(this, 18);        // 手指不是像素点，留一指宽的容差
         float x = e.getRawX(), y = e.getRawY();
-        return x >= loc[0] - pad && x <= loc[0] + recDel.getWidth() + pad
-                && y >= loc[1] - pad && y <= loc[1] + recDel.getHeight() + pad;
+        return x >= loc[0] - pad && x <= loc[0] + box.getWidth() + pad
+                && y >= loc[1] - pad && y <= loc[1] + box.getHeight() + pad;
     }
 
     /** 拖到垃圾桶上方时把它点亮，给一个「松手就丢」的确认。 */
@@ -1300,7 +1307,7 @@ public class ChatActivity extends Activity {
         TextView h = Ui.text(this, "语音模型还没下载", 17.5f, Ui.TEXT, Typeface.BOLD);
         card.addView(h);
         TextView body = Ui.text(this,
-                "转写是在这台手机上跑的（流式中文模型 · int8），音频不出设备。"
+                "转写是在这台手机上跑的（流式中英混合模型 · int8），音频不出设备。"
                         + "四件套一共 " + AsrDownload.human(AsrDownload.total())
                         + "，下完就是「边说边出字」：话还没说完，字已经一行一行往上走了。",
                 13.5f, Ui.SUB, Typeface.NORMAL);
