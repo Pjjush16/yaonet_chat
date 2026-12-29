@@ -68,6 +68,8 @@ public final class SherpaAsr {
             new java.util.concurrent.atomic.AtomicInteger();
     private volatile String blockerMsg;
     private volatile boolean destroyed;
+    /** 选中 TinyASR 那套时，流式全部转给它，sherpa 这边一个引擎都不建。 */
+    private TinyAsr tiny;
 
     /** 活着的实例：切模型后要把它们已经读进内存的旧引擎放掉。 */
     private static final java.util.List<SherpaAsr> LIVE =
@@ -125,6 +127,10 @@ public final class SherpaAsr {
 
     /** 进聊天页就先把这个流式引擎读进内存，省得点话筒之后还要干等一两秒。 */
     public void warmLive() {
+        if (AsrModel.sel(act).tiny) {
+            tiny().preload();
+            return;
+        }
         io.execute(new Runnable() {
             @Override
             public void run() {
@@ -133,11 +139,47 @@ public final class SherpaAsr {
         });
     }
 
+    private TinyAsr tiny() {
+        if (tiny == null) {
+            tiny = new TinyAsr(act, new TinyAsr.Cb() {
+                @Override
+                public void onPartial(String text) {
+                    partial(text);
+                }
+
+                @Override
+                public void onText(String text) {
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!destroyed) listener.onText(text);
+                        }
+                    });
+                }
+
+                @Override
+                public void onErr(String msg) {
+                    error(msg);
+                }
+            });
+        }
+        return tiny;
+    }
+
     /**
      * 开一路流式识别：录音时把 100ms 的 PCM 喂进来，边喂边 decode，
      * 中间结果通过 onPartial 回传。引擎第一次建的时候要读 15MB 的 encoder，慢一点。
      */
     public void liveStart() {
+        if (AsrModel.sel(act).tiny) {
+            String why = TinyAsr.blocker(act);
+            if (why != null) {
+                error(why);
+                return;
+            }
+            tiny().start();
+            return;
+        }
         io.execute(new Runnable() {
             @Override
             public void run() {
@@ -169,6 +211,10 @@ public final class SherpaAsr {
      * 宁可少算几十毫秒，也别让文字越来越落后于嘴。
      */
     public void liveFeed(float[] pcm) {
+        if (AsrModel.sel(act).tiny) {
+            tiny().feed(pcm);
+            return;
+        }
         // 录音那边是复用同一个数组的，这里必须拷一份再排进队列，否则后台读到的是下一块
         final float[] buf = new float[pcm.length];
         System.arraycopy(pcm, 0, buf, 0, pcm.length);
@@ -201,6 +247,10 @@ public final class SherpaAsr {
 
     /** 取消这一轮：把流丢掉，不算尾巴、不出字。 */
     public void liveAbort() {
+        if (AsrModel.sel(act).tiny) {
+            tiny().abort();
+            return;
+        }
         io.execute(new Runnable() {
             @Override
             public void run() {
@@ -219,6 +269,10 @@ public final class SherpaAsr {
 
     /** 收尾：把尾巴算完，出最终这句，然后释放这条流。 */
     public void liveFinish() {
+        if (AsrModel.sel(act).tiny) {
+            tiny().finish();
+            return;
+        }
         io.execute(new Runnable() {
             @Override
             public void run() {
@@ -307,6 +361,12 @@ public final class SherpaAsr {
     }
 
     public void run(final File wav) {
+        if (AsrModel.sel(act).tiny) {
+            // TinyASR 只有流式一条路：它没下全/没起来的时候，不能再拿 ONNX 那套去读 .tzf
+            String why = TinyAsr.blocker(act);
+            error(why != null ? why : "TinyASR 是流式模型，这次没起来，重按一次话筒");
+            return;
+        }
         io.execute(new Runnable() {
             @Override
             public void run() {
@@ -528,6 +588,10 @@ public final class SherpaAsr {
     }
 
     public void destroy() {
+        try {
+            if (tiny != null) tiny.destroy();
+        } catch (Throwable ignored) {
+        }
         destroyed = true;
         io.execute(new Runnable() {
             @Override

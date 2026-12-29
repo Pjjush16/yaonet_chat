@@ -26,18 +26,49 @@ public final class AsrModel {
     /** sherpa-onnx 的 modeling unit。 */
     final String unit;
     final String[] files;
+    /** 下载站上每个文件的字节数（gz 包就是压缩后的）。 */
     final long[] sizes;
+    /** 下载的是 .gz，落地要解压成去掉 .gz 的名字。 */
+    final boolean gz;
+    /** 走 TinyAsr（Telegram 那个 Rust 引擎），不是 sherpa-onnx。 */
+    final boolean tiny;
+    /** 落地后每个文件应有的字节数；非 gz 模型与 sizes 相同。 */
+    final long[] raw;
 
     private AsrModel(String id, String name, String desc, String kind,
                      boolean streaming, String unit, String[] files, long[] sizes) {
+        this(id, name, desc, kind, streaming, unit, false, false, files, sizes, sizes);
+    }
+
+    private AsrModel(String id, String name, String desc, String kind,
+                     boolean streaming, String unit, boolean gz, boolean tiny,
+                     String[] files, long[] sizes, long[] raw) {
         this.id = id;
         this.name = name;
         this.desc = desc;
         this.kind = kind;
         this.streaming = streaming;
         this.unit = unit;
+        this.gz = gz;
+        this.tiny = tiny;
         this.files = files;
         this.sizes = sizes;
+        this.raw = raw;
+    }
+
+    /** 下载站上的文件名（gz 包带 .gz）。 */
+    String downName(int i) {
+        return files[i];
+    }
+
+    /** 落地文件名：gz 包去掉 .gz。 */
+    String landName(int i) {
+        return gz && files[i].endsWith(".gz") ? files[i].substring(0, files[i].length() - 3) : files[i];
+    }
+
+    /** 落地后该有多大。 */
+    long landSize(int i) {
+        return i < raw.length ? raw[i] : sizes[i];
     }
 
     long total() {
@@ -74,7 +105,23 @@ public final class AsrModel {
             new String[]{"encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"},
             new long[]{12937772L, 89855401L, 816730L});
 
-    static final AsrModel[] ALL = {BIEN, ZH, EN, WHISPER};
+    /**
+     * Telegram 2026-12 开源的 TinyASR（Rust，int4 量化，GPL-3.0）。
+     *
+     * 跟 sherpa 那几套的区别：它是真流式（边说边更新当前句）+ 说完再跑一遍全上下文，
+     * 自带标点、大写和断句，中文包压缩后 37MB、展开 50MB，比中英混合模型还小一点。
+     * 模型是自有 .tzf 格式（不是 ONNX），所以走我们自己的 JNI 桥 libyaotinyasr.so。
+     */
+    static final AsrModel TINY = new AsrModel("tiny",
+            "中文 · Telegram 引擎",
+            "TinyASR：边说边出字，标点和断句自带，比老中文模型更准",
+            "流式 · 中文 · TinyASR",
+            true, "cjkchar", true, true,
+            new String[]{"zh.tzf.gz"},
+            new long[]{37248428L},
+            new long[]{49852403L});
+
+    static final AsrModel[] ALL = {TINY, BIEN, ZH, EN, WHISPER};
 
     static final String DEF = "bien";
     private static final String SP = "yaonet_asr";

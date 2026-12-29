@@ -46,8 +46,9 @@ public final class AsrDownload {
         return dir(c, active(c));
     }
 
+    /** 落地文件：gz 包解压后的名字（zh.tzf.gz → zh.tzf）。 */
     static File fileFor(Context c, AsrModel m, int i) {
-        return new File(dir(c, m), m.files[i]);
+        return new File(dir(c, m), m.landName(i));
     }
 
     static File fileFor(Context c, int i) {
@@ -57,7 +58,7 @@ public final class AsrDownload {
 
     static boolean fileOk(Context c, AsrModel m, int i) {
         File f = fileFor(c, m, i);
-        return f.isFile() && f.length() == m.sizes[i];
+        return f.isFile() && f.length() == m.landSize(i);
     }
 
     static boolean fileOk(Context c, int i) {
@@ -88,6 +89,16 @@ public final class AsrDownload {
         return sum;
     }
 
+    /** 磁盘上实际占的字节（gz 包落地是展开后的，比下载的大）。 */
+    static long diskBytes(Context c, AsrModel m) {
+        long sum = 0;
+        for (int i = 0; i < m.files.length; i++) {
+            File f = fileFor(c, m, i);
+            if (f.isFile()) sum += f.length();
+        }
+        return sum;
+    }
+
     static long localBytes(Context c) {
         return localBytes(c, active(c));
     }
@@ -98,6 +109,8 @@ public final class AsrDownload {
             if (f.isFile()) f.delete();
             File part = new File(f.getAbsolutePath() + ".part");
             if (part.isFile()) part.delete();
+            File unz = new File(f.getAbsolutePath() + ".unz");
+            if (unz.isFile()) unz.delete();
         }
     }
 
@@ -109,8 +122,11 @@ public final class AsrDownload {
     static int clearParts(Context c, AsrModel m) {
         int n = 0;
         for (int i = 0; i < m.files.length; i++) {
-            File part = new File(fileFor(c, m, i).getAbsolutePath() + ".part");
+            String base = fileFor(c, m, i).getAbsolutePath();
+            File part = new File(base + ".part");
             if (part.isFile() && part.delete()) n++;
+            File unz = new File(base + ".unz");
+            if (unz.isFile() && unz.delete()) n++;
         }
         return n;
     }
@@ -231,11 +247,50 @@ public final class AsrDownload {
                 tmp.delete();
                 throw new IllegalStateException("大小不对（下到 " + got + "，应为 " + m.sizes[i] + "）");
             }
+            // TinyASR 的语言包是 .tzf.gz：下完先解压，校验展开后的字节数再落地
+            if (m.gz && nm.endsWith(".gz")) {
+                File unz = new File(f.getAbsolutePath() + ".unz");
+                long outLen = gunzip(tmp, unz);
+                tmp.delete();
+                if (outLen != m.landSize(i)) {
+                    unz.delete();
+                    throw new IllegalStateException("解压后大小不对（" + outLen + "，应为 " + m.landSize(i) + "）");
+                }
+                if (f.isFile() && !f.delete()) throw new IllegalStateException("旧文件删不掉");
+                if (!unz.renameTo(f)) throw new IllegalStateException("写盘失败");
+                return;
+            }
             if (f.isFile() && !f.delete()) throw new IllegalStateException("旧文件删不掉");
             if (!tmp.renameTo(f)) throw new IllegalStateException("写盘失败");
         } finally {
             cn.disconnect();
         }
+    }
+
+    /** 解压工具：返回解出来的字节数。 */
+    static long gunzip(File in, File out) throws Exception {
+        java.util.zip.GZIPInputStream gz = new java.util.zip.GZIPInputStream(
+                new java.io.FileInputStream(in), 65536);
+        FileOutputStream fo = new FileOutputStream(out);
+        long n = 0;
+        try {
+            byte[] buf = new byte[65536];
+            int r;
+            while ((r = gz.read(buf)) > 0) {
+                fo.write(buf, 0, r);
+                n += r;
+            }
+        } finally {
+            try {
+                fo.close();
+            } catch (Exception ignored) {
+            }
+            try {
+                gz.close();
+            } catch (Exception ignored) {
+            }
+        }
+        return n;
     }
 
     /** 给我页「语音识别」下面那段诊断用：逐文件列有没有、多大。 */
@@ -246,11 +301,11 @@ public final class AsrDownload {
         for (int i = 0; i < m.files.length; i++) {
             File f = fileFor(c, m, i);
             File part = new File(f.getAbsolutePath() + ".part");
-            b.append(i + 1).append(". ").append(m.files[i]).append(' ');
+            b.append(i + 1).append(". ").append(m.landName(i)).append(' ');
             if (fileOk(c, m, i)) {
-                b.append("✓ ").append(human(m.sizes[i]));
+                b.append("✓ ").append(human(m.landSize(i)));
             } else if (f.isFile()) {
-                b.append("✗ 大小 ").append(f.length()).append("，应为 ").append(m.sizes[i]);
+                b.append("✗ 大小 ").append(f.length()).append("，应为 ").append(m.landSize(i));
             } else {
                 b.append("✗ 缺");
                 if (part.isFile()) b.append("（有半截 ").append(human(part.length())).append("）");

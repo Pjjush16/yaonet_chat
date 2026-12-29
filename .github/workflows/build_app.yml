@@ -169,6 +169,13 @@ jobs:
                 "https://github.com/${{ github.repository }}/releases/download/asr-models-v1/$f"
             fi
           done
+          # TinyASR（Telegram 模型，release tinyasr-v1）：语言包 + 共用 VAD + 断句模型
+          for f in zh.tzf.gz silero_vad.onnx.gz tinypar.tpar.gz; do
+            if [ ! -s "$RUNNER_TEMP/asr/tinyasr-$f" ]; then
+              curl -fsSL -o "$RUNNER_TEMP/asr/tinyasr-$f" \
+                "https://github.com/${{ github.repository }}/releases/download/tinyasr-v1/$f"
+            fi
+          done
           ls -l "$RUNNER_TEMP/asr"
 
       - name: 组装下载站
@@ -181,11 +188,19 @@ jobs:
           # 语音模型按模型分目录：/asr/<id>/<file>，客户端按选中的模型只取那一份。
           # 一共四套（bien / zh / en / whisper），都放在 GitHub Pages 上，
           # 不走 Worker，也不受它 25MiB 的单文件上限约束。
-          for id in bien zh en whisper; do
+          for id in bien zh en whisper tiny; do
             mkdir -p "$SITE/asr/$id"
-            for f in "$RUNNER_TEMP"/asr/$id-*; do
+            for f in "$RUNNER_TEMP"/asr/$id-* "$RUNNER_TEMP"/asr/tinyasr-*; do
+              [ -e "$f" ] || continue
               base=$(basename "$f")
-              cp "$f" "$SITE/asr/$id/${base#${id}-}"
+              if [ "$id" = "tiny" ]; then
+                # tinyasr-zh.tzf.gz → /asr/tiny/zh.tzf.gz，VAD 也在这一层
+                [ "${base#tinyasr-}" = "$base" ] && continue
+                cp "$f" "$SITE/asr/$id/${base#tinyasr-}"
+              else
+                [ "${base#${id}-}" = "$base" ] && continue
+                cp "$f" "$SITE/asr/$id/${base#${id}-}"
+              fi
             done
           done
           ls -lR "$SITE/asr"
