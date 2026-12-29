@@ -207,6 +207,10 @@ jobs:
           cd "$SITE"
           VER=$(grep -m1 "versionName" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | sed "s/.*'\(.*\)'.*/\1/")
           CODE=$(grep -m1 "versionCode" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | grep -oE '[0-9]+' | head -1)
+          # CF Pages 单文件 25MiB：包哪天涨过这条线就切成 20MiB 的片，
+          # 客户端 Updater 认 parts 数组自己逐片下、拼完校验 sha256，不用改造。
+          # 没超限时这一步什么都不做，原包照旧直传。
+          python3 "$GITHUB_WORKSPACE/yaonet_im/tools/slice_bin.py" . 26213376 20971520
           BASE_URL="${{ env.DL_SITE }}/" python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_latest.py" \
             "$VER" "$CODE" "app-v${VER}" "${{ github.repository }}" ./ 
           python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_dl_index.py" "$VER" "$(date -u +%FT%TZ)" > index.html
@@ -251,6 +255,10 @@ jobs:
           cd "$SITE2"
           VER=$(grep -m1 "versionName" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | sed "s/.*'\(.*\)'.*/\1/")
           CODE=$(grep -m1 "versionCode" "$GITHUB_WORKSPACE/yaonet_app/app/build.gradle" | grep -oE '[0-9]+' | head -1)
+          # CF Pages 单文件 25MiB：包哪天涨过这条线就切成 20MiB 的片，
+          # 客户端 Updater 认 parts 数组自己逐片下、拼完校验 sha256，不用改造。
+          # 没超限时这一步什么都不做，原包照旧直传。
+          python3 "$GITHUB_WORKSPACE/yaonet_im/tools/slice_bin.py" . 26213376 20971520
           BASE_URL="${{ env.DL_SITE }}/" python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_latest.py" \
             "$VER" "$CODE" "app-v${VER}" "${{ github.repository }}" ./
           python3 "$GITHUB_WORKSPACE/yaonet_im/tools/make_dl_index.py" "$VER" "$(date -u +%FT%TZ)" > index.html

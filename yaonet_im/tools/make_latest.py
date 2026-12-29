@@ -32,11 +32,30 @@ def main():
 
     def one(name):
         f = prefix + name
+        meta = prefix + name + ".json"
+        # 被 slice_bin.py 切过的产物：原文件已经删了，清单里带着 parts 与 sha256。
+        # 客户端 Updater 认 parts 就逐片下、拼完校验 sha256；不认识 parts 的老版本直连 url。
+        if os.path.exists(meta):
+            with open(meta) as fp:
+                j = json.load(fp)
+            n = int(j["parts"])
+            sz = int(j["size"])
+            sl = int(j["slice"])
+            parts = []
+            for k in range(n):
+                parts.append({
+                    "url": base + name + (".p%03d" % k),
+                    "size": min(sl, sz - k * sl),
+                })
+            return {"url": base + name, "size": sz, "parts": parts, "sha256": j["sha256"]}
         return {"url": base + name, "size": os.path.getsize(f) if os.path.exists(f) else 0}
 
     # 顶层的 url/size 是给不认识 abis 的老客户端兜底用的。
     # 下载站不放通用包（CF Pages 单文件 25MiB），这时就指向 arm64 单包，别给个 404 地址。
-    primary = "universal" if os.path.exists(prefix + ABIS["universal"]) else "arm64-v8a"
+    def present(name):
+        return os.path.exists(prefix + name) or os.path.exists(prefix + name + ".json")
+
+    primary = "universal" if present(ABIS["universal"]) else "arm64-v8a"
 
     msg = (os.environ.get("COMMIT_MSG") or "").strip().splitlines()
     doc = {
@@ -50,7 +69,7 @@ def main():
         "url": one(ABIS[primary])["url"],
         "size": one(ABIS[primary])["size"],
         # 只列真实存在的包：下载站不放通用包时，别留一条 size 0 的地址让客户端下个空文件
-        "abis": {k: one(v) for k, v in ABIS.items() if os.path.exists(prefix + v)},
+        "abis": {k: one(v) for k, v in ABIS.items() if present(v)},
         "commit": {
             "short": (os.environ.get("SHA") or "")[:7],
             "message": msg[0][:120] if msg else "",
