@@ -121,6 +121,7 @@ public class ChatActivity extends Activity {
     private View recDot;
     private FrameLayout fieldBox;
     private LinearLayout recRow;
+    private FrameLayout recTrash, recStop;
     private boolean liveAsr;          // 这一轮录音走流式（边说边出字）
     private String livePrefix = "";   // 开录时输入框里已有的字，实时文本接在它后面
     private TextView asrTip;
@@ -515,6 +516,8 @@ public class ChatActivity extends Activity {
         sendBox.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent e) {
+                // 录音中这颗键是禁用的：结束要用下面那颗方块，别让它顺手把半句发出去
+                if (!v.isEnabled()) return true;
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN: {
                         if (asrBusy) return true;
@@ -589,13 +592,47 @@ public class ChatActivity extends Activity {
         barBottom.addView(sendBox, sendLp);
         root.addView(barBottom);
 
-        // 录音胶囊单独占一行，压在输入栏下面 —— 微信那套：下面一条「红点 0:05,9 取消」，
-        // 上面是输入框。放在输入栏里的话它会和输入框抢同一行的权重，位置也不对。
+        /*
+         * 录音时的第二行（手绘草图那张）：[垃圾桶] [频谱波形] [方块=结束]
+         *
+         * 上面第一行始终是「输入框 + 右边一个键」：没字时是话筒，有字时是发送箭头。
+         * 录音中途那个键按不下去 —— 结束要用下面这个方块，免得一紧张把半句话发出去。
+         */
         recRow = Ui.row(this);
         recRow.setBackgroundColor(Ui.CARD);
         recRow.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 10));
+
+        recTrash = new FrameLayout(this);
+        recTrash.setBackground(Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this));
+        recTrash.addView(Ui.icon(this, Ui.IC_TRASH, 18, 0xFFC0453C),
+                new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER));
+        recTrash.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (recording) stopRec(true);
+            }
+        });
+        LinearLayout.LayoutParams rtlp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
+        rtlp.rightMargin = Ui.dp(this, 8);
+        recRow.addView(recTrash, rtlp);
+
         recRow.addView(recBar, new LinearLayout.LayoutParams(
                 0, Ui.dp(this, 42), 1f));
+
+        recStop = new FrameLayout(this);
+        recStop.setBackground(Ui.pressable(0xFFC0453C, 0xFFA83A32, 15, this));
+        recStop.addView(Ui.icon(this, Ui.IC_STOP, 16, 0xFFFFFFFF),
+                new FrameLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16), Gravity.CENTER));
+        recStop.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (recording) stopRec(false);
+            }
+        });
+        LinearLayout.LayoutParams rslp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
+        rslp.leftMargin = Ui.dp(this, 8);
+        recRow.addView(recStop, rslp);
+
         recRow.setVisibility(View.GONE);
         root.addView(recRow);
 
@@ -648,9 +685,6 @@ public class ChatActivity extends Activity {
         if (asrBusy) {
             show = spinIcon;
             target = 1f;
-        } else if (recording) {
-            show = stopIcon;
-            target = 1f;
         } else if (hasDraft()) {
             show = arrowIcon;
             target = 1f;
@@ -679,7 +713,7 @@ public class ChatActivity extends Activity {
                 v.setVisibility(View.GONE);
             }
         }
-        sendBox.setBackground(recording || asrBusy ? sendRed : sendBg);
+        sendBox.setBackground(asrBusy ? sendRed : sendBg);
         if (spin != null) {
             if (asrBusy) {
                 if (!spin.isStarted()) spin.start();
@@ -703,14 +737,14 @@ public class ChatActivity extends Activity {
 
     /** 拖到垃圾桶上方时把它点亮，给一个「松手就丢」的确认。 */
     private void markTrash(boolean on) {
-        if (recDel == null || !recording) return;
+        if (recTrash == null || !recording) return;
         boolean wasOn = lastTrashOn;
         lastTrashOn = on;
-        recDel.setBackground(on
+        recTrash.setBackground(on
                 ? Ui.pressable(0xFFF7CFC9, 0xFFEFB3AC, 15, this)
                 : Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this));
-        recDel.animate().cancel();
-        recDel.animate().scaleX(on ? 1.1f : 1f).scaleY(on ? 1.1f : 1f)
+        recTrash.animate().cancel();
+        recTrash.animate().scaleX(on ? 1.1f : 1f).scaleY(on ? 1.1f : 1f)
                 .setDuration(120).start();
         if (on && !wasOn) buzz(HapticFeedbackConstants.VIRTUAL_KEY);
     }
@@ -775,7 +809,8 @@ public class ChatActivity extends Activity {
      */
     private void setSideMode(boolean rec) {
         if (recDel == null) return;
-        recDel.setVisibility(!rec && isGroup() ? View.GONE : View.VISIBLE);
+        // 录音时第二行自己有垃圾桶，第一行左边只留通话（群聊本来就没有通话）
+        recDel.setVisibility(rec || isGroup() ? View.GONE : View.VISIBLE);
         recDel.setBackground(rec
                 ? Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this)
                 : Ui.pressable(Ui.ACCENT_SOFT, 0xFFD5E6DB, 15, this));
@@ -815,6 +850,10 @@ public class ChatActivity extends Activity {
             recRow.setVisibility(recording ? View.VISIBLE : View.GONE);
         }
         setSideMode(recording);
+        if (sendBox != null) {
+            sendBox.setEnabled(!recording);
+            sendBox.setAlpha(recording ? 0.45f : 1f);
+        }
         sendState();
     }
 
