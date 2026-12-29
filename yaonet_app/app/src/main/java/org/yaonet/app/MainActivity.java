@@ -3040,10 +3040,12 @@ public class MainActivity extends Activity {
             final int idx = i;
             LinearLayout item = Ui.column(this);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            item.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
+            // 顶部原来留 6dp 给图标；现在这段空间让给加高的 icoBox（见下），底栏总高不变
+            item.setPadding(0, Ui.dp(this, 0), 0, Ui.dp(this, 4));
             item.setClipChildren(false);
             Ui.Icon ic = Ui.icon(this, icons[i], 22, 0xFF7D837F);   // 网页 .dock-btn 未选中色
-            ic.setLayoutParams(new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
+            ic.setLayoutParams(new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22),
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
             // 图标外面套一层，是为了放网页 .dock-badge 那个未读总数小徽章
             FrameLayout icoBox = new FrameLayout(this);
             // 网页 .dock-badge 是 position:absolute 悬在图标右上角外，靠 CSS 溢出可见。
@@ -3051,7 +3053,8 @@ public class MainActivity extends Activity {
             // 只剩一块直角碎片——所以这里每一层都要显式关掉裁剪。
             icoBox.setClipChildren(false);
             icoBox.setClipToPadding(false);
-            icoBox.addView(ic, new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
+            icoBox.addView(ic, new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22),
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
             if (i == 0) {
                 // 网页 .dock-badge 有 box-shadow:0 0 0 2px var(--panel)，让徽章和图标分开。
                 // 之前用「底下垫一块面板色圆角块」模拟，结果那块白圆把徽章下半压掉了，
@@ -3074,12 +3077,16 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 18), Gravity.TOP | Gravity.END);
                 // 网页 .dock-badge 是 left:13px / top:-7px（图标 22px 宽），换算成右边距
-                blp.topMargin = -Ui.dp(this, 7);
+                // 徽章不再用负 topMargin 悬到容器外：icoBox 自己长高 7dp 容下它。
+                // 负 margin 只要撞上任何一层 clipChildren=true（底栏外层容器就是），
+                // 上面那截连同数字一起被裁掉，这正是之前「红点只剩半个」的原因。
+                blp.topMargin = 0;
                 blp.rightMargin = -Ui.dp(this, 8);
                 icoBox.addView(dockBadge, blp);
             }
+            // 22(图标) + 7(徽章露在图标上方的高度)
             icoBox.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 22)));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 29)));
             item.addView(icoBox);
             TextView lb = Ui.text(this, labels[i], 11.5f, 0xFF7D837F, Ui.W600);
             lb.setPadding(0, Ui.dp(this, 3), 0, 0);
