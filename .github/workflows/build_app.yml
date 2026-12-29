@@ -63,7 +63,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/tinyasr/target
-          key: tinyasr-target-v10
+          key: tinyasr-target-v11
 
       - name: 编译 TinyASR 并链接 JNI 桥
         run: |
@@ -76,7 +76,9 @@ jobs:
 
           cd "$SRC"
           cargo build --release --features c-api --target aarch64-linux-android
-          cargo build --release --features c-api --target armv7-linux-androideabi
+          # armv7 的默认 target 不带 NEON，而 tinyasr 的内核是手写 NEON intrinsics，
+          # 不给这个 feature 直接编译不过（351 个 "instruction requires: NEON"）。
+          RUSTFLAGS="-C target-feature=+neon" cargo build --release --features c-api --target armv7-linux-androideabi
 
           OUT="$GITHUB_WORKSPACE/yaonet_app/app/src/main/jniLibs"
           mkdir -p "$OUT/arm64-v8a" "$OUT/armeabi-v7a"
