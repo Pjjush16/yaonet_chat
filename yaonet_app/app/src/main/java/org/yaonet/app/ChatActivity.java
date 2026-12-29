@@ -120,6 +120,7 @@ public class ChatActivity extends Activity {
     private RecWave recWave;
     private View recDot;
     private FrameLayout fieldBox;
+    private LinearLayout recRow;
     private TextView asrTip;
     private View micIcon, arrowIcon, stopIcon, spinIcon;
     private static final long REC_WATCHDOG_MS = 6000L;
@@ -471,8 +472,6 @@ public class ChatActivity extends Activity {
         recTime.setPadding(Ui.dp(this, 10), 0, 0, 0);
         recBar.addView(recTime);
         recBar.setVisibility(View.GONE);
-        barBottom.addView(recBar, new LinearLayout.LayoutParams(
-                0, Ui.dp(this, 42), 1f));
 
         // 发送键：网页一个按钮装四个图标（mic / arrow / stop / spin），靠透明度与缩放切换
         sendBox = new FrameLayout(this);
@@ -582,6 +581,16 @@ public class ChatActivity extends Activity {
         sendLp.leftMargin = Ui.dp(this, 8);
         barBottom.addView(sendBox, sendLp);
         root.addView(barBottom);
+
+        // 录音胶囊单独占一行，压在输入栏下面 —— 微信那套：下面一条「红点 0:05,9 取消」，
+        // 上面是输入框。放在输入栏里的话它会和输入框抢同一行的权重，位置也不对。
+        recRow = Ui.row(this);
+        recRow.setBackgroundColor(Ui.CARD);
+        recRow.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 10));
+        recRow.addView(recBar, new LinearLayout.LayoutParams(
+                0, Ui.dp(this, 42), 1f));
+        recRow.setVisibility(View.GONE);
+        root.addView(recRow);
 
         // 顶部浮提示（网页 .asr-tip：深色胶囊，贴顶 14px，2s 后淡出）
         asrTip = Ui.text(this, "", 12.5f, 0xFFFFFFFF, Typeface.NORMAL);
@@ -784,18 +793,32 @@ public class ChatActivity extends Activity {
      */
     private void applyComposer() {
         if (fieldBox != null) {
-            fieldBox.setVisibility(recording ? View.GONE : View.VISIBLE);
+            boolean wantVisible = !recording;
+            boolean wasVisible = fieldBox.getVisibility() == View.VISIBLE;
+            fieldBox.setVisibility(wantVisible ? View.VISIBLE : View.GONE);
+            // 录音结束 → 输入框从下面弹上来一行（微信的语音转文字就是这么收场的）
+            if (wantVisible && !wasVisible) popFieldUp();
             // 权重每次都钉一遍：横向 weight=1 丢了就会变成 0 宽（看不见的输入框）
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             fieldBox.setLayoutParams(lp);
         }
-        if (recBar != null) {
-            recBar.setVisibility(recording ? View.VISIBLE : View.GONE);
-            recBar.setLayoutParams(new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f));
+        if (recRow != null) {
+            recRow.setVisibility(recording ? View.VISIBLE : View.GONE);
         }
         setSideMode(recording);
         sendState();
+    }
+
+    /** 输入框从底栏位置轻推上来：位移 16dp + 淡入，220ms，和页面的其他过渡一个节奏。 */
+    private void popFieldUp() {
+        if (fieldBox == null) return;
+        fieldBox.animate().cancel();
+        fieldBox.setAlpha(0f);
+        fieldBox.setTranslationY(Ui.dp(this, 16));
+        fieldBox.animate().alpha(1f).translationY(0f).setDuration(220)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
     }
 
     /** 会话类型定下来之后再同步一次（进来时 kind 可能要靠接口才知道）。 */
@@ -959,6 +982,9 @@ public class ChatActivity extends Activity {
                         }
                         asrBusy = true;
                         sendState();
+                        if (input != null && input.getText().toString().trim().isEmpty()) {
+                            input.setHint("正在识别…");
+                        }
                         tip("正在识别…", 0);
                         if (asr == null) {
                             asr = new SherpaAsr(ChatActivity.this, asrListener);
@@ -1054,22 +1080,22 @@ public class ChatActivity extends Activity {
             }
             String old = input.getText().toString();
             String merged = (old.trim().isEmpty() ? "" : old + " ") + text.trim();
+            input.setHint("写点什么…");
             input.setText(merged);
             input.setSelection(merged.length());
             // setText 会触发 TextWatcher 里的 sendState，这里再显式调一次更稳
             sendState();
-            // 说完就发：语音的预期就是「松手 → 出字 → 发出去」，不用再点一次
-            Ui.ui.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    if (!asrBusy && hasDraft() && !recording) doSend();
-                }
-            }, 180);
+            // 出字之后停在输入框里，让人自己看一眼、改一改，再按发送键发出去。
+            // 以前这里 180ms 后自动 doSend()，识别错一个字就直接发出去了，改都没机会改。
+            tip("改好点发送", 1600);
         }
 
         @Override
         public void onError(String msg) {
             asrBusy = false;
+            if (input != null && input.getText().toString().trim().isEmpty()) {
+                input.setHint("写点什么…");
+            }
             sendState();
             final String m = msg == null ? "未知错误" : msg;
             boolean engine = m.contains("Unexpected token") || m.contains("SyntaxError")
