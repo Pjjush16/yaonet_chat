@@ -14,7 +14,7 @@ concurrency:
 
 # 下载站：和 App 一起更新，永不落后于最新版本
 env:
-  DL_SITE: https://dl.chat.yaonet.de5.net
+  DL_SITE: https://download.chat.yaonet.de5.net
 
 permissions:
   contents: write      # 发 Release 用，不需要额外 secret

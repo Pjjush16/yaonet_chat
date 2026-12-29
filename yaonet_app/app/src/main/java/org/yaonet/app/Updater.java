@@ -34,7 +34,7 @@ final class Updater {
      * 带查询串是为了绕过边缘缓存，否则刚发的版本要等缓存过期才看见。
      */
     static final String[] LATEST_URLS = {
-            "https://dl.chat.yaonet.de5.net/latest.json",
+            "https://download.chat.yaonet.de5.net/latest.json",
             ImApi.IM_BASE + "/api/latest",
             ImApi.IM_BASE + "/dl/latest.json",
     };
