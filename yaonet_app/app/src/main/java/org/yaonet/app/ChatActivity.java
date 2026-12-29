@@ -226,6 +226,10 @@ public class ChatActivity extends Activity {
         if (SherpaAsr.liveReady(this)) {
             if (asr == null) asr = new SherpaAsr(this, asrListener);
             asr.warmLive();
+        } else if (AsrDownload.complete(this)) {
+            // 选的是整段模型（Whisper）：也提前把引擎读起来，松手后一秒内就出字
+            if (asr == null) asr = new SherpaAsr(this, asrListener);
+            asr.warm();
         }
         // 会话里随时可能落下新 epoch 的密钥，顺手触发一次续备份（内部有 5 分钟节流）
         MainActivity.pokeBackup();

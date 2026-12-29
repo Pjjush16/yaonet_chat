@@ -907,6 +907,17 @@ public class MainActivity extends Activity {
         gDl.addView(voiceRows);
         for (int i = 0; i < AsrModel.ALL.length; i++) buildVoiceRow(AsrModel.ALL[i], i);
 
+        // Whisper 那条要选语言：auto 对长句够用，短句容易判歪，指定了更准
+        voiceLangRow = meRow3(Ui.IC_MORE, "识别语言", "只对「多语种（Whisper）」生效",
+                AsrModel.langName(this), Ui.TEXT, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openLangSheet();
+                    }
+                });
+        voiceLangRow.setBackground(Ui.pressable(0x00000000, 0xFFF5F3EF, 0, this));
+        gDl.addView(voiceLangRow);
+
         // 下载进度（只挂在正在下/没下完的那个模型下面）
         LinearLayout track = Ui.row(this);
         track.setPadding(Ui.dp(this, 14), Ui.dp(this, 2), Ui.dp(this, 14), Ui.dp(this, 8));
@@ -2250,6 +2261,7 @@ public class MainActivity extends Activity {
     /** 正在下载的是哪个模型（null = 没在下）。 */
     private String dlModelId = null;
     private LinearLayout voiceRows;
+    private LinearLayout voiceLangRow;
     private final java.util.HashMap<String, TextView> vBtn = new java.util.HashMap<>();
     private final java.util.HashMap<String, TextView> vSub = new java.util.HashMap<>();
 
@@ -2484,12 +2496,87 @@ public class MainActivity extends Activity {
                         + "，点「继续」接着下");
             }
         }
+        if (voiceLangRow != null) {
+            voiceLangRow.setVisibility("whisper".equals(sel) ? View.VISIBLE : View.GONE);
+            TextView rv = rightOf(voiceLangRow);
+            if (rv != null) rv.setText(AsrModel.langName(this));
+        }
         if (dlErrVal != null) {
             String err = dlErr();
             boolean show = !err.isEmpty() && !dlBusy;
             dlErrVal.setVisibility(show ? View.VISIBLE : View.GONE);
             dlErrVal.setText(show ? "上次没下完：" + err + "（点这里看是哪个文件）" : "");
         }
+    }
+
+    /** 选 Whisper 的识别语言：一列单选，点完立刻生效（引擎下次重建时用新语言）。 */
+    private void openLangSheet() {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 8));
+
+        TextView t = Ui.text(this, "识别语言", 17f, Ui.TEXT, Ui.W800);
+        card.addView(t);
+        TextView note = Ui.text(this, "「自动识别」对整句还行，短句容易判错；指定语言会更准。",
+                12f, Ui.SUB, Ui.W400);
+        note.setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 10));
+        card.addView(note);
+
+        android.widget.ScrollView sc = new android.widget.ScrollView(this);
+        LinearLayout list = Ui.column(this);
+        final String cur = AsrModel.lang(this);
+        for (int i = 0; i < AsrModel.LANG_CODES.length; i++) {
+            final String code = AsrModel.LANG_CODES[i];
+            final String nm = AsrModel.LANG_NAMES[i];
+            if (i > 0) list.addView(Ui.hLine(this));
+            LinearLayout row = Ui.row(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(Ui.dp(this, 4), Ui.dp(this, 13), Ui.dp(this, 4), Ui.dp(this, 13));
+            row.setBackground(Ui.pressable(0x00000000, 0xFFF5F3EF, 0, this));
+            row.addView(Ui.text(this, nm, 14.5f,
+                    code.equals(cur) ? Ui.ACCENT : Ui.TEXT,
+                    code.equals(cur) ? Ui.W700 : Ui.W500),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (code.equals(cur)) {
+                row.addView(Ui.text(this, "✓", 14f, Ui.ACCENT, Ui.W700));
+            }
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    AsrModel.setLang(MainActivity.this, code);
+                    SherpaAsr.dropCache();
+                    d.dismiss();
+                    paintVoice();
+                    toast("识别语言：已选「" + nm + "」");
+                }
+            });
+            list.addView(row);
+        }
+        sc.addView(list);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 360));
+        card.addView(sc, slp);
+
+        TextView close = Ui.text(this, "关闭", 14.5f, Ui.SUB, Ui.W600);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(close);
+
+        d.setContentView(card);
+        if (d.getWindow() != null) {
+            d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            d.getWindow().setLayout(Ui.dp(this, 320), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
     }
 
     /** 诊断弹层：逐文件列清有没有、多大，顺带给「清空重来」。 */

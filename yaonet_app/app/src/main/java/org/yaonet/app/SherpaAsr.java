@@ -372,8 +372,8 @@ public final class SherpaAsr {
                             .setWhisper(OfflineWhisperModelConfig.builder()
                                     .setEncoder(AsrDownload.fileFor(act, m, 0).getAbsolutePath())
                                     .setDecoder(AsrDownload.fileFor(act, m, 1).getAbsolutePath())
-                                    // auto：让模型自己判语种，中文/日语/法语都不用先选
-                                    .setLanguage("auto")
+                                    // 语言跟着设置走：auto 让模型自己判，指定了就更准
+                                    .setLanguage(AsrModel.lang(act))
                                     .setTask("transcribe")
                                     .setTailPaddings(-1)
                                     .build())

@@ -98,6 +98,40 @@ public final class AsrModel {
         return byId(selId(c));
     }
 
+    // ---------------- Whisper 的识别语言 ----------------
+
+    /** Whisper 支持的常用语言；auto = 让模型自己判（短句容易判歪，长句还行）。 */
+    static final String[] LANG_CODES = {
+            "auto", "zh", "en", "ja", "ko", "yue", "fr", "de",
+            "es", "ru", "pt", "ar", "th", "vi", "it", "nl", "pl", "uk", "tr", "id",
+    };
+    static final String[] LANG_NAMES = {
+            "自动识别", "中文", "英文", "日语", "韩语", "粤语", "法语", "德语",
+            "西班牙语", "俄语", "葡萄牙语", "阿拉伯语", "泰语", "越南语",
+            "意大利语", "荷兰语", "波兰语", "乌克兰语", "土耳其语", "印尼语",
+    };
+
+    static String lang(Context c) {
+        try {
+            return c.getSharedPreferences(SP, Context.MODE_PRIVATE).getString("lang", "auto");
+        } catch (Throwable e) {
+            return "auto";
+        }
+    }
+
+    static void setLang(Context c, String code) {
+        try {
+            c.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putString("lang", code).commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static String langName(Context c) {
+        String v = lang(c);
+        for (int i = 0; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(v)) return LANG_NAMES[i];
+        return "自动识别";
+    }
+
     static void select(Context c, String id) {
         try {
             c.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putString(K, id).commit();
