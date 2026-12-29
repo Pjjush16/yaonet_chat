@@ -122,6 +122,8 @@ public class ChatActivity extends Activity {
     private FrameLayout fieldBox;
     private TextView asrTip;
     private View micIcon, arrowIcon, stopIcon, spinIcon;
+    private static final long REC_WATCHDOG_MS = 6000L;
+    private volatile long watchdogTick = 0L;
     private android.animation.ObjectAnimator spin;
     private final List<Float> peaks = new ArrayList<>();
     private boolean recording = false;
@@ -208,6 +210,8 @@ public class ChatActivity extends Activity {
         super.onResume();
         polling = true;
         VISIBLE_CONV = convId;
+        // 从权限弹窗、锁屏、别的页面回来：底栏按当前状态重算一次，不留半截
+        applyComposer();
         // 进来看了：这个会话那条通知必须撤掉，别留在通知栏里
         Notifier.clearConv(this, convId);
         // 常驻通知退回「当前没有新消息」（关了后台连接就没这条通知）
@@ -771,9 +775,32 @@ public class ChatActivity extends Activity {
         }
     }
 
+    /**
+     * 底栏的唯一状态源：输入框 / 录音条 / 左侧槽 / 发送键，每次都由这一个函数一起定。
+     *
+     * 以前是 enterRec 逐条改、leaveRecUi 再逐条改回来，中间任何一步没跑到（异常、
+     * 切后台、群成员信息刷新的重入），底栏就会停在「输入框没了、录音条也没出来」
+     * 的半截状态 —— 只剩一个红色发送键。现在无论从哪条路来，重算一遍都能自愈。
+     */
+    private void applyComposer() {
+        if (fieldBox != null) {
+            fieldBox.setVisibility(recording ? View.GONE : View.VISIBLE);
+            // 权重每次都钉一遍：横向 weight=1 丢了就会变成 0 宽（看不见的输入框）
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            fieldBox.setLayoutParams(lp);
+        }
+        if (recBar != null) {
+            recBar.setVisibility(recording ? View.VISIBLE : View.GONE);
+            recBar.setLayoutParams(new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f));
+        }
+        setSideMode(recording);
+        sendState();
+    }
+
     /** 会话类型定下来之后再同步一次（进来时 kind 可能要靠接口才知道）。 */
     private void syncSide() {
-        setSideMode(recording);
+        applyComposer();
     }
 
     /** 点电话图标：语音 / 视频 二选一。 */
@@ -887,16 +914,16 @@ public class ChatActivity extends Activity {
         peaks.clear();
         if (recWave != null) recWave.clear();
         if (recTime != null) recTime.setText("0:00,0");
-        if (fieldBox != null) fieldBox.setVisibility(View.GONE);
         if (input != null) {
             android.view.inputmethod.InputMethodManager imm =
                     (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
         }
-        setSideMode(true);
-        if (recBar != null) recBar.setVisibility(View.VISIBLE);
+        applyComposer();      // 输入框收起、录音条出来、按钮变红，一次到位
         startDot();
-        sendState();
+        watchdogTick = System.currentTimeMillis();
+        Ui.ui.removeCallbacks(watchdog);
+        Ui.ui.postDelayed(watchdog, REC_WATCHDOG_MS);
         // 录音的同时把引擎拉起来，两边并行，省掉录完再等模型的那几秒
         if (asr == null) {
             asr = new SherpaAsr(this, asrListener);
@@ -907,6 +934,7 @@ public class ChatActivity extends Activity {
                 Ui.ui.post(new Runnable() {
                     @Override
                     public void run() {
+                        watchdogTick = System.currentTimeMillis();
                         if (recTime != null) recTime.setText(fmtRec(ms));
                         peaks.add(peak);
                         while (peaks.size() > 800) peaks.remove(0);
@@ -974,17 +1002,34 @@ public class ChatActivity extends Activity {
         tip(cancel ? "已取消" : "正在识别…", cancel ? 1000 : 0);
     }
 
+    /**
+     * 录音看门狗：进录音态后如果麦克风一直没吐数据（被别的应用占着、系统把录音掐了、
+     * 工作线程卡在 read() 里），就自己退出来，别把底栏留在「录音中」那一格上。
+     */
+    private final Runnable watchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (!recording) return;
+            if (System.currentTimeMillis() - watchdogTick < REC_WATCHDOG_MS - 1200) {
+                Ui.ui.postDelayed(this, REC_WATCHDOG_MS - 1200);   // 还有数据进来，继续看着
+                return;
+            }
+            recording = false;
+            voice.abort();
+            leaveRecUi();
+            tip("麦克风没起来（可能被别的应用占着）", 2400);
+        }
+    };
+
     private void leaveRecUi() {
         recTap = false;
         recHold = false;
         recWillCancel = false;
         markTrash(false);
         stopDot();
-        if (fieldBox != null) fieldBox.setVisibility(View.VISIBLE);
-        setSideMode(false);
-        if (recBar != null) recBar.setVisibility(View.GONE);
+        Ui.ui.removeCallbacks(watchdog);
         if (recWave != null) recWave.clear();
-        sendState();
+        applyComposer();
     }
 
     private String fmtRec(long ms) {
