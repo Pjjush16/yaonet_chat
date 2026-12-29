@@ -26,7 +26,12 @@ public final class AsrDownload {
      * Whisper 的 decoder 89.9MiB，整块传不上去。所以每个文件切成 20MiB 一片，
      * 旁边放一份 <文件名>.json 说清总长、片数、sha256，客户端按片拉、拼回原文件再校验。
      */
-    static final String BASE = "https://yaonet-asr.pages.dev";
+    /**
+     * 模型存在 Cloudflare Pages 上（1.5GB，单文件切 20MB 片），
+     * 但客户端只认自己域：chat.yaonet.de5.net/asr/* 由 IM Worker 透传到 Pages。
+     * 这样换存储后端不用再发一版 App，也不把 pages.dev 暴露在抓包里。
+     */
+    static final String BASE = "https://chat.yaonet.de5.net";
 
     /** App 自身的更新（latest.json / apk）还留在 GitHub Pages，跟模型分开。 */
     static final String APP_BASE = "https://download.chat.yaonet.de5.net";
@@ -247,7 +252,25 @@ public final class AsrDownload {
      */
     static long fetch(String dirId, String name, File dest, Progress p,
                       long base, long total, int index) throws Exception {
+        // 手机网络一句话断三次是常态，一断就废掉整个 40MB 太亏：整文件重试三次。
+        // Cloudflare 边缘偶尔会把上一版部署的旧响应缓存几分钟，重试时带个参数换 key。
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return fetchOnce(dirId, name, dest, p, base, total, index, attempt);
+            } catch (Exception e) {
+                last = e;
+                new File(dest.getAbsolutePath() + ".part").delete();
+                if (attempt < 2) Thread.sleep(600L * (attempt + 1));
+            }
+        }
+        throw last != null ? last : new IllegalStateException("下载失败");
+    }
+
+    private static long fetchOnce(String dirId, String name, File dest, Progress p,
+                                  long base, long total, int index, int attempt) throws Exception {
         File part = new File(dest.getAbsolutePath() + ".part");
+        String q = attempt == 0 ? "" : "?t=" + attempt;
         JSONObject meta = manifest(dirId, name);
         long wrote = 0;
         long expected = -1;
@@ -260,11 +283,11 @@ public final class AsrDownload {
         try {
             if (meta != null) {
                 for (int k = 0; k < parts; k++) {
-                    String url = BASE + "/asr/" + dirId + "/" + name + String.format(java.util.Locale.US, ".p%03d", k);
+                    String url = BASE + "/asr/" + dirId + "/" + name + String.format(java.util.Locale.US, ".p%03d", k) + q;
                     wrote += copy(url, out, p, base, total, index, wrote);
                 }
             } else {
-                wrote += copy(BASE + "/asr/" + dirId + "/" + name, out, p, base, total, index, 0);
+                wrote += copy(BASE + "/asr/" + dirId + "/" + name + q, out, p, base, total, index, 0);
             }
         } finally {
             try {
@@ -281,9 +304,18 @@ public final class AsrDownload {
 
     /** 读 <file>.json 清单；404 表示这个文件没切片，返回 null 让调用方走整文件。 */
     static JSONObject manifest(String dirId, String name) {
+        for (int i = 0; i < 2; i++) {
+            JSONObject j = manifestOnce(dirId, name, i);
+            if (j != null) return j;
+        }
+        return null;
+    }
+
+    private static JSONObject manifestOnce(String dirId, String name, int attempt) {
         HttpURLConnection cn = null;
         try {
-            cn = (HttpURLConnection) new URL(BASE + "/asr/" + dirId + "/" + name + ".json").openConnection();
+            cn = (HttpURLConnection) new URL(BASE + "/asr/" + dirId + "/" + name + ".json"
+                    + (attempt == 0 ? "" : "?t=" + attempt)).openConnection();
             cn.setConnectTimeout(15000);
             cn.setReadTimeout(20000);
             cn.setInstanceFollowRedirects(true);

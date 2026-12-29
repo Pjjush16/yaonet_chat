@@ -994,7 +994,55 @@ export class Conversation {
 const DECODER_PATH = '/models/whisper-tiny/onnx/decoder_model_merged_int8.onnx';
 
 const PARA_MODEL_PATH = '/models/paraformer/model.int8.onnx';
+
+// 语音模型（TinyASR 38 语种 / Whisper / sherpa）存在 Cloudflare Pages 项目 yaonet-asr 上：
+// 一共 1.5GB，塞进 Worker 静态资源会让每次 deploy 都传 1.5GB。
+// 这里只做一层同域透传：chat.yaonet.de5.net/asr/* → yaonet-asr.pages.dev/asr/*，
+// 客户端只认 chat 这个域，Pages 那边是纯私有的存储后端（也支持 Range，断点续传能过）。
+const ASR_UPSTREAM = 'https://yaonet-asr.pages.dev';
 const PARA_MODEL_BYTES = 81828675;
+
+/**
+ * 把 /asr/* 透传到 Pages。
+ *
+ * 只搬必要的头（range / if-none-match），别把 cookie、referer 带上去：
+ * 上游是静态站，认这些没用。
+ * 响应体直接转流，不落内存 —— 单片 20MB，转发时基本不烧 CPU（I/O 等待不计费）。
+ *
+ * Pages 那边有个老毛病：刚部署完、或者某个文件第一次被访问时，CF 边缘会先回一个
+ * 404 / 522（几分钟后自己好）。客户端一看到 404 就当「这文件没切片」，会退错分支。
+ * 所以这里非 2xx 就带时间戳参数绕缓存重试两次，仍不行才认栽。
+ */
+async function asrProxy(request) {
+  const url = new URL(request.url);
+  const init = { method: request.method, headers: new Headers() };
+  for (const k of ['range', 'if-none-match', 'if-modified-since']) {
+    const v = request.headers.get(k);
+    if (v) init.headers.set(k, v);
+  }
+  init.headers.set('user-agent', 'YAONET-IM-Worker/1.0 asr-proxy');
+  // Cloudflare 默认把 query 从缓存 key 里剔掉，所以 ?t= 只能绕过「不同 key」，绕不过同一 key 里的旧内容：
+  // 上一版部署留下的 15 字节占位文件能被缓存好几天。这里在子请求上直接关缓存，每次都回 Pages 源站取。
+  init.cf = { cacheEverything: false, cacheTtl: 0 };
+  let r = null;
+  for (let i = 0; i < 3; i++) {
+    const q = i === 0 ? url.search : `?t=${Date.now().toString(36)}${i}`;
+    try {
+      r = await fetch(ASR_UPSTREAM + url.pathname + q, init);
+    } catch (e) {
+      r = null;
+    }
+    if (r && (r.ok || r.status === 304)) break;
+    r = null;
+    if (i < 2) await new Promise((res) => setTimeout(res, 250));
+  }
+  if (!r) return new Response('模型文件不存在', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  const out = new Headers(r.headers);
+  // 分片和清单都是按内容发布的，内容变了就换名字，所以可以长期缓存
+  out.set('cache-control', 'public, max-age=31536000, immutable');
+  out.set('access-control-allow-origin', '*');
+  return new Response(r.body, { status: r.status, headers: out });
+}
 
 async function serveStitched(env, origin, name, parts, total) {
   // 先只 HEAD 一遍确认分片都在，别一边流一边才发现缺片
@@ -1143,6 +1191,9 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // 语音模型：同域透传到 Pages，客户端不用知道 pages.dev 的存在
+    if (path.startsWith('/asr/')) return asrProxy(request);
 
     if (path === DECODER_PATH) {
       return serveStitched(env, url.origin, 'decoder_model_merged_int8.onnx', [

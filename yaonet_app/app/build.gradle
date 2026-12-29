@@ -11,7 +11,7 @@ android {
         applicationId 'org.yaonet.chat'
         minSdk 24
         targetSdk 33
-        versionCode 5012
+        versionCode 5013
         versionName '0.13.35-yaonet'
 
         // 只出这两种 ABI：真机就这两类，x86 模拟器自己的 so 我们不背。
