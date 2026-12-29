@@ -822,8 +822,8 @@ public class MainActivity extends Activity {
                 }));
         g2.addView(Ui.hLine(this));
         LinearLayout keepRow = meRow3(Ui.IC_KEY, "记住主密码",
-                "用系统密钥库把这台的解锁凭证加密存本地，换机后自动失效",
-                keepMaster() ? (keepReady() ? "已记住" : "未记住") : "已关闭", Ui.TEXT,
+                keepTierText(),
+                keepMaster() ? (keepReady() ? keepReadyText() : "未记住") : "已关闭", Ui.TEXT,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -851,10 +851,18 @@ public class MainActivity extends Activity {
                             }
                             prefs().edit().putBoolean("keep_master", true).apply();
                             SecretBox.put(MainActivity.this, s2);
-                            toast(keepReady()
-                                    ? "已记住，下次打开不用再输"
-                                    : "系统密钥库用不了（" + (SecretBox.lastError == null ? "原因未知" : SecretBox.lastError)
-                                      + "），只能每次手动输");
+                            KEEP_READY = SecretBox.has(MainActivity.this);
+                            if (keepReady()) {
+                                toast("sw".equals(SecretBox.tier(MainActivity.this))
+                                        ? "已记住（这台机器的系统密钥库用不了，改用软件加密）"
+                                        : "已记住，下次打开不用再输");
+                            } else {
+                                // 两档都失败：把真实异常摊开说，别让用户只看到「原因未知」
+                                Ui.sheet(MainActivity.this, "记不住主密码",
+                                        "系统密钥库和软件兜底都没成功，只能每次手动输。\n\n"
+                                                + "真实原因：" + (SecretBox.lastError == null ? "未知（没有抛出任何异常）" : SecretBox.lastError),
+                                        "知道了", null, null);
+                            }
                             loadMe();
                         }
                     }
@@ -1547,6 +1555,24 @@ public class MainActivity extends Activity {
     private boolean keepReady() {
         if (KEEP_READY == null) KEEP_READY = SecretBox.has(this);
         return KEEP_READY;
+    }
+
+    /** 设置页状态：已记住（硬件密钥库）/ 已记住（软件兜底）。 */
+    private String keepReadyText() {
+        return "sw".equals(SecretBox.tier(this)) ? "已记住 · 软件" : "已记住 · 硬件";
+    }
+
+    /** 设置页副标题：说明这份副本存在哪一档，坏过就写出真实原因。 */
+    private String keepTierText() {
+        if (!keepMaster()) return "关闭后每次打开 App 都要重新输主密码";
+        if (!keepReady()) {
+            return SecretBox.lastError == null
+                    ? "这台机器的系统密钥库用不了，点一下重试"
+                    : "上次失败：" + SecretBox.lastError;
+        }
+        return "sw".equals(SecretBox.tier(this))
+                ? "系统密钥库不可用，已退回软件加密（防不住能读应用数据的 root）"
+                : "用系统密钥库把这台的解锁凭证加密存本地，换机后自动失效";
     }
 
     private void rememberMaster(String secret) {
