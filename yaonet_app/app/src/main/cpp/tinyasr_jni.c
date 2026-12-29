@@ -11,6 +11,7 @@
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "tinyasr.h"
 
@@ -24,6 +25,17 @@ typedef struct {
 
 static yhandle_t *hd(jlong ptr) {
     return (yhandle_t *) (intptr_t) ptr;
+}
+
+/*
+ * 单调时钟。这个必须传：传 NULL 时 tinyasr 只做事后整段解码，
+ * push 永远只吐空 partial —— 实测（x86 上同一份代码）传 NULL 时
+ * 全句只在 finish 时才出现，等于把「边说边出字」废掉了。
+ */
+static double now_s(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double) ts.tv_sec + (double) ts.tv_nsec / 1e9;
 }
 
 static void jstr_copy(JNIEnv *env, char *dst, size_t cap, jstring s) {
@@ -115,7 +127,7 @@ Java_org_yaonet_app_TinyAsr_sessionStart0(JNIEnv *env, jclass cls, jlong ptr, js
         tinyasr_session_free(h->s);
         h->s = NULL;
     }
-    h->s = tinyasr_session_new(h->m, code[0] ? code : NULL, NULL, 0, 0, h->err, sizeof h->err);
+    h->s = tinyasr_session_new(h->m, code[0] ? code : NULL, now_s, 0, 0, h->err, sizeof h->err);
     return h->s != NULL ? JNI_TRUE : JNI_FALSE;
 }
 
