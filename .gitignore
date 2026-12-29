@@ -18,3 +18,6 @@ yaonet_im/web/dl/
 .wrangler/
 node_modules/
 yaonet_app/app/src/main/jniLibs/**/libyaotinyasr.so
+
+# 语音模型（1.5GB）不进仓库，由 tools/asr_build.py 从 Release/HF 重建后再部署
+yaonet_im/web/asr/

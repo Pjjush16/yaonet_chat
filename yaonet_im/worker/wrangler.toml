@@ -18,7 +18,7 @@ binding = "ASSETS"
 # 未命中就真 404，别兜底成 index.html 200：否则 /dl/xxx.APK 拼错会下到一个 HTML 当安装包
 not_found_handling = "none"
 # 接口和 WebSocket 必须先经过 Worker，其余静态资源由资源层直接返回（不吃 Worker 配额）
-run_worker_first = ["/api/*", "/ws/*", "/oauth/app", "/.well-known/assetlinks.json", "/models/whisper-tiny/onnx/decoder_model_merged_int8.onnx", "/models/paraformer/model.int8.onnx", "/asr/*"]
+run_worker_first = ["/api/*", "/ws/*", "/oauth/app", "/.well-known/assetlinks.json", "/models/whisper-tiny/onnx/decoder_model_merged_int8.onnx", "/models/paraformer/model.int8.onnx"]
 
 [[d1_databases]]
 binding = "DB"
