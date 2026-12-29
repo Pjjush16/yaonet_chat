@@ -4,7 +4,7 @@ import android.app.Activity;
 
 import com.k2fsa.sherpa.onnx.FeatureConfig;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
-import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig;
+import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
 import com.k2fsa.sherpa.onnx.OfflineStream;
@@ -69,18 +69,36 @@ public final class SherpaAsr {
     private volatile String blockerMsg;
     private volatile boolean destroyed;
 
+    /** 活着的实例：切模型后要把它们已经读进内存的旧引擎放掉。 */
+    private static final java.util.List<SherpaAsr> LIVE =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<SherpaAsr>());
+
     public SherpaAsr(Activity a, Listener l) {
         this.act = a;
         this.listener = l;
+        LIVE.add(this);
     }
 
-    static File modelFile(android.content.Context c) {
-        return AsrDownload.offFile(c, 0);
+    /**
+     * 换了模型之后调一下：所有还活着的实例都把旧 recognizer 释放掉，
+     * 下一次用的时候按新模型重建。不这么做的话，切到中文模型却还在用英文的引擎。
+     */
+    public static void dropCache() {
+        java.util.List<SherpaAsr> all;
+        synchronized (LIVE) {
+            all = new java.util.ArrayList<SherpaAsr>(LIVE);
+        }
+        for (SherpaAsr a : all) {
+            if (a == null) continue;
+            try {
+                a.resetEngines();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
-    static File tokensFile(android.content.Context c) {
-        return AsrDownload.offFile(c, 1);
-    }
+    /** 当前选中的模型；切模型后引擎要整个重建。 */
+    private volatile String loadedId;
 
     /** 返回 null 表示能用，否则是给用户看的原因。 */
     public String blocker() {
@@ -101,7 +119,8 @@ public final class SherpaAsr {
 
     /** 流式模型（四个文件）是否齐全。缺任何一个就退回整段识别。 */
     static boolean liveReady(android.content.Context c) {
-        return AsrDownload.complete(c);
+        AsrModel m = AsrModel.sel(c);
+        return m.streaming && AsrDownload.complete(c, m);
     }
 
     /** 进聊天页就先把这个流式引擎读进内存，省得点话筒之后还要干等一两秒。 */
@@ -233,9 +252,15 @@ public final class SherpaAsr {
 
     private synchronized boolean ensureLive() {
         if (destroyed) return false;
-        if (lrec != null) return true;
-        if (!AsrDownload.complete(act)) {
-            lBlocker = "流式模型还没下载完整（" + AsrDownload.okCount(act) + "/" + AsrDownload.PATHS.length + "）";
+        final AsrModel m = AsrModel.sel(act);
+        if (!m.streaming) {
+            lBlocker = "当前选的是整段模型（" + m.name + "），不走流式";
+            return false;
+        }
+        if (lrec != null && m.id.equals(loadedId)) return true;
+        releaseAll();
+        if (!AsrDownload.complete(act, m)) {
+            lBlocker = "模型还没下载完整（" + AsrDownload.okCount(act, m) + "/" + m.files.length + "）";
             return false;
         }
         try {
@@ -247,15 +272,15 @@ public final class SherpaAsr {
                             .build())
                     .setOnlineModelConfig(OnlineModelConfig.builder()
                             .setTransducer(OnlineTransducerModelConfig.builder()
-                                    .setEncoder(AsrDownload.fileFor(act, AsrDownload.PATHS[0]).getAbsolutePath())
-                                    .setDecoder(AsrDownload.fileFor(act, AsrDownload.PATHS[1]).getAbsolutePath())
-                                    .setJoiner(AsrDownload.fileFor(act, AsrDownload.PATHS[2]).getAbsolutePath())
+                                    .setEncoder(AsrDownload.fileFor(act, m, 0).getAbsolutePath())
+                                    .setDecoder(AsrDownload.fileFor(act, m, 1).getAbsolutePath())
+                                    .setJoiner(AsrDownload.fileFor(act, m, 2).getAbsolutePath())
                                     .build())
-                            .setTokens(AsrDownload.fileFor(act, AsrDownload.PATHS[3]).getAbsolutePath())
+                            .setTokens(AsrDownload.fileFor(act, m, 3).getAbsolutePath())
                             .setNumThreads(Math.max(1, Math.min(2, cores - 1)))
                             .setProvider("cpu")
-                            // 中文 zipformer 的声学单元是 CJK 字，别按 BPE 处理
-                            .setModelingUnit("cjkchar+bpe")
+                            // 建模单元跟着模型走：中文=cjkchar，中英混合=cjkchar+bpe，英文=bpe
+                            .setModelingUnit(m.unit)
                             .setDebug(false)
                             .build())
                     .setDecodingMethod("greedy_search")
@@ -263,6 +288,7 @@ public final class SherpaAsr {
                     .setEnableEndpoint(false)
                     .build();
             lrec = new OnlineRecognizer(cfg);
+            loadedId = m.id;
             lBlocker = null;
             return true;
         } catch (Throwable e) {
@@ -321,14 +347,18 @@ public final class SherpaAsr {
         });
     }
 
-    /** 同步保证识别器已创建；失败时把原因留在 blockerMsg。 */
+    /** 同步保证整段识别器已创建（Whisper）；失败时把原因留在 blockerMsg。 */
     private synchronized boolean ensure() {
         if (destroyed) return false;
-        if (rec != null) return true;
-        File m = modelFile(act);
-        File t = tokensFile(act);
-        if (!m.isFile() || m.length() != AsrDownload.OSIZES[0] || !t.isFile()) {
-            blockerMsg = "语音模型还没下载完整（" + asrFilesState() + "）";
+        final AsrModel m = AsrModel.sel(act);
+        if (m.streaming) {
+            blockerMsg = "当前选的是流式模型（" + m.name + "），应该走流式通道";
+            return false;
+        }
+        if (rec != null && m.id.equals(loadedId)) return true;
+        releaseAll();
+        if (!AsrDownload.complete(act, m)) {
+            blockerMsg = "模型还没下载完整（" + AsrDownload.okCount(act, m) + "/" + m.files.length + "）";
             return false;
         }
         try {
@@ -339,17 +369,24 @@ public final class SherpaAsr {
                             .setFeatureDim(80)
                             .build())
                     .setOfflineModelConfig(OfflineModelConfig.builder()
-                            .setParaformer(OfflineParaformerModelConfig.builder()
-                                    .setModel(m.getAbsolutePath())
+                            .setWhisper(OfflineWhisperModelConfig.builder()
+                                    .setEncoder(AsrDownload.fileFor(act, m, 0).getAbsolutePath())
+                                    .setDecoder(AsrDownload.fileFor(act, m, 1).getAbsolutePath())
+                                    // auto：让模型自己判语种，中文/日语/法语都不用先选
+                                    .setLanguage("auto")
+                                    .setTask("transcribe")
+                                    .setTailPaddings(-1)
                                     .build())
-                            .setTokens(t.getAbsolutePath())
+                            .setTokens(AsrDownload.fileFor(act, m, 2).getAbsolutePath())
                             .setNumThreads(Math.max(1, Math.min(4, cores - 1)))
                             .setProvider("cpu")
+                            .setModelType("whisper")
                             .setDebug(false)
                             .build())
                     .setDecodingMethod("greedy_search")
                     .build();
             rec = new OfflineRecognizer(cfg);
+            loadedId = m.id;
             blockerMsg = null;
             return true;
         } catch (Throwable e) {
@@ -358,10 +395,44 @@ public final class SherpaAsr {
         }
     }
 
-    private String asrFilesState() {
-        File m = modelFile(act);
-        return "模型 " + AsrDownload.human(m.isFile() ? m.length() : 0)
-                + " / " + AsrDownload.human(AsrDownload.OSIZES[0]);
+    /** 切模型 / 退出页面时把两个引擎都放掉，内存和文件句柄都还回去。 */
+    private synchronized void releaseAll() {
+        OnlineStream st = lstream;
+        lstream = null;
+        lLast = "";
+        if (st != null) {
+            try {
+                st.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        OnlineRecognizer lr = lrec;
+        lrec = null;
+        if (lr != null) {
+            try {
+                lr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        OfflineRecognizer r = rec;
+        rec = null;
+        if (r != null) {
+            try {
+                r.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        loadedId = null;
+    }
+
+    /** 外部（切换模型后）调一下，下一次用新模型重新建引擎。 */
+    public void resetEngines() {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                releaseAll();
+            }
+        });
     }
 
     private static String explain(Throwable e) {

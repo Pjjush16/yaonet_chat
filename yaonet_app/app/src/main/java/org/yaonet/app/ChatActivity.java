@@ -223,7 +223,7 @@ public class ChatActivity extends Activity {
         connectWs();
         scheduleFallback();
         // 流式语音引擎提前读进内存：第一次点话筒就不用再等那一两秒
-        if (AsrDownload.complete(this)) {
+        if (SherpaAsr.liveReady(this)) {
             if (asr == null) asr = new SherpaAsr(this, asrListener);
             asr.warmLive();
         }
@@ -1003,7 +1003,7 @@ public class ChatActivity extends Activity {
             AsrVoice.ask(this, 771);
             return false;
         }
-        if (!AsrDownload.complete(this) && !AsrDownload.offlineComplete(this)) {
+        if (!AsrDownload.complete(this)) {
             openModelSheet();
             return false;
         }
@@ -1304,18 +1304,21 @@ public class ChatActivity extends Activity {
         card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
         card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 12));
 
+        final AsrModel am = AsrModel.sel(this);
         TextView h = Ui.text(this, "语音模型还没下载", 17.5f, Ui.TEXT, Typeface.BOLD);
         card.addView(h);
         TextView body = Ui.text(this,
-                "转写是在这台手机上跑的（流式中英混合模型 · int8），音频不出设备。"
-                        + "四件套一共 " + AsrDownload.human(AsrDownload.total())
-                        + "，下完就是「边说边出字」：话还没说完，字已经一行一行往上走了。",
+                "转写是在这台手机上跑的（" + am.name + " · " + am.kind + "），音频不出设备。"
+                        + "一共 " + AsrDownload.human(am.total())
+                        + (am.streaming
+                        ? "，下完就是「边说边出字」：话还没说完，字已经一行一行往上走了。"
+                        : "，下完松手再出字，一句话一次给全。"),
                 13.5f, Ui.SUB, Typeface.NORMAL);
         body.setLineSpacing(Ui.dp(this, 5), 1f);
         body.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 14));
         card.addView(body);
 
-        TextView go = Ui.text(this, "下载模型（" + AsrDownload.human(AsrDownload.total()) + "）",
+        TextView go = Ui.text(this, "下载模型（" + AsrDownload.human(am.total()) + "）",
                 14.5f, 0xFFFFFFFF, Typeface.BOLD);
         go.setGravity(Gravity.CENTER);
         go.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
@@ -1353,7 +1356,7 @@ public class ChatActivity extends Activity {
             public void run() {
                 final int[] lastPct = {-1};
                 try {
-                    AsrDownload.download(ChatActivity.this, new AsrDownload.Progress() {
+                    AsrDownload.download(ChatActivity.this, AsrModel.sel(ChatActivity.this), new AsrDownload.Progress() {
                         @Override
                         public void onTick(long done, long total, int index, String name) {
                             final int pct = (int) (done * 100 / Math.max(1, total));
@@ -1363,7 +1366,7 @@ public class ChatActivity extends Activity {
                             Ui.ui.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    tip("下载语音模型 " + (idx + 1) + "/" + AsrDownload.PATHS.length
+                                    tip("下载语音模型 " + (idx + 1) + "/" + AsrModel.sel(ChatActivity.this).files.length
                                             + " · " + pct + "%", 0);
                                 }
                             });

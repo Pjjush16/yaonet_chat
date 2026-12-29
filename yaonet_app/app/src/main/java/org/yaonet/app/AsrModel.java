@@ -1,0 +1,107 @@
+package org.yaonet.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/**
+ * 可切换的本地语音模型清单。
+ *
+ * 全都来自 sherpa-onnx 官方 release（Apache-2.0），文件放在下载站
+ * （GitHub Pages /asr/<id>/），不占 Worker 额度。
+ *
+ * 为什么不是一个模型认所有语言：流式 zipformer 是「一个词表 + 一种建模单元」，
+ * 中文模型的词表里只有汉字和拼音音节，英文单词根本不在里面；多语种就只能
+ * 换成 Whisper 那种非流式的模型 —— 代价是必须说完一整句才有字。
+ */
+public final class AsrModel {
+
+    /** 模型 id，同时是下载站上的目录名 files/asr/<id>/。 */
+    final String id;
+    final String name;
+    final String desc;
+    /** 一行小字：类型 · 体积 · 语种。 */
+    final String kind;
+    /** 流式模型才用得上；Whisper 是整段识别。 */
+    final boolean streaming;
+    /** sherpa-onnx 的 modeling unit。 */
+    final String unit;
+    final String[] files;
+    final long[] sizes;
+
+    private AsrModel(String id, String name, String desc, String kind,
+                     boolean streaming, String unit, String[] files, long[] sizes) {
+        this.id = id;
+        this.name = name;
+        this.desc = desc;
+        this.kind = kind;
+        this.streaming = streaming;
+        this.unit = unit;
+        this.files = files;
+        this.sizes = sizes;
+    }
+
+    long total() {
+        long s = 0;
+        for (long x : sizes) s += x;
+        return s;
+    }
+
+    /** 中英混合：中文英文混着说都能认，默认就是它。 */
+    static final AsrModel BIEN = new AsrModel("bien",
+            "中英混合", "中文、英文混着说都能认，边说边出字", "流式 · 中文 + 英文",
+            true, "cjkchar+bpe",
+            new String[]{"encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt"},
+            new long[]{33028115L, 13877276L, 3228485L, 56317L});
+
+    /** 中文专用：比混合模型对中文更准，纯中文场景省一半体积。 */
+    static final AsrModel ZH = new AsrModel("zh",
+            "中文专用", "纯中文更准，体积小一半，只说中文选它", "流式 · 中文",
+            true, "cjkchar",
+            new String[]{"encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt"},
+            new long[]{15366685L, 7509745L, 1795562L, 48697L});
+
+    /** 英文专用。 */
+    static final AsrModel EN = new AsrModel("en",
+            "英文专用", "只说英文时更准，中文会出乱码", "流式 · 英文",
+            true, "bpe",
+            new String[]{"encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt"},
+            new long[]{32809961L, 2092272L, 259572L, 5048L});
+
+    /** Whisper tiny：99 种语言，但非流式 —— 松手才开始转，出字是一整段。 */
+    static final AsrModel WHISPER = new AsrModel("whisper",
+            "多语种（Whisper）", "日语、韩语、法语等 99 种语言；整段识别，松手才出字", "整段 · 多语种",
+            false, "",
+            new String[]{"encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"},
+            new long[]{12937772L, 89855401L, 816730L});
+
+    static final AsrModel[] ALL = {BIEN, ZH, EN, WHISPER};
+
+    static final String DEF = "bien";
+    private static final String SP = "yaonet_asr";
+    private static final String K = "model";
+
+    static AsrModel byId(String id) {
+        for (AsrModel m : ALL) if (m.id.equals(id)) return m;
+        return BIEN;
+    }
+
+    static String selId(Context c) {
+        try {
+            SharedPreferences sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
+            return sp.getString(K, DEF);
+        } catch (Throwable e) {
+            return DEF;
+        }
+    }
+
+    static AsrModel sel(Context c) {
+        return byId(selId(c));
+    }
+
+    static void select(Context c, String id) {
+        try {
+            c.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putString(K, id).commit();
+        } catch (Throwable ignored) {
+        }
+    }
+}
