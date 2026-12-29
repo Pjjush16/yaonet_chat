@@ -844,12 +844,14 @@ public class MainActivity extends Activity {
                                         }
                                     });
                         } else {
+                            if (!keepMaster()) prefs().edit().putBoolean("keep_master", true).apply();
                             String s2 = MASTER_SECRET;
                             if (s2 == null || s2.isEmpty()) {
-                                toast("先在「恢复与备份」里输一次主密码");
+                                // 没解锁就直接问密码：输一次就记住并顺手上传，不用绕去「恢复与备份」
+                                // （那条路是「恢复」，会用服务器的备份覆盖本机身份；这里只读不改本机）
+                                askKeepMaster();
                                 return;
                             }
-                            prefs().edit().putBoolean("keep_master", true).apply();
                             SecretBox.put(MainActivity.this, s2);
                             KEEP_READY = SecretBox.has(MainActivity.this);
                             if (keepReady()) {
@@ -1293,6 +1295,50 @@ public class MainActivity extends Activity {
         showSheet(card);
     }
 
+    /**
+     * 「记住主密码」时的输入窗口。
+     *
+     * 刻意不复用「用主密码恢复」：恢复会拿服务器的备份覆盖本机身份和密钥表，
+     * 而这里只做两件事 —— 把输入的密码加密存在本机（自动解锁用），
+     * 顺手用同一个密码把**当前本机**的密钥加密上传一份。本机身份一个字节都不动，
+     * 所以输错也不会把自己本地的 key 弄丢，最坏只是云端那份被新密码覆盖。
+     */
+    private void askKeepMaster() {
+        LinearLayout card = Ui.column(this);
+        card.addView(sheetTitle("输入主密码"));
+        card.addView(sheetNote("用来加密这台手机的自动解锁副本，并把当前密钥加密上传一份。"
+                + "本机的身份和会话密钥不会被改动 —— 这和「用主密码恢复」不是一回事。\n\n"
+                + "如果这个账号以前在别的设备设过主密码，务必输同一个；"
+                + "输了别的密码，云端那份会被新密码覆盖（其它设备本地的副本仍然可用旧密码解开）。"));
+
+        final EditText p1 = backupField("主密码（至少 12 位，不是登录密码）", true);
+        card.addView(p1);
+
+        final TextView err = Ui.text(this, "", 12, 0xFFB4453C, Typeface.NORMAL);
+        err.setPadding(0, Ui.dp(this, 8), 0, 0);
+        card.addView(err);
+
+        card.addView(primaryButton("记住并上传", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String a = p1.getText().toString().trim();
+                if (a.length() < 12) {
+                    err.setText("主密码至少 12 位，现在 " + a.length() + " 位");
+                    return;
+                }
+                curSheet.dismiss();
+                runBackupSave(a);   // 存本机 + 加密上传，成功后 loadMe() 会刷新「已记住」
+            }
+        }));
+        card.addView(ghostButton("取消", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                curSheet.dismiss();
+            }
+        }));
+        showSheet(card);
+    }
+
     private void askRestoreMaster() {
         LinearLayout card = Ui.column(this);
         card.addView(sheetTitle("用主密码恢复"));
@@ -1565,6 +1611,7 @@ public class MainActivity extends Activity {
     /** 设置页副标题：说明这份副本存在哪一档，坏过就写出真实原因。 */
     private String keepTierText() {
         if (!keepMaster()) return "关闭后每次打开 App 都要重新输主密码";
+        if (!SecretBox.has(this)) return "点一下输入一次主密码，之后就自动解锁并续备份";
         if (!keepReady()) {
             return SecretBox.lastError == null
                     ? "这台机器的系统密钥库用不了，点一下重试"
