@@ -3375,7 +3375,7 @@ public class MainActivity extends Activity {
     private boolean canNotify() {
         try {
             android.app.NotificationManager nm =
-                    (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    (android.app.NotificationManager) getSystemService(android.content.Context.NOTIFICATION_SERVICE);
             if (nm == null) return false;
             if (!nm.areNotificationsEnabled()) return false;
             if (android.os.Build.VERSION.SDK_INT >= 26) {
