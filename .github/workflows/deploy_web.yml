@@ -43,6 +43,14 @@ jobs:
             echo "::warning::未配置 CLOUDFLARE_API_TOKEN，跳过部署（语法自检已通过）"
             exit 0
           fi
+          # 语音模型 1.5GB 不进仓库，CI 里必然没有 web/asr。
+          # 而 wrangler 上传静态资源是整目录覆盖——在这里部署等于把线上模型删光，
+          # 客户端所有模型立刻 404。没有模型就只跑语法自检，不碰线上。
+          n=$(find web/asr -type f 2>/dev/null | wc -l)
+          if [ "$n" -lt 60 ]; then
+            echo "::warning::工作区没有语音模型（web/asr 只有 $n 个文件），跳过 Worker 部署；模型与 Worker 由本地 ./deploy.sh 发布"
+            exit 0
+          fi
           # 账号 ID 不用人填：令牌自己就能列出它属于哪个账号（跨多账号才会歧义）
           ACC=$(curl -s -H "Authorization: Bearer $CF_TOKEN" https://api.cloudflare.com/client/v4/accounts \
                 | python3 -c "import json,sys; a=json.load(sys.stdin).get('result') or []; print(a[0]['id'] if len(a)==1 else '')")
