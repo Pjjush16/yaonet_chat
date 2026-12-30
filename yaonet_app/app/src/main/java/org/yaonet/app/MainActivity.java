@@ -1053,18 +1053,6 @@ public class MainActivity extends Activity {
                     }
                 }));
         g4.addView(Ui.hLine(this));
-        // 装完默认不给通知权限的话，一切推送都是白干，所以直接把开关状态摆出来
-        final boolean okNotify = canNotify();
-        g4.addView(meRow3(Ui.IC_PHONE, "系统通知", null,
-                okNotify ? "已允许" : "已关闭 · 点我开",
-                okNotify ? Ui.TEXT : 0xFFC0392B,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openNotifySettings();
-                    }
-                }));
-        g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_KEY, "身份", null, "账号唯一 · 主密码派生", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把密钥", Ui.TEXT, null));
@@ -3303,9 +3291,6 @@ public class MainActivity extends Activity {
                         });
                         return;
                     }
-                    // 前台也得弹：微信在列表页、设置页收到消息都会响，
-                    // 以前这里只 reload 列表，用户盯着屏幕也等不来一声。
-                    notifyFromHub(text);
                     long now = System.currentTimeMillis();
                     if (now - lastReloadAt < 2000) return;
                     lastReloadAt = now;
@@ -3336,71 +3321,6 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         hubWs = null;
-    }
-
-    /**
-     * 界面自己在线时收到「有新消息」，也要弹通知。
-     * 唯一不弹的情况是用户正看着那个会话（微信也一样）。
-     */
-    private void notifyFromHub(String text) {
-        if (text == null || !text.contains("message")) return;
-        Map<String, Object> ev;
-        try {
-            ev = Json.obj(text);
-        } catch (Exception e) {
-            return;
-        }
-        if (ev == null || !"message".equals(Json.str(ev.get("type"), ""))) return;
-        final String cid = Json.str(ev.get("conversation_id"), "");
-        final String sender = Json.str(ev.get("sender_id"), "");
-        final long seq = Json.num(ev.get("seq"), 0);
-        if (cid.isEmpty() || seq <= 0) return;
-        if (session != null && sender.equals(session.userId)) return;      // 自己在别的设备发的
-        if (cid.equals(ChatActivity.VISIBLE_CONV)) return;                 // 正看着，不打扰
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                String[] p = {"新消息", "发来一条消息"};
-                try {
-                    ensureApi();
-                    p = PushPreview.resolve(api, session, cid, seq, sender);
-                } catch (Exception ignored) {
-                }
-                Notifier.message(MainActivity.this, cid, p[0], p[1]);
-            }
-        });
-    }
-
-    /** 系统是否真的允许我们发通知（Android 13 装完默认是关的）。 */
-    private boolean canNotify() {
-        try {
-            android.app.NotificationManager nm =
-                    (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return false;
-            if (!nm.areNotificationsEnabled()) return false;
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                android.app.NotificationChannel ch = nm.getNotificationChannel(Notifier.CH_MSG);
-                if (ch != null && ch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) return false;
-            }
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private void openNotifySettings() {
-        try {
-            Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
-            i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
-            startActivity(i);
-        } catch (Exception e) {
-            try {
-                Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                i.setData(android.net.Uri.parse("package:" + getPackageName()));
-                startActivity(i);
-            } catch (Exception ignored) {
-            }
-        }
     }
 
     private String deviceId() {
