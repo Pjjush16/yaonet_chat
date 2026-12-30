@@ -37,6 +37,14 @@ public class MsgService extends Service {
     private static final String PREFS = "yaonet_prefs";
     private static final String KEY_BG = "bg_conn";
 
+    // 后台这段时间到底发生过什么：什么时候连上、什么时候断、最后一次收到 hub 信号是什么时候、
+    // 那次通知有没有被系统挡下来。界面停了服务的时候读这几个值，比「猜」有用。
+    private static final String K_UP = "bg_up_at";
+    private static final String K_DOWN = "bg_down_at";
+    private static final String K_WHY = "bg_down_why";
+    private static final String K_SIG = "hub_sig_at";
+    private static final String K_SIG_NOTE = "hub_sig_note";
+
     /** 界面是否可见：可见就让界面自己连，服务让位。 */
     private static volatile boolean uiVisible = false;
     private static volatile MsgService instance;
@@ -62,6 +70,22 @@ public class MsgService extends Service {
     /** 界面是否在前台（这时连接由界面自己维持，服务不连）。 */
     static boolean isUiVisible() {
         return uiVisible;
+    }
+
+    static long lastSignalAt(Context c) {
+        return prefs(c).getLong(K_SIG, 0);
+    }
+
+    static String lastSignalNote(Context c) {
+        return prefs(c).getString(K_SIG_NOTE, "");
+    }
+
+    static long lastDownAt(Context c) {
+        return prefs(c).getLong(K_DOWN, 0);
+    }
+
+    static String lastDownWhy(Context c) {
+        return prefs(c).getString(K_WHY, "");
     }
 
     static void setEnabled(Context c, boolean on) {
@@ -315,6 +339,10 @@ public class MsgService extends Service {
                     upAt = System.currentTimeMillis();
                     fails = 0;
                     lastErr = "";
+                    prefs(MsgService.this).edit()
+                            .putLong(K_UP, upAt)
+                            .remove(K_WHY)
+                            .apply();
                     // 重新接上就可能漏了消息：立刻拉一次，别等用户点进来
                     catchUp();
                 }
@@ -329,6 +357,10 @@ public class MsgService extends Service {
                     ws = null;
                     upAt = 0;
                     lastErr = reason == null ? "" : reason;
+                    prefs(MsgService.this).edit()
+                            .putLong(K_DOWN, System.currentTimeMillis())
+                            .putString(K_WHY, lastErr)
+                            .apply();
                     if (stopped || uiVisible) return;
                     // 退避重连：5s → 10s → 20s → 40s → 60s 封顶。
                     // 以前固定 5 秒，弱网或服务端抖动时会一直高频重试，也更容易被系统限流。
@@ -440,8 +472,16 @@ public class MsgService extends Service {
         final String senderId = Json.str(ev.get("sender_id"), "");
         final long seq = Json.num(ev.get("seq"), 0);
         if (convId.isEmpty()) return;
-        if (senderId != null && senderId.equals(session.userId)) return;  // 自己在别的设备发的
-        if (convId.equals(ChatActivity.VISIBLE_CONV)) return;             // 用户正在看，不打扰
+        // 先记一笔「信号到了」，再谈要不要弹——这是判断「没收到」还是「收到了没弹」的唯一依据
+        prefs(this).edit().putLong(K_SIG, System.currentTimeMillis()).apply();
+        if (senderId != null && senderId.equals(session.userId)) {
+            prefs(this).edit().putString(K_SIG_NOTE, "自己设备发的，不弹").apply();
+            return;
+        }
+        if (convId.equals(ChatActivity.VISIBLE_CONV)) {             // 用户正在看，不打扰
+            prefs(this).edit().putString(K_SIG_NOTE, "正看着这个会话，不弹").apply();
+            return;
+        }
         long now = System.currentTimeMillis();
         if (now - lastNotifyAt < 1200) return;                            // 多路推送去重
         lastNotifyAt = now;
@@ -459,6 +499,9 @@ public class MsgService extends Service {
                 } catch (Exception ignored) {
                 }
                 Notifier.message(MsgService.this, convId, pz[0], pz[1]);
+                prefs(MsgService.this).edit()
+                        .putString(K_SIG_NOTE, notifyBlockedReason(MsgService.this))
+                        .apply();
                 // 刚解出来的这条消息可能带着本机第一次见到的新 epoch 密钥，
                 // 边界就在这里：不解锁不上传，解锁了就在后台补一份，别等下次打开 App
                 try {
@@ -474,5 +517,24 @@ public class MsgService extends Service {
 
     private void runIo(Runnable r) {
         Ui.io.execute(r);
+    }
+
+    /** 弹完通知回头看一眼系统到底放不放行——不放行的话，App 里啥都正常，就是没声音。 */
+    static String notifyBlockedReason(Context c) {
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager)
+                    c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return "没有通知服务";
+            if (!nm.areNotificationsEnabled()) return "系统通知被关闭，已弹但被拦";
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch = nm.getNotificationChannel(Notifier.CH_MSG);
+                if (ch != null && ch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) {
+                    return "「新消息」渠道被静音";
+                }
+            }
+            return "已弹";
+        } catch (Exception e) {
+            return "检查失败：" + e;
+        }
     }
 }

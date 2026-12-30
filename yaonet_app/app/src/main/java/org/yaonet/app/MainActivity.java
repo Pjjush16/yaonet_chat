@@ -1044,7 +1044,17 @@ public class MainActivity extends Activity {
             bgRight = (e == null || e.isEmpty()) ? "连接中…" : "已断开";
             bgColor = 0xFFC0392B;
         }
-        g4.addView(meRow3(Ui.IC_CHAT, "后台连接", null, bgRight, bgColor,
+        final long sigAt = MsgService.lastSignalAt(this);
+        final String sigNote = MsgService.lastSignalNote(this);
+        String bgSub;
+        if (sigAt <= 0) {
+            bgSub = "后台还没收到过推送";
+        } else {
+            bgSub = "最后推送 " + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
+                    .format(new java.util.Date(sigAt))
+                    + (sigNote == null || sigNote.isEmpty() ? "" : " · " + sigNote);
+        }
+        g4.addView(meRow3(Ui.IC_CHAT, "后台连接", bgSub, bgRight, bgColor,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
