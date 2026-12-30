@@ -1,8 +1,16 @@
-name: deploy_yaonet_web
+name: check_yaonet_web
 
-# 网页 + Worker 单独一条线：只有 yaonet_im 下的东西变了才部署。
-# 以前它挂在安卓打包那条上，改一行安卓代码也会重新部署 Worker，
-# 一次网页写错就会把线上一起弄坏。
+# 网页 + Worker 的改动只做静态检查，不部署。
+#
+# 为什么不部署：
+#   1. CI 里的令牌只有 Pages 权限（「编辑 Cloudflare Pages」模板），碰到 Workers 就是
+#      "No access to the specified service"，这条部署线本来就跑不通。
+#   2. 就算补上 Workers 权限也不该让它跑：Worker 的静态资源目录里有 1.5GB 语音模型
+#      （web/asr，不进仓库），wrangler 上传是整目录覆盖——CI 里没有模型，一部署就把
+#      线上模型全删，客户端所有模型立刻 404（2026-12-30 真出过）。
+# Worker 与模型统一本地发布：
+#   python3 yaonet_im/tools/asr_build.py && cd yaonet_im/worker && ./deploy.sh
+# CI 只负责下载站那一侧（app 包、latest.json，见 build_app.yml 最后一步）。
 on:
   push:
     branches: [yaonet]
@@ -19,9 +27,9 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -29,34 +37,9 @@ jobs:
         with:
           node-version: '22'
 
-      - name: 语法自检
+      - name: Worker 脚本语法
         working-directory: yaonet_im/worker
         run: node --check index.js
 
-      # 没配凭据就只检查不部署，别让 fork 到你仓库的人一推就红。
-      - name: 部署到 Cloudflare（Worker + 静态资源）
-        working-directory: yaonet_im/worker
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          if [ -z "$CF_TOKEN" ]; then
-            echo "::warning::未配置 CLOUDFLARE_API_TOKEN，跳过部署（语法自检已通过）"
-            exit 0
-          fi
-          # 语音模型 1.5GB 不进仓库，CI 里必然没有 web/asr。
-          # 而 wrangler 上传静态资源是整目录覆盖——在这里部署等于把线上模型删光，
-          # 客户端所有模型立刻 404。没有模型就只跑语法自检，不碰线上。
-          n=$(find ../web/asr -type f 2>/dev/null | wc -l)
-          if [ "$n" -lt 60 ]; then
-            echo "::warning::工作区没有语音模型（web/asr 只有 ${n:-0} 个文件），跳过 Worker 部署；模型与 Worker 由本地 ./deploy.sh 发布"
-            exit 0
-          fi
-          # 账号 ID 不用人填：令牌自己就能列出它属于哪个账号（跨多账号才会歧义）
-          ACC=$(curl -s -H "Authorization: Bearer $CF_TOKEN" https://api.cloudflare.com/client/v4/accounts \
-                | python3 -c "import json,sys; a=json.load(sys.stdin).get('result') or []; print(a[0]['id'] if len(a)==1 else '')")
-          if [ -z "$ACC" ]; then
-            echo "::error::这个令牌看不到唯一的账号（可能跨多账号），请显式提供 CLOUDFLARE_ACCOUNT_ID"
-            exit 1
-          fi
-          echo "账号：$ACC"
-          CLOUDFLARE_API_TOKEN="$CF_TOKEN" CLOUDFLARE_ACCOUNT_ID="$ACC" ./deploy.sh
+      - name: wrangler 配置与 assets 目录自洽
+        run: python3 yaonet_im/tools/check_assets.py
