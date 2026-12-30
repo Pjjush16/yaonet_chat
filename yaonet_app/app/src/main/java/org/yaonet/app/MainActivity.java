@@ -1046,20 +1046,16 @@ public class MainActivity extends Activity {
         }
         final long sigAt = MsgService.lastSignalAt(this);
         final String sigNote = MsgService.lastSignalNote(this);
-        String bgSub;
-        if (sigAt <= 0) {
-            bgSub = "后台还没收到过推送";
-        } else {
-            bgSub = "最后推送 " + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
-                    .format(new java.util.Date(sigAt))
-                    + (sigNote == null || sigNote.isEmpty() ? "" : " · " + sigNote);
-        }
+        final long beatAt = MsgService.lastBeat(this);
+        String bgSub = (MsgService.isRunning() ? "服务在跑" : "服务没在跑")
+                + " · 心跳 " + bgTime(beatAt)
+                + " · 推送 " + bgTime(sigAt);
         g4.addView(meRow3(Ui.IC_CHAT, "后台连接", bgSub, bgRight, bgColor,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         MsgService.start(MainActivity.this);
-                        toast("正在重连后台连接");
+                        showBgDiag();
                     }
                 }));
         g4.addView(Ui.hLine(this));
@@ -3331,6 +3327,35 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         hubWs = null;
+    }
+
+    /** 跨天也能看懂的短时间戳。 */
+    private String bgTime(long at) {
+        if (at <= 0) return "—";
+        return new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA)
+                .format(new java.util.Date(at));
+    }
+
+    /**
+     * 后台到底断在哪一步：服务活到几点、最后一次连上是什么时候、断开的原因是什么、最后一条推送有没有到。
+     * 这四件事分开看，才能分清「进程被掐」还是「连接断了」还是「通知被系统吞了」。
+     */
+    private void showBgDiag() {
+        long up = MsgService.lastUpAt(this);
+        long down = MsgService.lastDownAt(this);
+        String why = MsgService.lastDownWhy(this);
+        long sig = MsgService.lastSignalAt(this);
+        String note = MsgService.lastSignalNote(this);
+        StringBuilder b = new StringBuilder();
+        b.append("服务：").append(MsgService.isRunning() ? "正在运行" : "没有运行").append('\n');
+        b.append("心跳：").append(bgTime(MsgService.lastBeat(this))).append('\n');
+        b.append("上次连上：").append(bgTime(up)).append('\n');
+        b.append("上次断开：").append(down > 0 ? bgTime(down) : "—");
+        if (down > 0 && why != null && !why.isEmpty()) b.append(" · ").append(why);
+        b.append('\n');
+        b.append("最后推送：").append(sig > 0 ? bgTime(sig) : "从没收到");
+        if (sig > 0 && note != null && !note.isEmpty()) b.append(" · ").append(note);
+        Ui.sheet(this, "后台连接诊断", b.toString(), "知道了", null, null);
     }
 
     private String deviceId() {

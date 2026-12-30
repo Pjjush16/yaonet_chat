@@ -44,6 +44,7 @@ public class MsgService extends Service {
     private static final String K_WHY = "bg_down_why";
     private static final String K_SIG = "hub_sig_at";
     private static final String K_SIG_NOTE = "hub_sig_note";
+    private static final String K_BEAT = "bg_beat";
 
     /** 界面是否可见：可见就让界面自己连，服务让位。 */
     private static volatile boolean uiVisible = false;
@@ -74,6 +75,20 @@ public class MsgService extends Service {
 
     static long lastSignalAt(Context c) {
         return prefs(c).getLong(K_SIG, 0);
+    }
+
+    /** 服务还活着吗（进程里有没有这个实例）。 */
+    static boolean isRunning() {
+        return instance != null;
+    }
+
+    /** 服务最后一次心跳：只要服务活着就每 30 秒写一次，用来判断它是不是被系统提前掐了。 */
+    static long lastBeat(Context c) {
+        return prefs(c).getLong(K_BEAT, 0);
+    }
+
+    static long lastUpAt(Context c) {
+        return prefs(c).getLong(K_UP, 0);
     }
 
     static String lastSignalNote(Context c) {
@@ -146,7 +161,21 @@ public class MsgService extends Service {
         session = Session.load();
         unlockQuietly();
         watchNetwork();
+        startBeat();
         syncNow();
+    }
+
+    /** 每 30 秒留一个时间戳：回到界面时能看出服务在后台到底活到了几点。 */
+    private void startBeat() {
+        Ui.ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                prefs(MsgService.this).edit()
+                        .putLong(K_BEAT, System.currentTimeMillis())
+                        .apply();
+                Ui.ui.postDelayed(this, 30000);
+            }
+        }, 1000);
     }
 
     /**
