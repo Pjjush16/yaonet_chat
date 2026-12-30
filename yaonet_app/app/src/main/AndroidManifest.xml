@@ -22,6 +22,8 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!-- 开机之后自己把后台连接拉起来（不然重启完就是离线，得等用户点开 App） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Android 11+ 要查「谁支持 Custom Tabs」，得先把这条 action 声明可见，
          否则 queryIntentServices 永远返回空，只能退回普通标签页。 -->
@@ -101,6 +103,16 @@
         <receiver
             android:name="org.yaonet.app.UpdReceiver"
             android:exported="false" />
+
+        <!-- 开机自启：接住开机广播，把后台连接服务重新拉起来 -->
+        <receiver
+            android:name="org.yaonet.app.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
         <!-- 扫一扫：相机预览取帧，zxing 本地解码，只认自家的群邀请链接 -->
         <activity

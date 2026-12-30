@@ -22,6 +22,8 @@ import javax.net.ssl.SSLSocketFactory;
  */
 public final class Ws {
 
+    private static final int READ_TIMEOUT_MS = 75000;
+
     public interface Listener {
         void onOpen();
 
@@ -89,7 +91,10 @@ public final class Ws {
             ss.setSSLParameters(p);
             ss.startHandshake();
         }
-        s.setSoTimeout(0);
+        // 必须有读超时：手机锁屏、切网、NAT 老化之后，这条 TCP 会变成「半开」——
+        // 写还能成功（进内核缓冲），读永远等不到东西。没有超时，客户端就以为一直在线，
+        // 既不重连也收不到任何推送。75 秒 = 3 个心跳包（25 秒一个），正常连接必有 pong 回来。
+        s.setSoTimeout(READ_TIMEOUT_MS);
         socket = s;
         out = new BufferedOutputStream(s.getOutputStream());
         in = new BufferedInputStream(s.getInputStream(), 8192);
@@ -258,6 +263,14 @@ public final class Ws {
                         Thread.sleep(25000);
                         sendFrame(0x9, new byte[]{'h', 'b'});
                     } catch (Exception e) {
+                        // 心跳写不出去 = 这条连接已经废了：直接掐 socket，
+                        // 让读线程抛异常走 onClosed，交给上层重连。
+                        if (!stopped) {
+                            try {
+                                if (socket != null) socket.close();
+                            } catch (Exception ignored) {
+                            }
+                        }
                         break;
                     }
                 }

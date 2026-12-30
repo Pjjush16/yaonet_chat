@@ -1026,8 +1026,34 @@ public class MainActivity extends Activity {
         // ---- 连接 ----
         meBody.addView(sectionLabel("连接"));
         LinearLayout g4 = groupBox();
-        g4.addView(meRow3(Ui.IC_KEY, "身份", null, "账号唯一 · 主密码派生", Ui.TEXT, null));
+        // 后台连接到底通没通，用户以前只能靠「收不到消息」猜。这里直说。
+        String bgRight;
+        int bgColor;
+        if (!MsgService.isEnabled(this)) {
+            bgRight = "未开启";
+            bgColor = Ui.SUB;
+        } else if (MsgService.isUiVisible()) {
+            bgRight = "跟随界面";
+            bgColor = Ui.ACCENT;
+        } else if (MsgService.upAt > 0) {
+            bgRight = "在线 · " + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
+                    .format(new java.util.Date(MsgService.upAt));
+            bgColor = Ui.ACCENT;
+        } else {
+            String e = MsgService.lastErr;
+            bgRight = (e == null || e.isEmpty()) ? "连接中…" : "已断开";
+            bgColor = 0xFFC0392B;
+        }
+        g4.addView(meRow3(Ui.IC_CHAT, "后台连接", null, bgRight, bgColor,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        MsgService.start(MainActivity.this);
+                        toast("正在重连后台连接");
+                    }
+                }));
         g4.addView(Ui.hLine(this));
+        g4.addView(meRow3(Ui.IC_KEY, "身份", null, "账号唯一 · 主密码派生", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把密钥", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));

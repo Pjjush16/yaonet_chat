@@ -13,6 +13,7 @@ import org.yaonet.core.Json;
 import org.yaonet.core.SecretBox;
 import org.yaonet.core.Session;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -46,10 +47,21 @@ public class MsgService extends Service {
     private volatile boolean stopped = false;
     private long lastNotifyAt = 0;
 
+    /** 连接状态：有没有连上、什么时候连上的、上次为什么断、连续失败几次。界面直接读。 */
+    static volatile long upAt = 0;
+    static volatile String lastErr = "";
+    static volatile int fails = 0;
+    private android.net.ConnectivityManager.NetworkCallback netCb;
+
     // ---------------- 对外入口 ----------------
 
     static boolean isEnabled(Context c) {
         return prefs(c).getBoolean(KEY_BG, true);
+    }
+
+    /** 界面是否在前台（这时连接由界面自己维持，服务不连）。 */
+    static boolean isUiVisible() {
+        return uiVisible;
     }
 
     static void setEnabled(Context c, boolean on) {
@@ -109,7 +121,48 @@ public class MsgService extends Service {
         }
         session = Session.load();
         unlockQuietly();
+        watchNetwork();
         syncNow();
+    }
+
+    /**
+     * 跟着系统的网络开关走：换网之后旧 socket 一定是死的，等 75 秒读超时太慢，
+     * 直接重建连接；断网时先把死连接掐掉，免得它假装还连着。
+     */
+    private void watchNetwork() {
+        try {
+            final android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            netCb = new android.net.ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(android.net.Network network) {
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (stopped || !isEnabled(MsgService.this)) return;
+                            fails = 0;
+                            if (uiVisible) return;      // 界面自己在连
+                            closeWs();
+                            syncNow();
+                        }
+                    });
+                }
+
+                @Override
+                public void onLost(android.net.Network network) {
+                    Ui.ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            lastErr = "网络断开";
+                            closeWs();
+                        }
+                    });
+                }
+            };
+            cm.registerDefaultNetworkCallback(netCb);
+        } catch (Exception ignored) {
+        }
     }
 
     /** 服务可能是被系统单独拉起来的（界面没开过），这里自己把主密码取回来。 */
@@ -157,6 +210,16 @@ public class MsgService extends Service {
     public void onDestroy() {
         stopped = true;
         instance = null;
+        upAt = 0;
+        try {
+            if (netCb != null) {
+                android.net.ConnectivityManager cm =
+                        (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(netCb);
+            }
+        } catch (Exception ignored) {
+        }
+        netCb = null;
         try {
             CallCenter.get(this).forceRelease();
         } catch (Exception ignored) {
@@ -186,7 +249,49 @@ public class MsgService extends Service {
         }
         if (session == null) session = Session.load();
         if (session == null) return;
-        if (ws == null) openWs();
+        if (ws == null || !ws.isOpen()) {
+            closeWs();
+            openWs();
+        }
+    }
+
+    /**
+     * 连上（或重连）时补一次：断线这段时间漏掉的消息得补弹通知，
+     * 不能等用户自己点进来才发现有人找过他。
+     */
+    private void catchUp() {
+        if (session == null) return;
+        runIo(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ensureApi();
+                    long now = System.currentTimeMillis();
+                    for (Object o : api.conversations()) {
+                        Map<String, Object> c = ImApi.asMap(o);
+                        String cid = Json.str(c.get("id"), "");
+                        long lastSeq = Json.num(c.get("last_seq"), 0);
+                        long read = Json.num(c.get("last_read_seq"), 0);
+                        if (cid.isEmpty() || lastSeq <= read) continue;
+                        if (Json.num(c.get("muted"), 0) == 1) continue;            // 免打扰不弹
+                        if (cid.equals(ChatActivity.VISIBLE_CONV)) continue;        // 用户正看着
+                        if (now - Json.num(c.get("last_at"), 0) > 6 * 3600 * 1000L) continue;  // 太旧的陈账不再弹
+                        List<Object> ms = api.messages(cid, Math.max(0, lastSeq - 1));
+                        for (int i = ms.size() - 1; i >= 0; i--) {
+                            Map<String, Object> m = ImApi.asMap(ms.get(i));
+                            if (Json.num(m.get("revoked_at"), 0) != 0) continue;
+                            String sender = Json.str(m.get("sender_id"), "");
+                            if (sender.equals(session.userId)) continue;        // 自己在别的设备发的
+                            String[] p = PushPreview.resolve(api, session, cid,
+                                    Json.num(m.get("seq"), lastSeq), sender);
+                            Notifier.message(MsgService.this, cid, p[0], p[1]);
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        });
     }
 
     private synchronized void ensureApi() throws Exception {
@@ -207,6 +312,11 @@ public class MsgService extends Service {
             ws = new Ws(url, session.accessToken, new Ws.Listener() {
                 @Override
                 public void onOpen() {
+                    upAt = System.currentTimeMillis();
+                    fails = 0;
+                    lastErr = "";
+                    // 重新接上就可能漏了消息：立刻拉一次，别等用户点进来
+                    catchUp();
                 }
 
                 @Override
@@ -217,13 +327,20 @@ public class MsgService extends Service {
                 @Override
                 public void onClosed(String reason) {
                     ws = null;
+                    upAt = 0;
+                    lastErr = reason == null ? "" : reason;
                     if (stopped || uiVisible) return;
+                    // 退避重连：5s → 10s → 20s → 40s → 60s 封顶。
+                    // 以前固定 5 秒，弱网或服务端抖动时会一直高频重试，也更容易被系统限流。
+                    int n = Math.min(fails, 4);
+                    fails++;
+                    long delay = Math.min(60000L, 5000L << n);
                     Ui.ui.postDelayed(new Runnable() {
                         @Override
                         public void run() {
                             syncNow();
                         }
-                    }, 5000);
+                    }, delay);
                 }
             });
         } catch (Exception ignored) {
