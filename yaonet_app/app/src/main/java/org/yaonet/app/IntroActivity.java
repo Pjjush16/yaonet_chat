@@ -274,11 +274,11 @@ public class IntroActivity extends Activity {
     private View item(int icon, String title, String sub, boolean ok, View.OnClickListener click) {
         LinearLayout row = Ui.row(this);
         row.setBackground(Ui.pressable(0xFFFFFFFF, 0xFFF4F2ED, 16, this));
-        row.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
+        row.setPadding(Ui.dp(this, 15), Ui.dp(this, 16), Ui.dp(this, 15), Ui.dp(this, 16));
         row.setOnClickListener(click);
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rl.bottomMargin = Ui.dp(this, 10);
+        rl.bottomMargin = Ui.dp(this, 11);
         row.setLayoutParams(rl);
 
         android.widget.FrameLayout ic = new android.widget.FrameLayout(this);
@@ -286,15 +286,15 @@ public class IntroActivity extends Activity {
         ic.addView(Ui.icon(this, icon, 18, Ui.ACCENT),
                 new android.widget.FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(this, 38), Ui.dp(this, 38));
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40));
         il.rightMargin = Ui.dp(this, 12);
         row.addView(ic, il);
 
         LinearLayout col = Ui.column(this);
-        TextView t = Ui.text(this, title, 14.5f, Ui.TEXT, Ui.W700);
+        TextView t = Ui.text(this, title, 15, Ui.TEXT, Ui.W700);
         col.addView(t, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView s = Ui.text(this, sub, 11.6f, Ui.SUB, Typeface.NORMAL);
+        TextView s = Ui.text(this, sub, 11.9f, Ui.SUB, Typeface.NORMAL);
         s.setLineSpacing(Ui.dp(this, 2), 1.1f);
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
