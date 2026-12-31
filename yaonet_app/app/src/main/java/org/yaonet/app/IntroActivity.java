@@ -104,8 +104,8 @@ public class IntroActivity extends Activity {
         tl.topMargin = Ui.dp(this, 18);
         body.addView(title, tl);
 
-        TextView note = Ui.text(this, "消息能不能及时到，取决于系统愿不愿意让它留在后台。\n"
-                + "下面两项是必须的，第三项看厂商。全部开好会自动进入登录，不想开也可以跳过。",
+        TextView note = Ui.text(this, "消息能不能及时到，取决于系统愿不愿意让它留在后台。"
+                + "前两项必须给，第三项看厂商；全开好会自动进入登录。",
                 12.8f, Ui.SUB, Typeface.NORMAL);
         note.setLineSpacing(Ui.dp(this, 4), 1.12f);
         LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(
@@ -125,7 +125,7 @@ public class IntroActivity extends Activity {
         page.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView fine = Ui.text(this, "跳过也能用，只是退到后台就可能收不到新消息；之后在「我 → 通知与后台」里还能再开。",
+        TextView fine = Ui.text(this, "跳过也能用，只是后台可能收不到消息；之后在「我 → 通知与后台」里还能再开。",
                 11.2f, Ui.SUB, Typeface.NORMAL);
         fine.setGravity(Gravity.CENTER);
         fine.setLineSpacing(Ui.dp(this, 3), 1.1f);
@@ -210,7 +210,7 @@ public class IntroActivity extends Activity {
         boolean bOk = Perms.batteryOk(this);
 
         list.addView(item(Ui.IC_PHONE, "允许通知",
-                "新消息、来电以外的提醒全靠它。不给通知权限，应用在后台也只能干连着，你什么都看不到。",
+                "新消息提醒全靠它。不给通知权限，后台连着你也看不见。",
                 nOk, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -219,7 +219,7 @@ public class IntroActivity extends Activity {
                 }));
 
         list.addView(item(Ui.IC_SAVE, "忽略电池优化",
-                "省电模式和 Doze 会掐断长连接，掐断了就收不到。放行之后系统不再拿省电当理由清掉它。",
+                "省电模式和 Doze 会掐断长连接，掐断就收不到消息。",
                 bOk, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -230,7 +230,7 @@ public class IntroActivity extends Activity {
         String rom = Perms.romName();
         list.addView(item(Ui.IC_REFRESH, "自启动白名单",
                 (rom.isEmpty() ? "有些系统" : rom + " 等系统")
-                        + "会在重启后拦下自启动的应用。这一步没法自动检测，进系统设置里把它打开。",
+                        + "会拦下重启后自启动的应用。没法自动检测，去系统里打开。",
                 false, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
