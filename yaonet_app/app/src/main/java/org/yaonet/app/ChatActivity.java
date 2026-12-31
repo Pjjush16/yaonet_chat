@@ -911,46 +911,14 @@ public class ChatActivity extends Activity {
         applyComposer();
     }
 
-    /** 点电话图标：语音 / 视频 二选一。 */
+    /** 点电话图标：直接打语音。视频那条道暂时下线（WebRTC 视频在移动网络上不够稳）。 */
     private void openCallSheet() {
         if (isGroup()) return;
         if (api == null) {
             toast("还在连接，稍等一下");
             return;
         }
-        final Ui.Sheet sh = Ui.newSheet(this);
-        TextView t = Ui.text(this, "通话", 17.5f, Ui.TEXT, android.graphics.Typeface.BOLD);
-        t.setLetterSpacing(-0.01f);
-        t.setPadding(0, 0, 0, Ui.dp(this, 10));
-        sh.body.addView(t, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        callRow(sh, Ui.IC_CALL, "语音通话", "audio");
-        callRow(sh, Ui.IC_VIDEO, "视频通话", "video");
-        sh.show();
-    }
-
-    private void callRow(final Ui.Sheet sh, int icon, String label, final String media) {
-        LinearLayout row = Ui.row(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(Ui.pressable(Ui.FIELD, 0xFFE7E4DE, 14, this));
-        row.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
-        row.addView(Ui.icon(this, icon, 18, Ui.ACCENT),
-                new LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)));
-        TextView tv = Ui.text(this, label, 15, Ui.TEXT, android.graphics.Typeface.NORMAL);
-        tv.setPadding(Ui.dp(this, 10), 0, 0, 0);
-        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 8);
-        row.setLayoutParams(lp);
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                sh.dismiss();
-                startCall(media);
-            }
-        });
-        sh.body.addView(row);
+        startCall("audio");
     }
 
     /** 单人会话才给打；群聊直接不弹。对端 id 现取一次成员表（只在点下去时查，不常驻请求）。 */

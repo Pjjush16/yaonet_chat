@@ -445,6 +445,11 @@ public final class CallCenter {
         if (t.isEmpty() || id.isEmpty()) return;
 
         if ("invite".equals(t)) {
+            if ("video".equals(Json.str(ev.get("media"), "audio"))) {
+                // 视频那条道暂时下线：不弹界面，直接回绝，免得对方对着振铃白等
+                sendTo(from, id, "reject", null);
+                return;
+            }
             if (busy()) {
                 // 忙线：直接回绝，别让对方对着振铃等 45 秒
                 sendTo(from, id, "reject", null);
@@ -453,7 +458,7 @@ public final class CallCenter {
             callId = id;
             peerId = from;
             peerName = Json.str(ev.get("from_name"), "通话");
-            media = "video".equals(Json.str(ev.get("media"), "audio")) ? "video" : "audio";
+            media = "audio";
             session = Session.load();
             polite = session == null || session.userId == null || session.userId.compareTo(from) > 0;
             st = IN;
