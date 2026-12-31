@@ -805,25 +805,6 @@ public class MainActivity extends Activity {
                         openBackgroundSheet();
                     }
                 }));
-        gNotify.addView(Ui.hLine(this));
-        LinearLayout pushRow = meRow3(Ui.IC_CLOUD, "系统推送",
-                "被系统清掉时由 ntfy 代为提醒", "读取中…", Ui.TEXT,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openPushSheet();
-                    }
-                });
-        // 关闭入口放在长按：跟「点一下就开」区分开，避免误触把订阅删了
-        pushRow.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                confirmDropPush();
-                return true;
-            }
-        });
-        gNotify.addView(pushRow);
-        loadPushState(pushRow);
         meBody.addView(gNotify);
 
         // ---- 安全与备份 ----
@@ -1046,40 +1027,6 @@ public class MainActivity extends Activity {
         // ---- 连接 ----
         meBody.addView(sectionLabel("连接"));
         LinearLayout g4 = groupBox();
-        // 后台连接到底通没通，用户以前只能靠「收不到消息」猜。这里直说。
-        String bgRight;
-        int bgColor;
-        if (!MsgService.isEnabled(this)) {
-            bgRight = "未开启";
-            bgColor = Ui.SUB;
-        } else if (MsgService.isUiVisible()) {
-            bgRight = "跟随界面";
-            bgColor = Ui.ACCENT;
-        } else if (MsgService.upAt > 0) {
-            bgRight = "在线 · " + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
-                    .format(new java.util.Date(MsgService.upAt));
-            bgColor = Ui.ACCENT;
-        } else {
-            String e = MsgService.lastErr;
-            bgRight = (e == null || e.isEmpty()) ? "连接中…" : "已断开";
-            bgColor = 0xFFC0392B;
-        }
-        final long sigAt = MsgService.lastSignalAt(this);
-        final String sigNote = MsgService.lastSignalNote(this);
-        final long beatAt = MsgService.lastBeat(this);
-        String bgSub = (MsgService.isRunning() ? "服务在跑" : "服务没在跑")
-                + " · 心跳 " + bgTime(beatAt)
-                + " · 连 " + bgTime(MsgService.lastUpAt(this))
-                + " · 推送 " + bgTime(sigAt);
-        g4.addView(meRow3(Ui.IC_CHAT, "后台连接", bgSub, bgRight, bgColor,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        MsgService.start(MainActivity.this);
-                        showBgDiag();
-                    }
-                }));
-        g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_KEY, "身份", null, "账号唯一 · 主密码派生", Ui.TEXT, null));
         g4.addView(Ui.hLine(this));
         g4.addView(meRow3(Ui.IC_LOCK, "加密方式", null, "端到端 · 每会话一把密钥", Ui.TEXT, null));
@@ -1135,175 +1082,6 @@ public class MainActivity extends Activity {
         if (row.getChildCount() < 2) return null;
         View v = row.getChildAt(row.getChildCount() - 1);
         return v instanceof TextView ? (TextView) v : null;
-    }
-
-    // ---------------- 系统推送（ntfy 外部通道） ----------------
-    // 进程被系统清掉以后，App 自己的长连接就没了。这里给账号绑一个 ntfy 地址，
-    // 由 ntfy 那个 App 常驻替你收，点它的通知能直接跳回对应会话。
-    private static final String PUSH_BASE = "https://push.yaonet.de5.net";
-
-    private static String newPushTopic() {
-        byte[] b = new byte[10];
-        new java.security.SecureRandom().nextBytes(b);
-        StringBuilder s = new StringBuilder("yaonet-");
-        for (byte x : b) s.append(String.format("%02x", x));
-        return s.toString();
-    }
-
-    private void copyText(String s) {
-        try {
-            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(ClipData.newPlainText("ntfy", s));
-            toast("已复制");
-        } catch (Exception e) {
-            toast("复制失败");
-        }
-    }
-
-    private void loadPushState(final LinearLayout row) {
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                String sub = "未开启";
-                try {
-                    Http.Resp r = Http.get(PUSH_BASE + "/sub", session.accessToken);
-                    if (r.ok()) {
-                        String t = Json.str(r.json().get("topic"), "");
-                        if (!t.isEmpty()) sub = "已开启 · ntfy";
-                    }
-                } catch (Exception ignored) {
-                }
-                final String s = sub;
-                Ui.ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        TextView v = rightOf(row);
-                        if (v != null) v.setText(s);
-                    }
-                });
-            }
-        });
-    }
-
-    private void openPushSheet() {
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                String topic = "";
-                String server = "https://ntfy.sh";
-                try {
-                    Http.Resp r = Http.get(PUSH_BASE + "/sub", session.accessToken);
-                    if (r.ok()) {
-                        Map<String, Object> j = r.json();
-                        topic = Json.str(j.get("topic"), "");
-                        String sv = Json.str(j.get("server"), "");
-                        if (!sv.isEmpty()) server = sv;
-                    }
-                } catch (Exception ignored) {
-                }
-                final String t = topic, sv = server;
-                Ui.ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (t.isEmpty()) {
-                            Ui.sheet(MainActivity.this, "系统推送",
-                                    "手机把应用从后台清掉时，长连接就断了，消息进不来。\n"
-                                            + "这里给账号绑一个 ntfy 地址：让 ntfy 那个 App 替你在后台守着，"
-                                            + "它收到就弹一条「你有新消息」。\n\n"
-                                            + "正文仍然是端到端加密的，服务端和 ntfy 都看不到内容。\n"
-                                            + "要先在手机上装 ntfy（开源；GitHub 上的 binwiederhier/ntfy-android，F-Droid 也有）。",
-                                    "生成订阅地址", "关闭", new Runnable() {
-                                @Override
-                                public void run() {
-                                    enablePush();
-                                }
-                            });
-                        } else {
-                            final String url = sv + "/" + t;
-                            Ui.sheet(MainActivity.this, "系统推送已开启",
-                                    "订阅地址：\n" + url + "\n\n"
-                                            + "把这个地址加到 ntfy 的「订阅 topic」里就行。\n"
-                                            + "没响的话，先确认 ntfy 在系统的自启动、后台白名单里。\n\n"
-                                            + "要关闭：长按「系统推送」这一行。",
-                                    "复制地址", "知道了", new Runnable() {
-                                @Override
-                                public void run() {
-                                    copyText(url);
-                                }
-                            });
-                        }
-                    }
-                });
-            }
-        });
-    }
-
-    private void enablePush() {
-        final String topic = newPushTopic();
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                String err = null;
-                try {
-                    Map<String, Object> b = new LinkedHashMap<>();
-                    b.put("topic", topic);
-                    Http.Resp r = Http.postJson(PUSH_BASE + "/sub", Json.write(b), session.accessToken);
-                    if (!r.ok()) err = "服务端拒绝：" + r.code;
-                } catch (Exception e) {
-                    err = "网络不通：" + e.getMessage();
-                }
-                final String e2 = err;
-                Ui.ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (e2 != null) {
-                            toast(e2);
-                            return;
-                        }
-                        final String url = "https://ntfy.sh/" + topic;
-                        Ui.sheet(MainActivity.this, "系统推送已开通",
-                                "订阅地址：\n" + url + "\n\n"
-                                        + "1）装 ntfy（GitHub：binwiederhier/ntfy-android，F-Droid 也有）\n"
-                                        + "2）在 ntfy 里选「订阅 topic」，把这个地址粘进去\n"
-                                        + "3）这一页右上角会变成「已开启 · ntfy」\n\n"
-                                        + "之后 YAONET 被系统清掉也能收到：ntfy 弹一条「你有新消息」，点一下直接进那个会话。",
-                                "复制地址", "知道了", new Runnable() {
-                            @Override
-                            public void run() {
-                                copyText(url);
-                            }
-                        });
-                        loadMe();
-                    }
-                });
-            }
-        });
-    }
-
-    private void confirmDropPush() {
-        Ui.sheet(this, "关闭系统推送",
-                "会从服务端删掉这个账号的 ntfy 订阅地址，之后只有打开应用时才知道有没有新消息。",
-                "确认关闭", "取消", new Runnable() {
-                    @Override
-                    public void run() {
-                        Ui.io.execute(new Runnable() {
-                            @Override
-                            public void run() {
-                                try {
-                                    Http.delete(PUSH_BASE + "/sub", session.accessToken);
-                                } catch (Exception ignored) {
-                                }
-                                Ui.ui.post(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        toast("已关闭系统推送");
-                                        loadMe();
-                                    }
-                                });
-                            }
-                        });
-                    }
-                });
     }
 
     private void loadBackupState(final TextView v) {
@@ -3517,35 +3295,6 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         hubWs = null;
-    }
-
-    /** 跨天也能看懂的短时间戳。 */
-    private String bgTime(long at) {
-        if (at <= 0) return "—";
-        return new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA)
-                .format(new java.util.Date(at));
-    }
-
-    /**
-     * 后台到底断在哪一步：服务活到几点、最后一次连上是什么时候、断开的原因是什么、最后一条推送有没有到。
-     * 这四件事分开看，才能分清「进程被掐」还是「连接断了」还是「通知被系统吞了」。
-     */
-    private void showBgDiag() {
-        long up = MsgService.lastUpAt(this);
-        long down = MsgService.lastDownAt(this);
-        String why = MsgService.lastDownWhy(this);
-        long sig = MsgService.lastSignalAt(this);
-        String note = MsgService.lastSignalNote(this);
-        StringBuilder b = new StringBuilder();
-        b.append("服务：").append(MsgService.isRunning() ? "正在运行" : "没有运行").append('\n');
-        b.append("心跳：").append(bgTime(MsgService.lastBeat(this))).append('\n');
-        b.append("上次连上：").append(bgTime(up)).append('\n');
-        b.append("上次断开：").append(down > 0 ? bgTime(down) : "—");
-        if (down > 0 && why != null && !why.isEmpty()) b.append(" · ").append(why);
-        b.append('\n');
-        b.append("最后推送：").append(sig > 0 ? bgTime(sig) : "从没收到");
-        if (sig > 0 && note != null && !note.isEmpty()) b.append(" · ").append(note);
-        Ui.sheet(this, "后台连接诊断", b.toString(), "知道了", null, null);
     }
 
     private String deviceId() {
