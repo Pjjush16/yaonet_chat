@@ -10,11 +10,16 @@ import android.os.Build;
 
 import org.yaonet.chat.R;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 /**
  * 全 App 只有一条通知（固定 id），它同时是「后台连接还活着」的凭证。
  *
  * 两种状态：
- * - 空闲：低优先级频道，静音、不亮屏、不建角标，文案「当前没有新消息」
+ * - 空闲：低优先级频道，静音、不亮屏、不建角标，文案「正在后台监听」
  * - 有消息：高优先级频道，响铃震动，文案换成「发送者 + 正文」
  *
  * 两个状态用不同 channel，是因为 Android 的 channel 重要级创建后改不了，
@@ -32,7 +37,7 @@ final class Notifier {
     /** 来电那条是独立的一条，不能和常驻通知抢同一个 id。 */
     static final int ID_CALL = 1002;
 
-    /** 前台服务那条（「当前没有新消息」）。只给它自己用。 */
+    /** 前台服务那条（「正在后台监听」）。只给它自己用。 */
     static final int ID = 1001;
     /** 消息通知的号段：每个会话一个独立 id，不然会互相顶掉、还顶掉前台服务那条。 */
     static final int ID_MSG_BASE = 2000;
@@ -133,7 +138,9 @@ final class Notifier {
     }
 
     static Notification idleNotification(Context c) {
-        return build(c, CH_BG, "YAONET", "当前没有新消息", null, false, true);
+        // 别写「当前没有新消息」：这条常驻通知是后台服务活着的凭证，它并不知道有没有新消息，
+        // 一旦真有消息弹在旁边，就变成「没有新消息 + 三条新消息」自相矛盾。
+        return build(c, CH_BG, "YAONET", "正在后台监听", null, false, true);
     }
 
     /** 空闲态：没消息，或者用户已经进会话看了。 */
@@ -155,16 +162,29 @@ final class Notifier {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         ensureChannels(c);
+        // 同一个会话连发几条：同一条通知里把它们摞起来，而不是后一条把前一条顶掉。
+        // 屏幕上只看到最后一条，前面几条就白响了——这也是「三条只弹一条」的由来。
+        String key = (convId == null || convId.isEmpty()) ? "_misc" : convId;
+        List<String> lines = RECENT.get(key);
+        if (lines == null) {
+            lines = new ArrayList<>();
+            RECENT.put(key, lines);
+        }
+        if (body != null && !body.isEmpty()) lines.add(body);
+        while (lines.size() > 5) lines.remove(0);
         try {
-            // 同一个会话连发几条：同 id 更新同一条（文案换成最新那条），但每次都重新响
-            nm.notify(convId(convId), build(c, CH_MSG, title, body, convId, true, false));
+            nm.notify(convId(convId), buildStyled(c, CH_MSG, title, null, convId, true, false, lines));
         } catch (Exception ignored) {
         }
     }
 
+    /** 每个会话最近几条消息，只活在内存里（进程重启就清，不影响已弹出的通知）。 */
+    private static final Map<String, List<String>> RECENT = new HashMap<>();
+
     /** 进了这个会话：它那条通知就该消失（微信划开就清了）。 */
     static void clearConv(Context c, String convId) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        RECENT.remove(convId == null ? "_misc" : convId);
         if (nm == null) return;
         try {
             nm.cancel(convId(convId));
@@ -221,6 +241,27 @@ final class Notifier {
 
     private static Notification build(Context c, String channel, String title, String text,
                                       String convId, boolean alert, boolean ongoing) {
+        return buildStyled(c, channel, title, text, convId, alert, ongoing, null);
+    }
+
+    /** lines 不为 null 时折成多行：同一会话连发几条，展开能看到每一条，而不是只剩最后一条。 */
+    private static Notification buildStyled(Context c, String channel, String title, String text,
+                                            String convId, boolean alert, boolean ongoing,
+                                            List<String> lines) {
+        String headline = text;
+        if (lines != null && !lines.isEmpty()) {
+            headline = lines.size() == 1 ? lines.get(0) : (lines.size() + " 条新消息");
+        }
+        Notification.Style style;
+        if (lines != null && lines.size() > 1) {
+            Notification.InboxStyle in = new Notification.InboxStyle();
+            in.setBigContentTitle(title == null || title.isEmpty() ? "YAONET" : title);
+            for (String s : lines) in.addLine(s);
+            in.setSummaryText(lines.size() + " 条新消息");
+            style = in;
+        } else {
+            style = new Notification.BigTextStyle().bigText(headline == null ? "" : headline);
+        }
         boolean toChat = convId != null && !convId.isEmpty();
         Intent i = toChat ? new Intent(c, ChatActivity.class) : new Intent(c, MainActivity.class);
         if (toChat) {
@@ -241,8 +282,8 @@ final class Notifier {
         }
         b.setSmallIcon(SMALL_ICON)
                 .setContentTitle(title == null || title.isEmpty() ? "YAONET" : title)
-                .setContentText(text == null ? "" : text)
-                .setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text))
+                .setContentText(headline == null ? "" : headline)
+                .setStyle(style)
                 .setColor(Ui.ACCENT)
                 .setContentIntent(pi)
                 // 前台服务那条必须常驻（它是服务合法性的凭证）；消息通知要能被划掉

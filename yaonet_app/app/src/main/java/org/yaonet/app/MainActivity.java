@@ -140,7 +140,7 @@ public class MainActivity extends Activity {
         handlePairIntent(getIntent());
         requireIdentity();
         upgradeSession();
-        // 拉起后台连接服务：它的常驻通知就是「当前没有新消息」那条
+        // 拉起后台连接服务：它的常驻通知就是「正在后台监听」那条
         MsgService.start(this);
     }
 
@@ -789,7 +789,7 @@ public class MainActivity extends Activity {
                         MsgService.setEnabled(MainActivity.this, on);
                         refreshBgRow(bgRowRef[0]);
                         toast(on
-                                ? "已开启：通知栏会常驻一条「当前没有新消息」"
+                                ? "已开启：通知栏会常驻一条「正在后台监听」"
                                 : "已关闭：只有打开这个应用时才收得到");
                     }
                 });

@@ -218,7 +218,7 @@ public class ChatActivity extends Activity {
         applyComposer();
         // 进来看了：这个会话那条通知必须撤掉，别留在通知栏里
         Notifier.clearConv(this, convId);
-        // 常驻通知退回「当前没有新消息」（关了后台连接就没这条通知）
+        // 常驻通知退回「正在后台监听」（关了后台连接就没这条通知）
         if (MsgService.isEnabled(this)) Notifier.idle(this);
         connectWs();
         scheduleFallback();
