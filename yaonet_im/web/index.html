@@ -150,7 +150,8 @@ addEventListener('unhandledrejection', (e) => {
   /* 录音面板：红点闪烁 + 实时波形 + 0:00,0 计时（照 tweb 的 voice-recording-panel） */
   /* 底栏两行：上行「语种 + 输入框 + 发送」，下行「垃圾桶 + 波形 + 方块」（录音时出现） */
   .composer{position:relative}
-  .lang-wrap{position:relative;flex:0 0 auto}
+  .lang-wrap{position:relative;flex:0 0 auto;visibility:hidden}
+  .composer.recording .lang-wrap{visibility:visible}
   .lang-btn{height:42px;padding:0 13px;border-radius:15px;border:0;background:var(--accent-soft);color:var(--accent);
     font-weight:600;font-size:13px;font-family:inherit;transition:transform .12s}
   .lang-btn:active{transform:scale(.95)}
@@ -166,8 +167,11 @@ addEventListener('unhandledrejection', (e) => {
   .rec-stop{width:42px;height:42px;border-radius:15px;border:0;display:grid;place-items:center;
     background:#c0453c;color:#fff;flex:0 0 auto;transition:transform .12s}
   .rec-stop:active{transform:scale(.94)}
-  .rec-row{display:none;gap:8px;align-items:center;padding:0 12px 10px}
-  .rec-row.show{display:flex}
+  /* 录音条：从 0 高度展开 + 淡入上移，不是硬蹦出来 */
+  .rec-row{display:flex;gap:8px;align-items:center;padding:0 12px;height:0;overflow:hidden;
+    opacity:0;transform:translateY(6px);
+    transition:height .18s ease,opacity .18s ease,transform .18s ease,padding .18s ease}
+  .rec-row.show{height:52px;padding:0 12px 10px;opacity:1;transform:none}
   .rec-bar{display:flex;align-items:center;gap:10px;flex:1;min-width:0;height:42px;padding:0 12px;
     border-radius:999px;background:#fff;border:1px solid var(--line)}
   .rec-dot{width:8px;height:8px;border-radius:50%;background:#e0483d;flex:0 0 auto;animation:recordBlink 1.4s infinite}
@@ -3739,10 +3743,11 @@ function wireUI() {
   $('#btnCreate').onclick = createConv;
 
   const input = $('#input');
-  input.oninput = () => {
+  input.oninput = (e) => {
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
-    $('#btnSend').classList.toggle('has-text', !!input.value.trim());
+    if (e && e.isTrusted) FORCE_MIC = false;
+    $('#btnSend').classList.toggle('has-text', !!input.value.trim() && !FORCE_MIC);
     if (WS && WS.readyState === 1) {
       const now = Date.now();
       if (!input._last || now - input._last > 1500) { input._last = now; WS.send(JSON.stringify({ type: 'typing' })); }
@@ -3796,6 +3801,7 @@ async function loadASR() {
 
 let REC = null, REC_CHUNKS = [], REC_STREAM = null, REC_AC = null, REC_AN = null;
 let REC_T0 = 0, REC_TIMER = null, REC_PEAKS = [], REC_RAF = 0, REC_CANCELLED = false;
+let FORCE_MIC = false;   // 切完语种先把键复位成话筒：接着录，不用先清输入框
 
 function fmtRec(ms) {
   const t = ms / 1000;
@@ -3883,6 +3889,7 @@ async function startRec() {
   };
   REC.start(100);
   REC_T0 = performance.now();
+  FORCE_MIC = false;
   document.querySelector('.composer').classList.add('recording');
   $('#recTime').textContent = '0:00,0';
   $('#recRow').classList.add('show');
@@ -3974,8 +3981,12 @@ async function transcribe(blob) {
     if (ok) { startRec(); return; }
     $('#sheetAsrWeb').classList.add('open');
   };
-  $('#btnRecStop').onclick = () => { if (REC) stopRec(false); };
-  $('#btnSide').onclick = () => { if (REC) stopRec(true); };
+  const resetKey = () => {
+    FORCE_MIC = false;
+    $('#btnSend').classList.toggle('has-text', !!$('#input').value.trim());
+  };
+  $('#btnRecStop').onclick = () => { resetKey(); if (REC) stopRec(false); };
+  $('#btnSide').onclick = () => { resetKey(); if (REC) stopRec(true); };
   // 语种：网页版只有 Whisper 那一套模型，能指定语言就指定，省得短句判歪
   const LANGS = { zh: '中文', en: '英文', ja: '日语', auto: '自动识别' };
   const asrLang = () => {
@@ -3999,6 +4010,10 @@ async function transcribe(blob) {
       try { localStorage.setItem('yn_asr_lang', x.dataset.lang); } catch (err) {}
       paintLang();
       $('#langPop').classList.remove('open');
+      // 换语种等于「这段到这里」：先把正在录的这段收掉，再把键复位成话筒，想接着说就按它
+      if (REC) stopRec(false);
+      FORCE_MIC = true;
+      $('#btnSend').classList.remove('has-text');
     };
   });
   document.addEventListener('click', () => {

@@ -113,7 +113,9 @@ public class ChatActivity extends Activity {
     private SherpaAsr asr;
     private final AsrVoice voice = new AsrVoice();
     private LinearLayout recBar;
-    private TextView langBtn;                 // 输入区左侧：语种选择器（中文 / 英文 / 多语种…）
+    private TextView langBtn;                 // 输入区左侧：语种选择器（只在录音时出现）
+    private boolean forceMic;                 // 切完语种先把键复位成话筒：接着录，不用先清输入框
+    private boolean settingText;              // 程序往输入框写字时，别把 forceMic 清掉
     private TextView recTime;
     private RecWave recWave;
     private View recDot;
@@ -439,6 +441,7 @@ public class ChatActivity extends Activity {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (!settingText) forceMic = false;
                 sendState();
                 long now = System.currentTimeMillis();
                 if (s.length() > 0 && now - lastTypingSent > 1500) {
@@ -678,7 +681,7 @@ public class ChatActivity extends Activity {
         if (asrBusy) {
             show = spinIcon;
             target = 1f;
-        } else if (hasDraft()) {
+        } else if (hasDraft() && !forceMic) {
             show = arrowIcon;
             target = 1f;
         } else {
@@ -825,9 +828,11 @@ public class ChatActivity extends Activity {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             fieldBox.setLayoutParams(lp);
         }
-        if (recRow != null) {
-            recRow.setVisibility(recording ? View.VISIBLE : View.GONE);
+        if (langBtn != null) {
+            // 平时不占视线，录音时才在垃圾桶正上方露出来（INVISIBLE 占位，输入框宽度不跳）
+            langBtn.setVisibility(recording ? View.VISIBLE : View.INVISIBLE);
         }
+        showRecRow(recording);
         // recBar 建的时候是 GONE（当时它还挂在输入栏里），挪进第二行后必须跟着放出来，
         // 否则第二行就只剩垃圾桶和红方块、中间一条空的 —— 上一版正是这个 bug。
         if (recBar != null) {
@@ -939,43 +944,70 @@ public class ChatActivity extends Activity {
         pop.showAsDropDown(langBtn, 0, -(langBtn.getHeight() + card.getMeasuredHeight()));
     }
 
-    /** 切语种：引擎按新模型重建；正在录音也不打断采集，已出的字留在输入框里接着说。 */
-    private void switchAsrModel(final AsrModel m) {
-        if (m == null || m.id.equals(AsrModel.selId(this))) {
-            syncLangBtn();
-            return;
+    /** 录音条进出：淡入 + 从下往上 10dp，别让它硬生生蹦出来。 */
+    private void showRecRow(boolean on) {
+        if (recRow == null) return;
+        if (on) {
+            if (recRow.getVisibility() == View.VISIBLE) return;
+            recRow.setVisibility(View.VISIBLE);
+            recRow.setAlpha(0f);
+            recRow.setTranslationY(Ui.dp(this, 10));
+            recRow.animate().alpha(1f).translationY(0f).setDuration(190)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        } else {
+            if (recRow.getVisibility() != View.VISIBLE) return;
+            recRow.animate().alpha(0f).translationY(Ui.dp(this, 10)).setDuration(140)
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!recording) recRow.setVisibility(View.GONE);
+                        }
+                    }).start();
         }
+    }
+
+    /**
+     * 换语种。录音中点它就等于「这段到这里」：先把这一段收掉，再换引擎，
+     * 然后把右下角那颗键复位成话筒 —— 想接着说，直接按它。
+     */
+    private void switchAsrModel(final AsrModel m) {
+        if (m == null) return;
         if (!AsrDownload.complete(this, m)) {
             confirmDownload(m);
             return;
         }
-        AsrModel.select(this, m.id);
-        SherpaAsr.dropCache();
-        if (asr != null) {
-            try {
-                asr.liveAbort();
-            } catch (Throwable ignored) {
-            }
-        }
-        asr = null;
         if (recording) {
-            livePrefix = input == null ? "" : input.getText().toString().trim();
-            liveAsr = SherpaAsr.liveReady(this);
-            if (liveAsr) {
-                asr = new SherpaAsr(this, asrListener);
-                asr.liveStart();
-                tip("已切到" + m.name + "，接着说", 1600);
-            } else {
-                tip("已切到" + m.name + "（整段识别，松手才出字）", 1800);
+            stopRec(false);
+            Ui.ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    applyModel(m);
+                }
+            }, 320);
+            return;
+        }
+        applyModel(m);
+    }
+
+    private void applyModel(AsrModel m) {
+        boolean changed = !m.id.equals(AsrModel.selId(this));
+        if (changed) {
+            AsrModel.select(this, m.id);
+            SherpaAsr.dropCache();
+            if (asr != null) {
+                try {
+                    asr.liveAbort();
+                } catch (Throwable ignored) {
+                }
             }
-            applyComposer();
-        } else {
-            tip("语音已切到" + m.name, 1400);
-            // 进页面时的预热是按旧模型做的，这里重新热一遍，点话筒就不用等
-            asr = new SherpaAsr(this, asrListener);
-            asr.warm();
+            asr = null;
         }
         syncLangBtn();
+        forceMic = true;
+        applyComposer();
+        sendState();
+        tip(changed ? ("已切到" + m.name + "，按话筒接着说") : ("还是" + m.name), 1800);
     }
 
     private void confirmDownload(final AsrModel m) {
@@ -1205,7 +1237,11 @@ public class ChatActivity extends Activity {
             final boolean wasLive = liveAsr;
             liveAsr = false;
             if (text == null || text.trim().isEmpty()) {
-                if (wasLive && input != null) input.setText(livePrefix);
+                if (wasLive && input != null) {
+                    settingText = true;
+                    input.setText(livePrefix);
+                    settingText = false;
+                }
                 sendState();
                 tip("没听清，再说一次？", 1600);
                 return;
@@ -1214,8 +1250,10 @@ public class ChatActivity extends Activity {
             String old = wasLive ? livePrefix : input.getText().toString();
             String merged = (old.trim().isEmpty() ? "" : old + " ") + text.trim();
             input.setHint("写点什么…");
+            settingText = true;
             input.setText(merged);
             input.setSelection(merged.length());
+            settingText = false;
             // setText 会触发 TextWatcher 里的 sendState，这里再显式调一次更稳
             sendState();
             // 出字之后停在输入框里，让人自己看一眼、改一改，再按发送键发出去。
@@ -1230,8 +1268,10 @@ public class ChatActivity extends Activity {
             String merged;
             if (livePrefix.isEmpty()) merged = t;
             else merged = t.isEmpty() ? livePrefix : livePrefix + " " + t;
+            settingText = true;
             input.setText(merged);
             input.setSelection(merged.length());
+            settingText = false;
         }
 
         @Override
