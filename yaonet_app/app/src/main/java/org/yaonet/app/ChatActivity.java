@@ -833,12 +833,16 @@ public class ChatActivity extends Activity {
         if (recBar != null) {
             recBar.setVisibility(recording ? View.VISIBLE : View.GONE);
         }
+        // 录音时第一行右侧那颗键让位：结束只剩第二行那颗红方块，一个动作一个位置
+        if (sendBox != null) {
+            sendBox.setVisibility(recording ? View.INVISIBLE : View.VISIBLE);
+        }
         if (input != null) {
             String h = input.getHint() == null ? "" : input.getHint().toString();
             boolean has = !input.getText().toString().trim().isEmpty();
-            if (recording && !has && !"正在听…说完点右侧方块".equals(h)) {
-                input.setHint("正在听…说完点右侧方块");
-            } else if (!recording && ("正在听…说完点右侧方块".equals(h) || "正在识别…".equals(h))
+            if (recording && !has && !"正在听…说完点下面方块".equals(h)) {
+                input.setHint("正在听…说完点下面方块");
+            } else if (!recording && ("正在听…说完点下面方块".equals(h) || "正在识别…".equals(h))
                     && !asrBusy) {
                 input.setHint("写点什么…");
             }

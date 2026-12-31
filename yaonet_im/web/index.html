@@ -3886,7 +3886,7 @@ async function startRec() {
   document.querySelector('.composer').classList.add('recording');
   $('#recTime').textContent = '0:00,0';
   $('#recRow').classList.add('show');
-  $('#input').placeholder = '正在听…说完点右侧方块';
+  $('#input').placeholder = '正在听…说完点下面方块';
   requestAnimationFrame(drawRecWave);
   REC_TIMER = setInterval(() => {
     const el = $('#recTime');
