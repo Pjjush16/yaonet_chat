@@ -50,15 +50,22 @@
         android:supportsRtl="false"
         android:theme="@style/AppTheme">
 
+        <!-- 登录前先过一遍：把通知、电池优化、自启动交代清楚；都开好了自己退场 -->
+        <activity
+            android:name="org.yaonet.app.IntroActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name="org.yaonet.app.LoginActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- ONE 授权回跳 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

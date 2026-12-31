@@ -805,6 +805,16 @@ public class MainActivity extends Activity {
                         openBackgroundSheet();
                     }
                 }));
+        gNotify.addView(Ui.hLine(this));
+        gNotify.addView(meRow3(Ui.IC_LOCK, "权限引导",
+                "通知、电池优化、自启动，一次讲清楚", "再看一遍", Ui.TEXT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startActivity(new Intent(MainActivity.this, IntroActivity.class)
+                                .putExtra("redo", true));
+                    }
+                }));
         meBody.addView(gNotify);
 
         // ---- 安全与备份 ----
