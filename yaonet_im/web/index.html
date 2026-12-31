@@ -148,26 +148,16 @@ addEventListener('unhandledrejection', (e) => {
   .send.busy .ic-spin{opacity:1;transform:none;animation:spin .9s linear infinite}
   @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
   /* 录音面板：红点闪烁 + 实时波形 + 0:00,0 计时（照 tweb 的 voice-recording-panel） */
-  /* 侧边槽：平时是通话入口，按住说话时「拧」成垃圾桶——同一个位置，两种用途 */
+  /* 侧边槽：只在录音时出现，「拧」成垃圾桶——同一个位置，两种用途 */
   .composer{position:relative}
   .side-wrap{position:relative;flex:0 0 auto}
   .side-btn{position:relative;width:42px;height:42px;border-radius:15px;border:0;display:grid;place-items:center;
     background:var(--accent-soft);color:var(--accent);transition:background .2s,color .2s,transform .12s}
   .side-btn:active{transform:scale(.94)}
   .side-btn svg{position:absolute;transition:transform .28s cubic-bezier(.4,0,.2,1),opacity .2s}
-  .side-btn .ic-call{opacity:1;transform:rotate(0deg) scale(1)}
   .side-btn .ic-trash{opacity:0;transform:rotate(-75deg) scale(.7)}
   .composer.recording .side-btn{background:#fbe9e7;color:#c0453c}
-  .composer.recording .side-btn .ic-call{opacity:0;transform:rotate(75deg) scale(.7)}
   .composer.recording .side-btn .ic-trash{opacity:1;transform:rotate(0deg) scale(1)}
-  .call-pop{position:absolute;left:0;bottom:calc(100% + 10px);z-index:45;min-width:158px;padding:6px;
-    display:flex;flex-direction:column;gap:2px;background:var(--panel);border:1px solid var(--line);
-    border-radius:16px;box-shadow:0 14px 34px rgba(0,0,0,.16);animation:popIn .16s ease both}
-  @keyframes popIn{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:none}}
-  .call-pop button{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;
-    font-size:14px;font-weight:600;color:var(--ink);text-align:left}
-  .call-pop button:active{background:var(--accent-soft)}
-  .call-pop button svg{flex:0 0 auto;color:var(--accent)}
   .rec-bar{display:none;align-items:center;gap:10px;flex:1;min-width:0;height:42px;padding:0 12px;
     border-radius:999px;background:#fff;border:1px solid var(--line)}
   .rec-dot{width:8px;height:8px;border-radius:50%;background:#e0483d;flex:0 0 auto;animation:recordBlink 1.4s infinite}
@@ -403,54 +393,6 @@ addEventListener('unhandledrejection', (e) => {
   .lock:active{background:var(--accent-soft)}
   [hidden]{display:none !important}
 
-  /* ---------- 通话 ---------- */
-  .call-layer{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;
-    background:radial-gradient(120% 80% at 50% 0%,#2c3a34 0%,#1b2320 55%,#141a18 100%);
-    color:#f4f7f5;padding:calc(18px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom));
-    animation:callIn .22s ease both}
-  @keyframes callIn{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
-  .call-layer.video{background:#0e1211}
-  .call-top{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;flex:none}
-  .call-name{font-size:20px;font-weight:800;letter-spacing:-.01em;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .call-state{font-size:13px;color:#a7b6b0;font-variant-numeric:tabular-nums}
-  .call-stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:0;margin:14px 0}
-  .call-avatar{width:112px;height:112px;border-radius:38px;display:grid;place-items:center;font-size:38px;font-weight:800;
-    color:#fff;box-shadow:0 0 0 0 rgba(122,191,168,.5);animation:callPulse 2s ease-out infinite}
-  @keyframes callPulse{0%{box-shadow:0 0 0 0 rgba(122,191,168,.45)}70%{box-shadow:0 0 0 22px rgba(122,191,168,0)}100%{box-shadow:0 0 0 0 rgba(122,191,168,0)}}
-  .call-layer.active .call-avatar{animation:none}
-  .call-layer.video .call-avatar{display:none}
-  .call-remote{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:18px;background:#0b0f0e}
-  .call-layer:not(.video) .call-remote{display:none}
-  .call-local{position:absolute;right:10px;top:10px;width:104px;height:140px;object-fit:cover;border-radius:14px;
-    background:#0b0f0e;border:1px solid rgba(255,255,255,.14);transform:scaleX(-1);z-index:2;cursor:pointer}
-  .call-layer:not(.video) .call-local{display:none}
-  .call-remote{cursor:pointer}
-  .call-stage.swap .call-local{left:0;top:0;right:0;bottom:0;width:100%;height:100%;border-radius:18px;border:none;z-index:1}
-  .call-stage.swap .call-remote{left:auto;bottom:auto;right:10px;top:10px;width:104px;height:140px;border-radius:14px;z-index:2}
-  .call-actions{flex:none;display:flex;align-items:center;justify-content:center;gap:18px;padding-bottom:4px}
-  .call-btn{width:58px;height:58px;border-radius:20px;border:none;display:grid;place-items:center;cursor:pointer;
-    background:rgba(255,255,255,.1);color:#fff;transition:transform .12s ease,background .18s ease}
-  .call-btn:active{transform:scale(.94)}
-  .call-btn svg{width:24px;height:24px}
-  .call-btn.hang{background:#c8452f}
-  .call-btn.answer{background:#2f7d5c}
-  .call-btn.off{background:rgba(255,255,255,.06);color:#7c8b85}
-  .call-btn[hidden]{display:none !important}
-  .call-tip{flex:none;text-align:center;font-size:12.5px;color:#8fa09a;min-height:18px;padding-top:10px}
-  @media (min-width:900px){
-    .call-layer{padding:26px 32px;justify-content:center}
-    .call-stage{flex:none;width:min(1080px,100%);aspect-ratio:16/9;max-height:calc(100vh - 210px);
-      margin:18px auto;border-radius:22px;overflow:hidden;background:#0b0f0e;box-shadow:0 24px 70px rgba(0,0,0,.45)}
-    .call-remote{border-radius:0}
-    .call-local{width:186px;height:248px;right:16px;top:16px;border-radius:14px;
-      box-shadow:0 10px 26px rgba(0,0,0,.4)}
-    .call-stage.swap .call-local{border-radius:0;box-shadow:none}
-    .call-stage.swap .call-remote{width:186px;height:248px;right:16px;top:16px;border-radius:14px;
-      box-shadow:0 10px 26px rgba(0,0,0,.4)}
-    .call-name{font-size:22px}
-    .call-actions{padding-bottom:2px}
-    .call-btn{width:56px;height:56px;border-radius:50%}
-  }
 </style>
 </head>
 <body class="no-conv yn-immersive">
@@ -542,20 +484,9 @@ addEventListener('unhandledrejection', (e) => {
     <div class="typing" id="typing"></div>
     <div class="composer">
       <div class="side-wrap">
-        <button class="side-btn" id="btnSide" title="通话" hidden>
-          <svg class="ic-call" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.2a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/></svg>
+        <button class="side-btn" id="btnSide" title="取消录音" hidden>
           <svg class="ic-trash" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V5.4c0-.8.6-1.4 1.4-1.4h2.2c.8 0 1.4.6 1.4 1.4V7"/><path d="M6.5 7l.8 12.1c.05.8.72 1.4 1.5 1.4h6.4c.78 0 1.45-.6 1.5-1.4L17.5 7"/><path d="M10.2 11v5.6M13.8 11v5.6"/></svg>
         </button>
-        <div class="call-pop" id="callPop" hidden>
-          <button data-m="audio">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.2a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/></svg>
-            语音通话
-          </button>
-          <button data-m="video">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10.5 22 7v10l-6-3.5"/></svg>
-            视频通话
-          </button>
-        </div>
       </div>
       <div class="rec-bar" id="recBar">
         <span class="rec-dot"></span>
@@ -741,33 +672,6 @@ addEventListener('unhandledrejection', (e) => {
     <div class="hint" id="deviceInfo" style="margin:0 0 14px"></div>
     <button class="primary" style="background:#f1f0ec;color:var(--ink)" id="btnLogout">退出登录</button>
   </div>
-</div>
-
-<div class="call-layer" id="callLayer" hidden>
-  <div class="call-top">
-    <div class="call-name" id="callName">通话</div>
-    <div class="call-state" id="callState">正在呼叫…</div>
-  </div>
-  <div class="call-stage">
-    <div class="call-avatar" id="callAvatar">·</div>
-    <video class="call-remote" id="callRemote" autoplay playsinline title="点一下看自己大画面"></video>
-    <video class="call-local" id="callLocal" autoplay playsinline muted title="点一下看自己大画面"></video>
-  </div>
-  <div class="call-actions">
-    <button class="call-btn" id="callCam" title="摄像头" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10.5 22 7v10l-6-3.5"/></svg>
-    </button>
-    <button class="call-btn" id="callMute" title="静音" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
-    </button>
-    <button class="call-btn answer" id="callAnswer" title="接听" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.2a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/></svg>
-    </button>
-    <button class="call-btn hang" id="callHang" title="挂断">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.2a2 2 0 0 1 2.1-.5c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z" transform="rotate(135 12 12)"/></svg>
-    </button>
-  </div>
-  <div class="call-tip" id="callTip"></div>
 </div>
 
 <script src="/qrcode.min.js"></script>
@@ -1488,7 +1392,6 @@ function connectUserHub() {
       const fn = KEYWAIT.get(k);
       if (fn) { KEYWAIT.delete(k); fn(true); }
     }
-    if (m.type === 'call') { callOnSignal(m); return; }
     if (m.type === 'group_invite') {
       const who = (m.inviter || '').trim();
       const what = (m.title || '').trim();
@@ -3120,10 +3023,7 @@ function renderHeader() {
     const on = ONLINE.has(pid);
     sub.innerHTML = `${on ? '<i class="ondot"></i>在线' : '<i class="offdot"></i>离线'} · 端到端加密`;
   }
-  // 通话只对单聊开放：群里没有 1:1 的对方，也还没有多人通话的拓扑
-  const dm = CUR.kind === 'dm';
-  $('#btnSide').hidden = !dm;
-  if (!dm) $('#callPop').hidden = true;
+  $('#btnSide').hidden = true;
 }
 
 function renderEmptyChat() {
@@ -3948,6 +3848,7 @@ async function startRec() {
     REC_AC = null; REC_AN = null; REC_RAF = 0;
     const box = document.querySelector('.composer');
     if (box) box.classList.remove('recording');
+    $('#btnSide').hidden = true;
     const cancelled = REC_CANCELLED;
     const blob = cancelled ? null : new Blob(REC_CHUNKS, { type: REC.mimeType || 'audio/webm' });
     REC = null; REC_CHUNKS = [];
@@ -3959,6 +3860,7 @@ async function startRec() {
   REC_T0 = performance.now();
   document.querySelector('.composer').classList.add('recording');
   $('#recTime').textContent = '0:00,0';
+  $('#btnSide').hidden = false;
   requestAnimationFrame(drawRecWave);
   REC_TIMER = setInterval(() => {
     const el = $('#recTime');
@@ -4051,466 +3953,9 @@ async function transcribe(blob) {
   $('#sheetAsrWeb').onclick = (e) => {
     if (e.target && e.target.id === 'sheetAsrWeb') $('#sheetAsrWeb').classList.remove('open');
   };
-  // 侧边槽：平时是通话入口，录音时变成「丢掉这段」——同一个按钮，两种模式
-  const _side = $('#btnSide');
-  if (_side) {
-    _side.onclick = () => {
-      if (REC) { stopRec(true); return; }
-      const pop = $('#callPop');
-      pop.hidden = !pop.hidden;
-    };
-  }
-  const _pop = $('#callPop');
-  if (_pop) {
-    _pop.onclick = (e) => {
-      const b = e.target.closest('button[data-m]');
-      if (!b) return;
-      _pop.hidden = true;
-      startCall(b.dataset.m === 'video' ? 'video' : 'audio');
-    };
-  }
-  document.addEventListener('pointerdown', (e) => {
-    const pop = $('#callPop');
-    if (!pop || pop.hidden) return;
-    if (e.target.closest('.side-wrap')) return;
-    pop.hidden = true;
-  }, true);
+  // 侧边槽：只在录音时出现，点它就是「丢掉这段」
 }
 
-/* =========================================================================
-   语音 / 视频通话（WebRTC 点对点）
-   - 起步只带 STUN，先打洞；打洞失败才回头找服务端现签 TURN（1 小时有效）
-   - 1:1 通话没有第三个人可以帮忙转发，所以兜底只有 TURN，打不通就明说
-   - 信令走 /ws/user 那条常连（同账号多设备都能响），纯转发、不落库
-   ========================================================================= */
-const CALL = {
-  st: 'idle',            // idle | out(呼叫中) | in(来电) | conn(接听中) | live(已通)
-  id: '', peer: '', peerName: '', media: 'audio', polite: false,
-  pc: null, local: null, offer: null, pending: [], remoteSet: false,
-  startedAt: 0, tick: 0, ringTimer: 0, failTimer: 0, redealt: false,
-  muted: false, camOff: false,
-};
-const callIdle = () => CALL.st === 'idle';
-const callUp = (pc) => !!pc && ['connected', 'completed'].includes(pc.connectionState);
-
-function callSetSub(t) { $('#callState').textContent = t; }
-function callSetTip(t) { $('#callTip').textContent = t || ''; }
-function fmtDur(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
-}
-function callNameOf(id) {
-  for (const c of CONVS) {
-    if (c.kind === 'dm' && (c.members || []).some((m) => m.id === id)) return convLabel(c);
-  }
-  return '';
-}
-
-async function callIce(relay) {
-  try {
-    const d = await api('/ice' + (relay ? '?relay=1' : ''));
-    const list = d && d.ice;
-    return { list: Array.isArray(list) && list.length ? list : null, turn: (d && d.turn) || 'none' };
-  } catch {
-    return { list: null, turn: 'error' };
-  }
-}
-
-async function callGetMedia(media) {
-  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
-  if (media !== 'video') return navigator.mediaDevices.getUserMedia({ audio, video: false });
-  return navigator.mediaDevices.getUserMedia({
-    audio,
-    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
-  });
-}
-
-// 取流前先问设备清单：没有摄像头就别指望浏览器弹权限框（它压根不会弹）
-async function callHasDevice(kind) {
-  try {
-    const list = await navigator.mediaDevices.enumerateDevices();
-    return list.some((d) => d.kind === kind);
-  } catch {
-    return true; // 查不到就按有处理，让 getUserMedia 自己报错
-  }
-}
-async function callPermState(kind) {
-  try {
-    if (!navigator.permissions || !navigator.permissions.query) return '';
-    const s = await navigator.permissions.query({ name: kind });
-    return s.state || '';
-  } catch {
-    return '';
-  }
-}
-async function callMediaError(e) {
-  const n = (e && e.name) || '';
-  if (n === 'NotAllowedError' || n === 'PermissionDeniedError') {
-    const st = await callPermState('camera');
-    if (st === 'denied') {
-      return '这个站点被禁止用摄像头/麦克风了：点地址栏左边的锁（或 ⓘ）→ 摄像头、麦克风改成「允许」→ 刷新页面再打';
-    }
-    return '浏览器没给摄像头/麦克风权限（可能被内置浏览器/WebView 静默拦掉了，换系统浏览器打开本页可解决）';
-  }
-  if (n === 'NotFoundError' || n === 'DevicesNotFoundError') return '这台设备上没有可用的麦克风或摄像头';
-  if (n === 'NotReadableError' || n === 'TrackStartError') return '摄像头或麦克风被别的程序占用了，关掉占用它的软件再试';
-  if (n === 'OverconstrainedError' || n === 'ConstraintNotSatisfiedError') return '摄像头不支持要求的画面尺寸';
-  if (n === 'SecurityError') return '页面不在安全环境（HTTPS），浏览器不会给摄像头';
-  if (n === 'TypeError') return '这个浏览器不支持通话取流';
-  return '取流失败：' + (n || (e && e.message) || '未知原因');
-}
-
-// 视频通话拿不到画面时自动降到语音，不把整通电话判死
-async function callGetMediaSafe(media) {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    const err = new Error('unsupported');
-    err.name = 'TypeError';
-    throw err;
-  }
-  if (media === 'video' && !(await callHasDevice('videoinput'))) {
-    return { stream: await callGetMedia('audio'), media: 'audio', fellBack: '这台设备没有摄像头，已改为语音通话' };
-  }
-  try {
-    return { stream: await callGetMedia(media), media };
-  } catch (e) {
-    const soft = ['NotFoundError', 'DevicesNotFoundError', 'NotReadableError', 'TrackStartError', 'OverconstrainedError', 'ConstraintNotSatisfiedError'];
-    if (media === 'video' && soft.includes((e && e.name) || '')) {
-      return { stream: await callGetMedia('audio'), media: 'audio', fellBack: '摄像头打不开，已改为语音通话' };
-    }
-    throw e;
-  }
-}
-
-function callSendTo(to, call, type, extra) {
-  api('/call/signal', { method: 'POST', body: JSON.stringify({ to, call, type, ...(extra || {}) }) }).catch(() => {});
-}
-function callSend(type, extra) {
-  if (!CALL.id || !CALL.peer) return;
-  callSendTo(CALL.peer, CALL.id, type, extra);
-}
-
-function callPaint(mode) {
-  const L = $('#callLayer');
-  const videoish = CALL.media === 'video' && mode !== 'in';
-  L.classList.toggle('video', videoish);
-  L.classList.toggle('active', mode === 'live');
-  L.hidden = false;
-  if (!videoish) $('#callStage').classList.remove('swap');
-  $('#callName').textContent = CALL.peerName || '通话';
-  $('#callAvatar').textContent = initial(CALL.peerName);
-  const [a, b] = colorOf(CALL.peer || CALL.peerName || 'call');
-  $('#callAvatar').style.background = `linear-gradient(160deg,${a},${b})`;
-  $('#callAnswer').hidden = mode !== 'in';
-  $('#callCam').hidden = mode !== 'live' || CALL.media !== 'video';
-  $('#callMute').hidden = mode !== 'live';
-  $('#callMute').classList.toggle('off', CALL.muted);
-  $('#callCam').classList.toggle('off', CALL.camOff);
-}
-
-async function callBuildPeer() {
-  const ice = await callIce(false);
-  const pc = new RTCPeerConnection({
-    iceServers: ice.list || undefined,
-    bundlePolicy: 'max-bundle',
-    iceCandidatePoolSize: 2,
-  });
-  CALL.pc = pc;
-  CALL.remoteSet = false;
-  CALL.pending = [];
-  if (CALL.local) for (const t of CALL.local.getTracks()) pc.addTrack(t, CALL.local);
-  pc.onicecandidate = ({ candidate }) => {
-    if (!candidate || !candidate.candidate) return;
-    callSend('ice', {
-      candidate: {
-        candidate: candidate.candidate,
-        sdpMid: candidate.sdpMid,
-        sdpMLineIndex: candidate.sdpMLineIndex,
-        usernameFragment: candidate.usernameFragment || null,
-      },
-    });
-  };
-  pc.ontrack = (ev) => {
-    const st = ev.streams && ev.streams[0];
-    if (!st) return;
-    const v = $('#callRemote');
-    if (v.srcObject !== st) v.srcObject = st;
-    const p = v.play();
-    if (p && p.catch) p.catch(() => {});
-  };
-  pc.onconnectionstatechange = () => callOnPcState();
-  return pc;
-}
-
-async function callFlushPending() {
-  if (!CALL.pc || !CALL.remoteSet) return;
-  for (const c of CALL.pending.splice(0)) {
-    try { await CALL.pc.addIceCandidate(c); } catch {}
-  }
-}
-
-async function callOnPcState() {
-  const pc = CALL.pc;
-  if (!pc || callIdle()) return;
-  const st = pc.connectionState;
-  if (st === 'connected') {
-    clearTimeout(CALL.failTimer);
-    CALL.failTimer = 0;
-    if (CALL.st === 'live') return;
-    CALL.st = 'live';
-    CALL.startedAt = Date.now();
-    callPaint('live');
-    callSetSub(fmtDur(0));
-    callSetTip('');
-    clearInterval(CALL.tick);
-    CALL.tick = setInterval(() => {
-      if (CALL.st === 'live') callSetSub(fmtDur(Date.now() - CALL.startedAt));
-    }, 1000);
-    return;
-  }
-  if (st === 'failed') { callFallback(); return; }
-  if (st === 'disconnected') {
-    if (CALL.st === 'live') callSetSub('连接不稳…');
-    setTimeout(() => {
-      if (CALL.pc && !callUp(CALL.pc) && CALL.st !== 'idle') callFallback();
-    }, 4000);
-  }
-}
-
-// 打洞失败：先要 TURN 凭据重开 ICE；连中继都没有就明说连不通
-async function callFallback() {
-  if (callIdle()) return;
-  if (!CALL.redealt) {
-    CALL.redealt = true;
-    callSetTip('直连没打通，正在接中继…');
-    const r = await callIce(true);
-    if (r.turn === 'on' && r.list && CALL.pc) {
-      try {
-        CALL.pc.setConfiguration({ iceServers: r.list, bundlePolicy: 'max-bundle', iceCandidatePoolSize: 2 });
-        CALL.pc.restartIce();
-      } catch {}
-      CALL.failTimer = setTimeout(() => {
-        if (CALL.pc && !callUp(CALL.pc)) callTeardown('中继也没接通');
-      }, 20000);
-      return;
-    }
-    callSetTip(r.turn === 'none' ? '双方网络限制太严，连不通' : '中继没拿到，连不通');
-    CALL.failTimer = setTimeout(() => callTeardown('没能接通'), 3600);
-    return;
-  }
-  callTeardown('连接失败');
-}
-
-function callTeardown(reason) {
-  clearTimeout(CALL.ringTimer);
-  clearTimeout(CALL.failTimer);
-  clearInterval(CALL.tick);
-  try { if (CALL.pc) CALL.pc.close(); } catch {}
-  if (CALL.local) for (const t of CALL.local.getTracks()) t.stop();
-  const rv = $('#callRemote'), lv = $('#callLocal');
-  rv.srcObject = null; lv.srcObject = null; lv.style.display = '';
-  $('#callLayer').hidden = true;
-  $('#callLayer').classList.remove('video', 'active');
-  Object.assign(CALL, {
-    st: 'idle', id: '', peer: '', peerName: '', media: 'audio', polite: false,
-    pc: null, local: null, offer: null, pending: [], remoteSet: false,
-    startedAt: 0, tick: 0, ringTimer: 0, failTimer: 0, redealt: false, muted: false, camOff: false,
-  });
-  callSetTip('');
-  if (reason) toast(reason);
-}
-
-async function startCall(media) {
-  if (!callIdle()) { toast('通话中不能拨打'); return; }
-  if (!CUR || CUR.kind !== 'dm') { toast('只能和好友单独通话'); return; }
-  const peer = peerIdOf(CUR);
-  if (!peer) { toast('找不到对方'); return; }
-  Object.assign(CALL, {
-    st: 'out', id: 'c' + Math.random().toString(36).slice(2, 10), peer,
-    peerName: convLabel(CUR), media, polite: String(ME.id) > String(peer), redealt: false,
-  });
-  callPaint('out');
-  callSetSub(media === 'video' ? '正在呼叫（视频）…' : '正在呼叫…');
-  callSetTip('正在准备麦克风…');
-  try {
-    const got = await callGetMediaSafe(media);
-    CALL.local = got.stream;
-    if (got.fellBack) {
-      media = got.media;
-      CALL.media = got.media;
-      callPaint('out');
-      callSetSub('正在呼叫…');
-      toast(got.fellBack);
-    }
-  } catch (e) {
-    const why = await callMediaError(e);
-    callSetTip(why);
-    callSend('cancel');
-    setTimeout(() => callTeardown(''), 2200);
-    return;
-  }
-  $('#callLocal').srcObject = CALL.local;
-  callSetTip('');
-  await callBuildPeer();
-  const pc = CALL.pc;
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  callSend('desc', { sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }, polite: CALL.polite });
-  callSend('invite', { media: CALL.media });
-  CALL.ringTimer = setTimeout(() => {
-    if (CALL.st === 'out') { callSend('cancel'); callTeardown('对方没有接听'); }
-  }, 45000);
-}
-
-async function callAccept() {
-  if (CALL.st !== 'in') return;
-  clearTimeout(CALL.ringTimer);
-  CALL.st = 'conn';
-  callPaint('conn');
-  callSetSub('正在接通…');
-  try {
-    const got = await callGetMediaSafe(CALL.media);
-    CALL.local = got.stream;
-    if (got.fellBack) {
-      CALL.media = got.media;
-      toast(got.fellBack);
-    }
-  } catch (e) {
-    const why = await callMediaError(e);
-    callSend('reject');
-    callTeardown(why);
-    return;
-  }
-  $('#callLocal').srcObject = CALL.local;
-  await callBuildPeer();
-  if (CALL.offer) {
-    const off = CALL.offer;
-    CALL.offer = null;
-    await CALL.pc.setRemoteDescription(off);
-    CALL.remoteSet = true;
-    await callFlushPending();
-    const ans = await CALL.pc.createAnswer();
-    await CALL.pc.setLocalDescription(ans);
-    callSend('desc', {
-      sdp: { type: CALL.pc.localDescription.type, sdp: CALL.pc.localDescription.sdp },
-      polite: CALL.polite,
-    });
-  }
-  callSend('accept');
-}
-
-function callHangup() {
-  if (callIdle()) return;
-  if (CALL.st === 'out') callSend('cancel');
-  else if (CALL.st === 'in') callSend('reject');
-  else callSend('end');
-  callTeardown('');
-}
-
-function callToggleMute() {
-  if (!CALL.local) return;
-  CALL.muted = !CALL.muted;
-  for (const t of CALL.local.getAudioTracks()) t.enabled = !CALL.muted;
-  $('#callMute').classList.toggle('off', CALL.muted);
-}
-
-function callToggleCam() {
-  if (!CALL.local) return;
-  CALL.camOff = !CALL.camOff;
-  for (const t of CALL.local.getVideoTracks()) t.enabled = !CALL.camOff;
-  $('#callCam').classList.toggle('off', CALL.camOff);
-}
-
-// 视频通话：点小窗 / 点大画面，互换成谁占满屏幕
-function callSwap() {
-  if (CALL.st === 'idle' || CALL.media !== 'video') return;
-  const stage = $('#callStage');
-  if (!stage || !$('#callLayer').classList.contains('video')) return;
-  const on = stage.classList.toggle('swap');
-  $('#callLocal').title = on ? '点一下换回对方大画面' : '点一下看自己大画面';
-  $('#callRemote').title = $('#callLocal').title;
-}
-
-async function callOnSignal(m) {
-  if (!m || !m.call || !m.from) return;
-  const from = String(m.from);
-  if (m.t === 'invite') {
-    if (!callIdle()) { callSendTo(from, m.call, 'reject', { busy: true }); return; }
-    Object.assign(CALL, {
-      st: 'in', id: String(m.call), peer: from,
-      peerName: m.from_name || callNameOf(from) || '对方',
-      media: m.media === 'video' ? 'video' : 'audio',
-      polite: String(ME.id) > from, redealt: false, muted: false, camOff: false,
-    });
-    callPaint('in');
-    callSetSub(m.media === 'video' ? '邀请你视频通话' : '邀请你语音通话');
-    callSetTip(m.media === 'video' ? '接听会打开摄像头' : '');
-    CALL.ringTimer = setTimeout(() => {
-      if (CALL.st === 'in') { callSend('reject'); callTeardown('未接听'); }
-    }, 45000);
-    return;
-  }
-  if (String(m.call) !== CALL.id) return;
-
-  if (m.t === 'accept') {
-    if (CALL.st !== 'out') return;
-    clearTimeout(CALL.ringTimer);
-    CALL.st = 'conn';
-    callSetSub('正在接通…');
-    return;
-  }
-  if (m.t === 'reject') {
-    callTeardown(m.busy ? '对方正在通话中' : '对方拒绝了');
-    return;
-  }
-  if (m.t === 'cancel') {
-    if (CALL.st === 'in') callTeardown('对方取消了呼叫');
-    return;
-  }
-  if (m.t === 'end') {
-    callTeardown('对方已挂断');
-    return;
-  }
-  if (m.t === 'desc' && m.sdp) {
-    const sdp = m.sdp;
-    if (sdp.type === 'offer') {
-      if (CALL.st === 'in') { CALL.offer = sdp; return; }  // 还没接听，先把 offer 存着
-      if (!CALL.pc) return;
-      await CALL.pc.setRemoteDescription(sdp);
-      CALL.remoteSet = true;
-      await callFlushPending();
-      const ans = await CALL.pc.createAnswer();
-      await CALL.pc.setLocalDescription(ans);
-      callSend('desc', {
-        sdp: { type: CALL.pc.localDescription.type, sdp: CALL.pc.localDescription.sdp },
-        polite: CALL.polite,
-      });
-      return;
-    }
-    if (sdp.type === 'answer' && CALL.pc) {
-      await CALL.pc.setRemoteDescription(sdp);
-      CALL.remoteSet = true;
-      await callFlushPending();
-    }
-    return;
-  }
-  if (m.t === 'ice' && m.candidate && m.candidate.candidate) {
-    const cand = {
-      candidate: m.candidate.candidate,
-      sdpMid: m.candidate.sdpMid,
-      sdpMLineIndex: m.candidate.sdpMLineIndex,
-      usernameFragment: m.candidate.usernameFragment || null,
-    };
-    if (!CALL.pc || !CALL.remoteSet) { CALL.pending.push(cand); return; }
-    try { await CALL.pc.addIceCandidate(cand); } catch {}
-  }
-}
-
-$('#callHang').onclick = callHangup;
-$('#callAnswer').onclick = callAccept;
-$('#callMute').onclick = callToggleMute;
-$('#callCam').onclick = callToggleCam;
-$('#callLocal').onclick = callSwap;
-$('#callRemote').onclick = callSwap;
 
 boot();
 </script>

@@ -495,7 +495,7 @@ final class Ui {
     static final int IC_USER = 7, IC_PHONE = 8, IC_KEY = 9, IC_SAVE = 10, IC_REFRESH = 11;
     static final int IC_QR = 12, IC_CLOUD = 13, IC_SEND = 14, IC_DOWN = 15, IC_CHECK = 16;
     static final int IC_MIC = 17, IC_STOP = 18, IC_TRASH = 19, IC_SPIN = 20, IC_MORE = 21;
-    static final int IC_CALL = 22, IC_VIDEO = 23;
+    static final int IC_CALL = 22, IC_VIDEO = 23; // 纯文本之后没用了，留着只是占个编号
 
     private static final int[] IC_RES = {
             0,

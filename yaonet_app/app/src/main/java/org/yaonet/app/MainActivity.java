@@ -3219,22 +3219,6 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onText(String text) {
-                    // 通话信令：hub 上只有这几条是给通话的，先摘出来，别混进「有新消息就刷新」
-                    if (text != null && text.contains("\"call\"")) {
-                        try {
-                            final Map<String, Object> ev = Json.obj(text);
-                            if (ev != null && "call".equals(Json.str(ev.get("type"), ""))) {
-                                Ui.ui.post(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        CallCenter.get(MainActivity.this).onHubEvent(ev);
-                                    }
-                                });
-                                return;
-                            }
-                        } catch (Exception ignored) {
-                        }
-                    }
                     // 别的设备发起配对：问一句要不要把密钥交给它
                     if (text != null && text.contains("pairreq")) {
                         try {

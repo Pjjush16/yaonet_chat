@@ -32,18 +32,6 @@ final class Notifier {
     static final String CH_BG = "yaonet-bg";
     /** 有消息：响铃震动。 */
     static final String CH_MSG = "yaonet-msg";
-    /**
-     * 来电：最高优先级 + 全屏意图，锁屏也能看到是谁打来的。
-     *
-     * 带 -v2 后缀是因为 channel 的重要性、铃声、震动在创建之后改不了：
-     * 老用户手机上早就建过 yaonet-call，沿用同一个 id 会让新配置永远不生效。
-     */
-    static final String CH_CALL = "yaonet-call-v2";
-    /** 上一版留下的来电频道，建新的之后要删掉，别在设置里留两条。 */
-    static final String CH_CALL_OLD = "yaonet-call";
-    /** 来电那条是独立的一条，不能和常驻通知抢同一个 id。 */
-    static final int ID_CALL = 1002;
-
     /** 前台服务那条（「正在后台监听」）。只给它自己用。 */
     static final int ID = 1001;
     /** 消息通知的号段：每个会话一个独立 id，不然会互相顶掉、还顶掉前台服务那条。 */
@@ -78,29 +66,10 @@ final class Notifier {
             bg.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
             nm.createNotificationChannel(bg);
         }
-        if (nm.getNotificationChannel(CH_CALL) == null) {
-            NotificationChannel call = new NotificationChannel(CH_CALL, "来电", NotificationManager.IMPORTANCE_HIGH);
-            call.setDescription("有人给你打语音或视频电话");
-            call.enableVibration(true);
-            call.setVibrationPattern(new long[]{0, 900, 600, 900, 600, 900, 600, 900});
-            call.setShowBadge(true);
-            call.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-            try {
-                call.setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE),
-                        new android.media.AudioAttributes.Builder()
-                                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build());
-            } catch (Throwable ignored) {
-            }
-            try {
-                call.setBypassDnd(true);
-            } catch (Throwable ignored) {
-            }
-            nm.createNotificationChannel(call);
-        }
+        // 纯文本之后没有通话了：之前建过的来电频道顺手清掉，别在系统设置里留一条空的。
         try {
-            if (nm.getNotificationChannel(CH_CALL_OLD) != null) nm.deleteNotificationChannel(CH_CALL_OLD);
+            if (nm.getNotificationChannel("yaonet-call-v2") != null) nm.deleteNotificationChannel("yaonet-call-v2");
+            if (nm.getNotificationChannel("yaonet-call") != null) nm.deleteNotificationChannel("yaonet-call");
         } catch (Throwable ignored) {
         }
         if (nm.getNotificationChannel(CH_MSG) == null) {
@@ -110,69 +79,6 @@ final class Notifier {
             msg.setShowBadge(true);
             msg.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
             nm.createNotificationChannel(msg);
-        }
-    }
-
-    /** 来电：独立一条，点了直接进通话界面。 */
-    static void incomingCall(Context c, String name, String media) {
-        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
-        ensureChannels(c);
-        boolean video = "video".equals(media);
-        Intent i = new Intent(c, CallActivity.class);
-        i.putExtra("mode", "in");
-        i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-        PendingIntent pi = PendingIntent.getActivity(c, 77, i, flags);
-        Notification.Builder b;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            b = new Notification.Builder(c, CH_CALL);
-        } else {
-            b = new Notification.Builder(c);
-        }
-        String title = (name == null || name.isEmpty() ? "有人" : name) + (video ? " 邀请视频通话" : " 邀请语音通话");
-        b.setSmallIcon(SMALL_ICON)
-                .setContentTitle(title)
-                .setContentText("点一下接听")
-                .setCategory(Notification.CATEGORY_CALL)
-                .setColor(Ui.ACCENT)
-                .setContentIntent(pi)
-                .setAutoCancel(true)
-                .setOngoing(true)
-                .setWhen(System.currentTimeMillis())
-                .setShowWhen(true)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setPriority(Notification.PRIORITY_MAX)
-                .setDefaults(Notification.DEFAULT_ALL);
-        // 全屏意图：锁屏/熄屏时直接把通话界面顶上来。
-        // Android 14 起这个权限可能被系统关掉（用户可在设置里关），关掉时只走横幅，不能白等。
-        boolean fsOk = true;
-        if (Build.VERSION.SDK_INT >= 34) {
-            try {
-                Object v = NotificationManager.class.getMethod("canUseFullScreenIntent").invoke(nm);
-                fsOk = !(v instanceof Boolean) || (Boolean) v;
-            } catch (Throwable ignored) {
-                // 反射失败就当可用，让系统自己决定
-            }
-        }
-        if (fsOk) {
-            try {
-                b.setFullScreenIntent(pi, true);
-            } catch (Throwable ignored) {
-            }
-        }
-        try {
-            nm.notify(ID_CALL, b.build());
-        } catch (Exception ignored) {
-        }
-    }
-
-    static void cancelCall(Context c) {
-        try {
-            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(ID_CALL);
-        } catch (Exception ignored) {
         }
     }
 

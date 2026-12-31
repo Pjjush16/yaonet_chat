@@ -11,8 +11,8 @@ android {
         applicationId 'org.yaonet.chat'
         minSdk 24
         targetSdk 33
-        versionCode 5031
-        versionName '0.13.54-yaonet'
+        versionCode 5032
+        versionName '0.13.55-yaonet'
 
         // 只出这两种 ABI：真机就这两类，x86 模拟器自己的 so 我们不背。
     // 按 ABI 分包：一台设备只装自己那套 so。
@@ -74,9 +74,8 @@ android {
 
 }
 
-// 通话要用 libwebrtc：这是唯一一个第三方依赖（AAR 里带 .so，四种 ABI 会被 abiFilters 裁到 arm64+v7）
+// 纯文本通信之后没有任何第三方依赖；libwebrtc 已经删掉，包体因此小了一截。
 dependencies {
-    implementation 'io.github.webrtc-sdk:android:150.7871.10'
     // 纯 Java 的二维码编码器：群邀请码在客户端本地画出来，不依赖任何在线服务
     implementation 'com.google.zxing:core:3.5.3'
     // 扫一扫：CameraX 负责预览与取帧，解码还是 zxing（纯 Java，本地跑）

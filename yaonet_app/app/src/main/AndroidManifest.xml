@@ -120,15 +120,5 @@
             android:exported="false"
             android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.NoActionBar" />
-
-        <!-- 通话界面：1:1 语音/视频，libwebrtc 点对点 -->
-        <activity
-            android:name="org.yaonet.app.CallActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

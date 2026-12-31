@@ -778,92 +778,6 @@ async function notifyHub(env, userId, payload, exceptDevice) {
   } catch {}
 }
 
-// ---------------- 通话：ICE 下发 + 信令转发 ----------------
-// 原则和猜猜看那个 worker 一致：STUN 免费且不限量，先让两端打洞；
-// 打洞失败才走 TURN。TURN 凭据按需现签（1 小时有效），绝不写死在客户端里。
-const STUN_ONLY = [
-  {
-    urls: [
-      'stun:stun.cloudflare.com:3478',
-      'stun:stun.l.google.com:19302',
-      'stun:stun1.l.google.com:19302',
-      'stun:stun2.l.google.com:19302',
-      'stun:stun3.l.google.com:19302',
-      'stun:stun4.l.google.com:19302',
-      'stun:global.stun.twilio.com:3478',
-    ],
-  },
-];
-const TURN_TTL = 3600; // 够一通电话用；泄露了也很快过期
-let turnCache = { key: '', exp: 0, servers: null };
-
-async function signCloudflareTurn(keyId, keyToken) {
-  const now = Date.now();
-  if (turnCache.key === keyId && turnCache.servers && turnCache.exp > now) return turnCache.servers;
-  const res = await fetch(
-    `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${keyToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ttl: TURN_TTL }),
-    }
-  );
-  if (!res.ok) throw new Error('turn ' + res.status);
-  const data = await res.json();
-  const servers = Array.isArray(data.iceServers) ? data.iceServers : [];
-  if (!servers.length) throw new Error('turn empty');
-  // 提前 10 分钟换新，避免通话中途凭据过期
-  turnCache = { key: keyId, exp: now + (TURN_TTL - 600) * 1000, servers };
-  return servers;
-}
-
-async function buildIceServers(env, wantRelay) {
-  const ice = STUN_ONLY.map((s) => ({ ...s, urls: [...s.urls] }));
-  // 第一层：默认只给 STUN，能打洞就一分钱不花
-  if (!wantRelay) return { ice, turn: 'skipped' };
-
-  const hasCf = !!(env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN);
-  const hasStatic = !!env.TURN_URL;
-  if (!hasCf && !hasStatic) return { ice, turn: 'none' };
-
-  const now = Date.now();
-  if (turnCache.servers && turnCache.exp > now) {
-    for (const s of turnCache.servers) ice.push(s);
-    return { ice, turn: 'on', cached: true };
-  }
-
-  try {
-    let servers = null;
-    if (hasCf) servers = await signCloudflareTurn(env.TURN_KEY_ID, env.TURN_KEY_API_TOKEN);
-    else {
-      // 自建 coturn 之类：TURN_URL 可逗号分隔多个地址
-      servers = [{
-        urls: String(env.TURN_URL).split(',').map((s) => s.trim()).filter(Boolean),
-        username: env.TURN_USERNAME || '',
-        credential: env.TURN_CREDENTIAL || '',
-      }];
-      turnCache = { key: 'static', exp: now + 10 * 60 * 1000, servers };
-    }
-    if (!servers || !servers.length) throw new Error('empty');
-    for (const s of servers) ice.push(s);
-    return { ice, turn: 'on' };
-  } catch (e) {
-    console.warn('turn 签发失败，本次只下发 STUN', e && e.message);
-    return { ice, turn: 'failed' };
-  }
-}
-
-// 只允许好友之间通话：两人得在同一个 dm 会话里，避免拿 id 乱拨
-async function shareDirectConv(env, a, b) {
-  const row = await env.DB.prepare(
-    `SELECT 1 AS ok FROM members ma
-       JOIN members mb ON mb.conversation_id = ma.conversation_id
-       JOIN conversations c ON c.id = ma.conversation_id
-      WHERE ma.user_id = ? AND mb.user_id = ? AND c.kind = 'dm' LIMIT 1`
-  ).bind(a, b).first();
-  return !!row;
-}
-
 // ---------------- Durable Object：每会话一个 ----------------
 
 export class Conversation {
@@ -1309,45 +1223,6 @@ export default {
             || (f.nickname || '').toLowerCase().includes(q) || f.username.toLowerCase().includes(q));
         }
         return json({ friends: list });
-      }
-
-      // ICE 配置：默认只给 STUN；?relay=1 是直连失败后现签 TURN
-      if (path === '/api/ice') {
-        const r = await buildIceServers(env, url.searchParams.get('relay') === '1');
-        return json(r, 200, { 'Cache-Control': 'no-store' });
-      }
-
-      // 通话信令：纯转发，不落库。消息可以补投，通话错过就是错过。
-      if (path === '/api/call/signal' && request.method === 'POST') {
-        const b = await request.json().catch(() => ({}));
-        const to = String(b.to || '').trim();
-        const type = String(b.type || '').trim();
-        const callId = String(b.call || '').trim().slice(0, 40);
-        if (!to || to === user.id) return bad('对方不对');
-        if (!callId) return bad('缺少通话标识');
-        if (!['invite', 'accept', 'reject', 'cancel', 'end', 'desc', 'ice'].includes(type)) return bad('不支持的信令');
-        if (!(await shareDirectConv(env, user.id, to))) return bad('只能和好友通话', 403);
-
-        const payload = { type: 'call', from: user.id, from_name: user.username, call: callId, t: type };
-        if (type === 'invite') payload.media = b.media === 'video' ? 'video' : 'audio';
-        if (type === 'desc') {
-          const sdp = b.sdp && typeof b.sdp === 'object' ? b.sdp : null;
-          if (!sdp || (sdp.type !== 'offer' && sdp.type !== 'answer') || typeof sdp.sdp !== 'string') return bad('SDP 不对');
-          if (sdp.sdp.length > 20000) return bad('SDP 太大');
-          payload.sdp = { type: sdp.type, sdp: sdp.sdp };
-          payload.polite = !!b.polite;
-        }
-        if (type === 'ice') {
-          if (!b.candidate || typeof b.candidate.candidate !== 'string') return bad('候选不对');
-          payload.candidate = {
-            candidate: b.candidate.candidate.slice(0, 800),
-            sdpMid: b.candidate.sdpMid ?? null,
-            sdpMLineIndex: b.candidate.sdpMLineIndex ?? null,
-            usernameFragment: b.candidate.usernameFragment ?? null,
-          };
-        }
-        await notifyHub(env, to, payload);
-        return json({ ok: true });
       }
 
       if (path === '/api/friends/requests' && request.method === 'GET') {

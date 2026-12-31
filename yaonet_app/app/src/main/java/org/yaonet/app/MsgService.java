@@ -277,17 +277,6 @@ public class MsgService extends Service {
     }
 
     @Override
-    public void onTaskRemoved(Intent rootIntent) {
-        // 用户从最近任务里划掉 App：服务还活着，通话状态也就还活着，
-        // 于是麦克风一直被占着。这里直接把通话拆干净。
-        try {
-            CallCenter.get(this).forceRelease();
-        } catch (Exception ignored) {
-        }
-        super.onTaskRemoved(rootIntent);
-    }
-
-    @Override
     public void onDestroy() {
         stopped = true;
         instance = null;
@@ -301,10 +290,6 @@ public class MsgService extends Service {
         } catch (Exception ignored) {
         }
         netCb = null;
-        try {
-            CallCenter.get(this).forceRelease();
-        } catch (Exception ignored) {
-        }
         closeWs();
         super.onDestroy();
     }
@@ -510,25 +495,6 @@ public class MsgService extends Service {
 
     private void handleSignal(String text) {
         if (text == null || session == null) return;
-        // 通话信令：界面不在前台时，这条连接才是唯一入口，来电要能响出来
-        if (text.contains("\"call\"")) {
-            try {
-                final Map<String, Object> cev = Json.obj(text);
-                if (cev != null && "call".equals(Json.str(cev.get("type"), ""))) {
-                    final String t = Json.str(cev.get("t"), "");
-                    Ui.ui.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            CallCenter cc = CallCenter.get(MsgService.this);
-                            cc.onHubEvent(cev);
-                            if (!"invite".equals(t)) Notifier.cancelCall(MsgService.this);
-                        }
-                    });
-                    return;
-                }
-            } catch (Exception ignored) {
-            }
-        }
         if (text.contains("keyreq")) {
             runIo(new Runnable() {
                 @Override

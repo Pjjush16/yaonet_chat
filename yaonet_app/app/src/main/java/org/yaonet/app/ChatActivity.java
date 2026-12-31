@@ -113,8 +113,7 @@ public class ChatActivity extends Activity {
     private SherpaAsr asr;
     private final AsrVoice voice = new AsrVoice();
     private LinearLayout recBar;
-    private FrameLayout recDel;              // 输入区左侧那个槽：平时=通话入口，录音时=垃圾桶
-    private Ui.Icon sideCall;                 // 槽里的电话图标
+    private FrameLayout recDel;              // 输入区左侧那个槽：只在录音时出现，点了丢掉这段
     private Ui.Icon sideTrash;                // 槽里的垃圾桶图标（录音时拧出来）
     private TextView recTime;
     private RecWave recWave;
@@ -401,13 +400,10 @@ public class ChatActivity extends Activity {
         barBottom.setGravity(Gravity.BOTTOM);
         barBottom.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 12));
 
-        // 输入区左侧那个槽（42×42 / 圆角 15）：平时是通话入口，按住说话时拧成垃圾桶。
-        // 同一个位置两种用途 —— 网页 .side-btn 的 .ic-call / .ic-trash 就是这套动作。
+        // 输入区左侧那个槽（42×42 / 圆角 15）：只在录音时出现，点它就是「丢掉这段」。
         recDel = new FrameLayout(this);
-        sideCall = Ui.icon(this, Ui.IC_CALL, 18, Ui.ACCENT);
         sideTrash = Ui.icon(this, Ui.IC_TRASH, 18, 0xFFC0453C);
         FrameLayout.LayoutParams sic = new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER);
-        recDel.addView(sideCall, sic);
         recDel.addView(sideTrash, new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER));
         recDel.setVisibility(View.GONE);
         sideTrash.setAlpha(0f);
@@ -417,12 +413,7 @@ public class ChatActivity extends Activity {
         recDel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                // 录音态下这个槽就是垃圾桶；不录音时它是通话入口
-                if (recording) {
-                    stopRec(true);
-                } else {
-                    openCallSheet();
-                }
+                stopRec(true);
             }
         });
         LinearLayout.LayoutParams rdlp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
@@ -815,24 +806,13 @@ public class ChatActivity extends Activity {
     }
 
     /**
-     * 左侧那个槽的两种形态：
-     *   平时 → 浅绿底 + 电话图标（点开选语音/视频）
-     *   录音 → 浅红底 + 垃圾桶（点一下丢掉这段录音）
-     * 图标是「拧」过去的：电话转 75° 缩掉，垃圾桶从 -75° 转回来，位移 280ms
-     * —— 和网页 .side-btn 的 transition 同一套参数。
+     * 左侧那个槽：只在录音时出现，浅红底 + 垃圾桶（点一下丢掉这段录音）。
+     * 垃圾桶从 -75° 转回来，位移 280ms —— 和网页 .side-btn 的 transition 同一套参数。
      */
     private void setSideMode(boolean rec) {
         if (recDel == null) return;
-        // 录音时第二行自己有垃圾桶，第一行左边只留通话（群聊本来就没有通话）
-        recDel.setVisibility(rec || isGroup() ? View.GONE : View.VISIBLE);
-        recDel.setBackground(rec
-                ? Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this)
-                : Ui.pressable(Ui.ACCENT_SOFT, 0xFFD5E6DB, 15, this));
-        if (sideCall != null) {
-            sideCall.animate().cancel();
-            sideCall.animate().alpha(rec ? 0f : 1f).rotation(rec ? 75f : 0f)
-                    .scaleX(rec ? 0.7f : 1f).scaleY(rec ? 0.7f : 1f).setDuration(280).start();
-        }
+        recDel.setVisibility(rec ? View.VISIBLE : View.GONE);
+        recDel.setBackground(Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this));
         if (sideTrash != null) {
             sideTrash.animate().cancel();
             sideTrash.animate().alpha(rec ? 1f : 0f).rotation(rec ? 0f : -75f)
@@ -909,65 +889,6 @@ public class ChatActivity extends Activity {
     /** 会话类型定下来之后再同步一次（进来时 kind 可能要靠接口才知道）。 */
     private void syncSide() {
         applyComposer();
-    }
-
-    /** 点电话图标：直接打语音。视频那条道暂时下线（WebRTC 视频在移动网络上不够稳）。 */
-    private void openCallSheet() {
-        if (isGroup()) return;
-        if (api == null) {
-            toast("还在连接，稍等一下");
-            return;
-        }
-        startCall("audio");
-    }
-
-    /** 单人会话才给打；群聊直接不弹。对端 id 现取一次成员表（只在点下去时查，不常驻请求）。 */
-    private void startCall(final String media) {
-        if (isGroup()) return;
-        final ImApi useApi = api;
-        if (useApi == null) {
-            toast("还在连接，稍等一下");
-            return;
-        }
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                String peer = null;
-                String err = null;
-                try {
-                    for (Object o : useApi.members(convId)) {
-                        String id = Json.str(ImApi.asMap(o).get("id"), "");
-                        if (!id.isEmpty() && !id.equals(session.userId)) {
-                            peer = id;
-                            break;
-                        }
-                    }
-                } catch (Exception e) {
-                    err = e.getMessage();
-                }
-                final String p = peer;
-                final String e2 = err;
-                Ui.ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (e2 != null) {
-                            toast("取不到对方：" + e2);
-                            return;
-                        }
-                        if (p == null) {
-                            toast("没找到对方账号");
-                            return;
-                        }
-                        Intent i = new Intent(ChatActivity.this, CallActivity.class);
-                        i.putExtra("mode", "out");
-                        i.putExtra("peer", p);
-                        i.putExtra("peer_name", title);
-                        i.putExtra("media", media);
-                        startActivity(i);
-                    }
-                });
-            }
-        });
     }
 
     /** 真进到录音态才返回 true；权限没给、模型没下全都返回 false（弹层自己弹）。 */
