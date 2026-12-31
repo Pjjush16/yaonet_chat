@@ -148,26 +148,33 @@ addEventListener('unhandledrejection', (e) => {
   .send.busy .ic-spin{opacity:1;transform:none;animation:spin .9s linear infinite}
   @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
   /* 录音面板：红点闪烁 + 实时波形 + 0:00,0 计时（照 tweb 的 voice-recording-panel） */
-  /* 侧边槽：只在录音时出现，「拧」成垃圾桶——同一个位置，两种用途 */
+  /* 底栏两行：上行「语种 + 输入框 + 发送」，下行「垃圾桶 + 波形 + 方块」（录音时出现） */
   .composer{position:relative}
-  .side-wrap{position:relative;flex:0 0 auto}
+  .lang-wrap{position:relative;flex:0 0 auto}
+  .lang-btn{height:42px;padding:0 13px;border-radius:15px;border:0;background:var(--accent-soft);color:var(--accent);
+    font-weight:600;font-size:13px;font-family:inherit;transition:transform .12s}
+  .lang-btn:active{transform:scale(.95)}
+  .lang-pop{display:none;position:absolute;left:0;bottom:calc(100% + 8px);min-width:152px;background:#fff;border-radius:14px;
+    box-shadow:0 12px 30px rgba(0,0,0,.16);padding:6px;z-index:60}
+  .lang-pop.open{display:block}
+  .lang-pop button{display:block;width:100%;text-align:left;padding:10px 12px;border:0;background:transparent;
+    border-radius:10px;font-size:14px;color:var(--ink);font-family:inherit}
+  .lang-pop button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
   .side-btn{position:relative;width:42px;height:42px;border-radius:15px;border:0;display:grid;place-items:center;
-    background:var(--accent-soft);color:var(--accent);transition:background .2s,color .2s,transform .12s}
+    background:#fbe9e7;color:#c0453c;flex:0 0 auto;transition:transform .12s}
   .side-btn:active{transform:scale(.94)}
-  .side-btn svg{position:absolute;transition:transform .28s cubic-bezier(.4,0,.2,1),opacity .2s}
-  .side-btn .ic-trash{opacity:0;transform:rotate(-75deg) scale(.7)}
-  .composer.recording .side-btn{background:#fbe9e7;color:#c0453c}
-  .composer.recording .side-btn .ic-trash{opacity:1;transform:rotate(0deg) scale(1)}
-  .rec-bar{display:none;align-items:center;gap:10px;flex:1;min-width:0;height:42px;padding:0 12px;
+  .rec-stop{width:42px;height:42px;border-radius:15px;border:0;display:grid;place-items:center;
+    background:#c0453c;color:#fff;flex:0 0 auto;transition:transform .12s}
+  .rec-stop:active{transform:scale(.94)}
+  .rec-row{display:none;gap:8px;align-items:center;padding:0 12px 10px}
+  .rec-row.show{display:flex}
+  .rec-bar{display:flex;align-items:center;gap:10px;flex:1;min-width:0;height:42px;padding:0 12px;
     border-radius:999px;background:#fff;border:1px solid var(--line)}
   .rec-dot{width:8px;height:8px;border-radius:50%;background:#e0483d;flex:0 0 auto;animation:recordBlink 1.4s infinite}
   .rec-wave{flex:1;height:36px;min-width:0;display:block}
   .rec-time{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;flex:0 0 auto}
   @keyframes recordBlink{0%{opacity:1}50%{opacity:.2}100%{opacity:1}}
-  .composer.recording{background:transparent}
-  .composer.recording #input{display:none}
-  .composer.recording .rec-bar{display:flex}
-  .composer.recording .send{background:#c0453c}
+  .composer.recording .send{opacity:.45;pointer-events:none}
   .asr-tip{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:rgba(24,38,34,.92);color:#fff;
     font-size:12.5px;padding:8px 14px;border-radius:999px;z-index:99;opacity:0;transition:opacity .2s;pointer-events:none;max-width:86vw;text-align:center}
   .asr-tip.show{opacity:1}
@@ -209,7 +216,9 @@ addEventListener('unhandledrejection', (e) => {
   .msg.sys{align-self:center;max-width:100%}
   .msg.sys .bubble{background:transparent;box-shadow:none;color:var(--muted);font-size:12.5px}
   .stamp{font-size:10.5px;color:var(--muted);margin:0 4px 2px;white-space:nowrap}
-  .composer{flex:0 0 auto;display:flex;gap:8px;align-items:flex-end;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel) 92%,transparent)}
+  .composer-wrap{flex:0 0 auto;border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel) 92%,transparent);
+    padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  .composer{display:flex;gap:8px;align-items:flex-end;padding:10px 12px 0}
   .composer textarea{flex:1;resize:none;border:1px solid var(--line);background:#fff;border-radius:18px;padding:10px 14px;max-height:120px;min-height:42px;line-height:1.45;outline:none}
   .composer textarea:focus{border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
   .send{width:42px;height:42px;border-radius:15px;background:var(--accent);color:#fff;display:grid;place-items:center;flex:0 0 auto;transition:transform .12s ease,opacity .2s}
@@ -482,24 +491,38 @@ addEventListener('unhandledrejection', (e) => {
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
     </button>
     <div class="typing" id="typing"></div>
-    <div class="composer">
-      <div class="side-wrap">
-        <button class="side-btn" id="btnSide" title="取消录音" hidden>
-          <svg class="ic-trash" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V5.4c0-.8.6-1.4 1.4-1.4h2.2c.8 0 1.4.6 1.4 1.4V7"/><path d="M6.5 7l.8 12.1c.05.8.72 1.4 1.5 1.4h6.4c.78 0 1.45-.6 1.5-1.4L17.5 7"/><path d="M10.2 11v5.6M13.8 11v5.6"/></svg>
+    <div class="composer-wrap">
+      <div class="composer">
+        <div class="lang-wrap">
+          <button class="lang-btn" id="btnLang">中文 ▾</button>
+          <div class="lang-pop" id="langPop">
+            <button data-lang="zh">中文</button>
+            <button data-lang="en">英文</button>
+            <button data-lang="ja">日语</button>
+            <button data-lang="auto">自动识别</button>
+          </div>
+        </div>
+        <textarea id="input" rows="1" placeholder="写点什么…" disabled></textarea>
+        <button class="send" id="btnSend" title="语音输入">
+          <svg class="ic-mic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="2.3" width="7" height="11.6" rx="3.5"/><path d="M5.9 11.4a6.1 6.1 0 0 0 12.2 0"/><path d="M12 18.2v3"/></svg>
+          <svg class="ic-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19.5V5.2"/><path d="M5.4 11.6 12 5l6.6 6.6"/></svg>
+          <svg class="ic-stop" width="16" height="16" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>
+          <svg class="ic-spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3a9 9 0 1 1-9 9"/></svg>
         </button>
       </div>
-      <div class="rec-bar" id="recBar">
-        <span class="rec-dot"></span>
-        <canvas class="rec-wave" id="recWave"></canvas>
-        <span class="rec-time" id="recTime">0:00,0</span>
+      <div class="rec-row" id="recRow">
+        <button class="side-btn" id="btnSide" title="取消录音">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V5.4c0-.8.6-1.4 1.4-1.4h2.2c.8 0 1.4.6 1.4 1.4V7"/><path d="M6.5 7l.8 12.1c.05.8.72 1.4 1.5 1.4h6.4c.78 0 1.45-.6 1.5-1.4L17.5 7"/><path d="M10.2 11v5.6M13.8 11v5.6"/></svg>
+        </button>
+        <div class="rec-bar" id="recBar">
+          <span class="rec-dot"></span>
+          <canvas class="rec-wave" id="recWave"></canvas>
+          <span class="rec-time" id="recTime">0:00,0</span>
+        </div>
+        <button class="rec-stop" id="btnRecStop" title="结束录音">
+          <svg width="16" height="16" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>
+        </button>
       </div>
-      <textarea id="input" rows="1" placeholder="写点什么…" disabled></textarea>
-      <button class="send" id="btnSend" title="语音输入">
-        <svg class="ic-mic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="2.3" width="7" height="11.6" rx="3.5"/><path d="M5.9 11.4a6.1 6.1 0 0 0 12.2 0"/><path d="M12 18.2v3"/></svg>
-        <svg class="ic-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19.5V5.2"/><path d="M5.4 11.6 12 5l6.6 6.6"/></svg>
-        <svg class="ic-stop" width="16" height="16" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>
-        <svg class="ic-spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3a9 9 0 1 1-9 9"/></svg>
-      </button>
     </div>
   </section>
 </div>
@@ -3023,7 +3046,6 @@ function renderHeader() {
     const on = ONLINE.has(pid);
     sub.innerHTML = `${on ? '<i class="ondot"></i>在线' : '<i class="offdot"></i>离线'} · 端到端加密`;
   }
-  $('#btnSide').hidden = true;
 }
 
 function renderEmptyChat() {
@@ -3848,7 +3870,10 @@ async function startRec() {
     REC_AC = null; REC_AN = null; REC_RAF = 0;
     const box = document.querySelector('.composer');
     if (box) box.classList.remove('recording');
-    $('#btnSide').hidden = true;
+    const row = $('#recRow');
+    if (row) row.classList.remove('show');
+    const inp = $('#input');
+    if (inp) inp.placeholder = '写点什么…';
     const cancelled = REC_CANCELLED;
     const blob = cancelled ? null : new Blob(REC_CHUNKS, { type: REC.mimeType || 'audio/webm' });
     REC = null; REC_CHUNKS = [];
@@ -3860,7 +3885,8 @@ async function startRec() {
   REC_T0 = performance.now();
   document.querySelector('.composer').classList.add('recording');
   $('#recTime').textContent = '0:00,0';
-  $('#btnSide').hidden = false;
+  $('#recRow').classList.add('show');
+  $('#input').placeholder = '正在听…说完点右侧方块';
   requestAnimationFrame(drawRecWave);
   REC_TIMER = setInterval(() => {
     const el = $('#recTime');
@@ -3917,7 +3943,11 @@ async function transcribe(blob) {
       src.buffer = b2; src.connect(off.destination); src.start();
       pcm = (await off.startRendering()).getChannelData(0);
     }
-    const res = await asr(pcm, { language: 'zh', task: 'transcribe', prompt: '以下是普通话的句子，使用简体中文和标点。' });
+    const lang = typeof asrLang === 'function' ? asrLang() : 'zh';
+    const opts = { task: 'transcribe' };
+    if (lang && lang !== 'auto') opts.language = lang;
+    if (lang === 'zh' || lang === 'auto') opts.prompt = '以下是普通话的句子，使用简体中文和标点。';
+    const res = await asr(pcm, opts);
     const text = ((res && res.text) || '').trim();
     const box = $('#input');
     if (text) {
@@ -3944,6 +3974,38 @@ async function transcribe(blob) {
     if (ok) { startRec(); return; }
     $('#sheetAsrWeb').classList.add('open');
   };
+  $('#btnRecStop').onclick = () => { if (REC) stopRec(false); };
+  $('#btnSide').onclick = () => { if (REC) stopRec(true); };
+  // 语种：网页版只有 Whisper 那一套模型，能指定语言就指定，省得短句判歪
+  const LANGS = { zh: '中文', en: '英文', ja: '日语', auto: '自动识别' };
+  const asrLang = () => {
+    try { return localStorage.getItem('yn_asr_lang') || 'zh'; } catch (e) { return 'zh'; }
+  };
+  const paintLang = () => {
+    const k = asrLang();
+    const b = $('#btnLang');
+    if (b) b.textContent = (LANGS[k] || '中文') + ' ▾';
+    document.querySelectorAll('#langPop button').forEach((x) => {
+      x.classList.toggle('on', x.dataset.lang === k);
+    });
+  };
+  $('#btnLang').onclick = (e) => {
+    e.stopPropagation();
+    $('#langPop').classList.toggle('open');
+  };
+  document.querySelectorAll('#langPop button').forEach((x) => {
+    x.onclick = (e) => {
+      e.stopPropagation();
+      try { localStorage.setItem('yn_asr_lang', x.dataset.lang); } catch (err) {}
+      paintLang();
+      $('#langPop').classList.remove('open');
+    };
+  });
+  document.addEventListener('click', () => {
+    const p = $('#langPop');
+    if (p) p.classList.remove('open');
+  });
+  paintLang();
   $('#btnAsrGetApp').onclick = () => { location.href = '/app'; };
   $('#btnAsrStay').onclick = () => {
     try { localStorage.setItem('yn_asr_ok', '1'); } catch {}
