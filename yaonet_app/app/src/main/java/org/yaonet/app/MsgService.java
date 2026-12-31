@@ -77,6 +77,21 @@ public class MsgService extends Service {
         return prefs(c).getLong(K_SIG, 0);
     }
 
+    /**
+     * 这个会话里最后一条已经弹过通知的 seq。
+     * 少这一个水位，补拉就会按「有没有未读」重弹：同一条消息每次重连、每 60 秒再来一遍，
+     * 用户听起来就是个定时器。
+     */
+    static long notifiedSeq(Context c, String cid) {
+        return prefs(c).getLong("notified:" + cid, 0);
+    }
+
+    /** 这条会话到 seq 为止都算通知过了。进了会话、或刚弹过，都往这里推。 */
+    static void markNotified(Context c, String cid, long seq) {
+        if (cid == null || cid.isEmpty() || seq <= 0) return;
+        prefs(c).edit().putLong("notified:" + cid, seq).apply();
+    }
+
     /** 服务还活着吗（进程里有没有这个实例）。 */
     static boolean isRunning() {
         return instance != null;
@@ -349,18 +364,33 @@ public class MsgService extends Service {
                         String cid = Json.str(c.get("id"), "");
                         long lastSeq = Json.num(c.get("last_seq"), 0);
                         long read = Json.num(c.get("last_read_seq"), 0);
-                        if (cid.isEmpty() || lastSeq <= read) continue;
+                        if (cid.isEmpty()) continue;
+                        if (lastSeq <= read) {                                      // 已经全部看过：水位跟上，别留旧账
+                            markNotified(MsgService.this, cid, lastSeq);
+                            continue;
+                        }
                         if (Json.num(c.get("muted"), 0) == 1) continue;            // 免打扰不弹
-                        if (cid.equals(ChatActivity.VISIBLE_CONV)) continue;        // 用户正看着
-                        if (now - Json.num(c.get("last_at"), 0) > 6 * 3600 * 1000L) continue;  // 太旧的陈账不再弹
+                        if (cid.equals(ChatActivity.VISIBLE_CONV)) {                // 用户正看着
+                            markNotified(MsgService.this, cid, lastSeq);
+                            continue;
+                        }
+                        if (now - Json.num(c.get("last_at"), 0) > 6 * 3600 * 1000L) {
+                            markNotified(MsgService.this, cid, lastSeq);            // 太旧的陈账不再弹
+                            continue;
+                        }
+                        long notified = notifiedSeq(MsgService.this, cid);
+                        if (lastSeq <= notified) continue;                          // 这一批早就响过，别再来一遍
                         List<Object> ms = api.messages(cid, Math.max(0, lastSeq - 1));
                         for (int i = ms.size() - 1; i >= 0; i--) {
                             Map<String, Object> m = ImApi.asMap(ms.get(i));
                             if (Json.num(m.get("revoked_at"), 0) != 0) continue;
+                            long sq = Json.num(m.get("seq"), lastSeq);
+                            if (sq <= notified) continue;                           // 弹过的不再弹
                             String sender = Json.str(m.get("sender_id"), "");
-                            if (sender.equals(session.userId)) continue;        // 自己在别的设备发的
-                            String[] p = PushPreview.resolve(api, session, cid,
-                                    Json.num(m.get("seq"), lastSeq), sender);
+                            if (sender.equals(session.userId)) continue;            // 自己在别的设备发的
+                            String[] p = PushPreview.resolve(api, session, cid, sq, sender);
+                            // 一次补拉只响一声：水位直接推到该会话最新，避免连弹一串
+                            markNotified(MsgService.this, cid, lastSeq);
                             prefs(MsgService.this).edit()
                                     .putLong(K_SIG, System.currentTimeMillis())
                                     .putString(K_SIG_NOTE, "后台轮询补到")
@@ -552,15 +582,23 @@ public class MsgService extends Service {
         if (convId.isEmpty()) return;
         // 先记一笔「信号到了」，再谈要不要弹——这是判断「没收到」还是「收到了没弹」的唯一依据
         prefs(this).edit().putLong(K_SIG, System.currentTimeMillis()).apply();
+        // 同一个 seq 之前已经弹过（服务端多路广播、或刚重连补拉过）：不要再响第二遍
+        if (seq > 0 && seq <= notifiedSeq(this, convId)) {
+            prefs(this).edit().putString(K_SIG_NOTE, "seq=" + seq + " 已弹过，不重复响").apply();
+            return;
+        }
         if (senderId != null && senderId.equals(session.userId)) {
+            markNotified(this, convId, seq);
             prefs(this).edit().putString(K_SIG_NOTE, "自己设备发的，不弹").apply();
             return;
         }
         if (convId.equals(ChatActivity.VISIBLE_CONV)) {             // 用户正在看，不打扰
+            markNotified(this, convId, seq);
             prefs(this).edit().putString(K_SIG_NOTE, "正看着这个会话，不弹").apply();
             return;
         }
         long now = System.currentTimeMillis();
+        markNotified(this, convId, seq);                                  // 先记下水位，再弹
         if (now - lastNotifyAt < 1200) return;                            // 多路推送去重
         lastNotifyAt = now;
 

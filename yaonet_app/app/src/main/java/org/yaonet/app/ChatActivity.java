@@ -216,8 +216,10 @@ public class ChatActivity extends Activity {
         VISIBLE_CONV = convId;
         // 从权限弹窗、锁屏、别的页面回来：底栏按当前状态重算一次，不留半截
         applyComposer();
-        // 进来看了：这个会话那条通知必须撤掉，别留在通知栏里
+        // 进来看了：这个会话那条通知必须撤掉，别留在通知栏里；
+        // 同时把「已经通知到哪」推上去，否则退出去以后补拉还会把它重弹一次
         Notifier.clearConv(this, convId);
+        if (lastSeq > 0) MsgService.markNotified(this, convId, lastSeq);
         // 常驻通知退回「正在后台监听」（关了后台连接就没这条通知）
         if (MsgService.isEnabled(this)) Notifier.idle(this);
         connectWs();
@@ -2003,6 +2005,7 @@ public class ChatActivity extends Activity {
                 addBubble(text, sender.equals(session.userId), at, seq, sender);
             }
             api.markRead(convId, lastSeq);
+            MsgService.markNotified(this, convId, lastSeq);
             if (initial) {
                 final boolean none = msgs.isEmpty();
                 Ui.ui.post(new Runnable() {
