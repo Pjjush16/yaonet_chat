@@ -113,8 +113,7 @@ public class ChatActivity extends Activity {
     private SherpaAsr asr;
     private final AsrVoice voice = new AsrVoice();
     private LinearLayout recBar;
-    private FrameLayout recDel;              // 输入区左侧那个槽：只在录音时出现，点了丢掉这段
-    private Ui.Icon sideTrash;                // 槽里的垃圾桶图标（录音时拧出来）
+    private TextView langBtn;                 // 输入区左侧：语种选择器（中文 / 英文 / 多语种…）
     private TextView recTime;
     private RecWave recWave;
     private View recDot;
@@ -400,25 +399,21 @@ public class ChatActivity extends Activity {
         barBottom.setGravity(Gravity.BOTTOM);
         barBottom.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 12));
 
-        // 输入区左侧那个槽（42×42 / 圆角 15）：只在录音时出现，点它就是「丢掉这段」。
-        recDel = new FrameLayout(this);
-        sideTrash = Ui.icon(this, Ui.IC_TRASH, 18, 0xFFC0453C);
-        FrameLayout.LayoutParams sic = new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER);
-        recDel.addView(sideTrash, new FrameLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18), Gravity.CENTER));
-        recDel.setVisibility(View.GONE);
-        sideTrash.setAlpha(0f);
-        sideTrash.setRotation(-75f);
-        sideTrash.setScaleX(0.7f);
-        sideTrash.setScaleY(0.7f);
-        recDel.setOnClickListener(new View.OnClickListener() {
+        // 输入框左侧：语种选择器。录音时想换语言，点一下就地切，不用跑设置页。
+        langBtn = Ui.text(this, shortName(AsrModel.sel(this)) + " ▾", 13f, Ui.ACCENT, Typeface.BOLD);
+        langBtn.setGravity(Gravity.CENTER);
+        langBtn.setPadding(Ui.dp(this, 13), 0, Ui.dp(this, 13), 0);
+        langBtn.setBackground(Ui.pressable(Ui.ACCENT_SOFT, 0xFFD5E6DB, 15, this));
+        langBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                stopRec(true);
+                openLangPop();
             }
         });
-        LinearLayout.LayoutParams rdlp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
-        rdlp.rightMargin = Ui.dp(this, 8);
-        barBottom.addView(recDel, rdlp);
+        LinearLayout.LayoutParams lglp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 42));
+        lglp.rightMargin = Ui.dp(this, 8);
+        barBottom.addView(langBtn, lglp);
 
         FrameLayout field = new FrameLayout(this);
         fieldBox = field;
@@ -725,9 +720,9 @@ public class ChatActivity extends Activity {
     /** 长按录音时手指是否落在左边垃圾桶上（外扩 14dp，手指比图标粗）。 */
     private boolean overTrash(MotionEvent e) {
         /*
-         * 垃圾桶已经搬到第二行那颗 recTrash 上（录音时左槽是隐藏的）。
-         * 之前这里还在量 recDel 的矩形，而 recDel 一录音就 GONE，
-         * getWidth() 是 0、坐标也早过期 —— 于是拖到底下垃圾桶永远判不到。
+         * 垃圾桶在第二行那颗 recTrash 上（第一行左边现在是语种按钮，不再放垃圾桶）。
+         * 旧版这里量的是第一行的槽，而那个槽一录音就 GONE、getWidth() 是 0，
+         * 坐标也早过期 —— 于是拖到底下垃圾桶永远判不到。
          */
         View box = recTrash;
         if (box == null || !recording) return false;
@@ -806,21 +801,6 @@ public class ChatActivity extends Activity {
     }
 
     /**
-     * 左侧那个槽：只在录音时出现，浅红底 + 垃圾桶（点一下丢掉这段录音）。
-     * 垃圾桶从 -75° 转回来，位移 280ms —— 和网页 .side-btn 的 transition 同一套参数。
-     */
-    private void setSideMode(boolean rec) {
-        if (recDel == null) return;
-        recDel.setVisibility(rec ? View.VISIBLE : View.GONE);
-        recDel.setBackground(Ui.pressable(0xFFFBE9E7, 0xFFF3D6D2, 15, this));
-        if (sideTrash != null) {
-            sideTrash.animate().cancel();
-            sideTrash.animate().alpha(rec ? 1f : 0f).rotation(rec ? 0f : -75f)
-                    .scaleX(rec ? 1f : 0.7f).scaleY(rec ? 1f : 0.7f).setDuration(280).start();
-        }
-    }
-
-    /**
      * 底栏的唯一状态源：输入框 / 录音条 / 左侧槽 / 发送键，每次都由这一个函数一起定。
      *
      * 以前是 enterRec 逐条改、leaveRecUi 再逐条改回来，中间任何一步没跑到（异常、
@@ -863,7 +843,6 @@ public class ChatActivity extends Activity {
                 input.setHint("写点什么…");
             }
         }
-        setSideMode(recording);
         if (sendBox != null) {
             /*
              * 只淡出，绝不能 setEnabled(false)：那颗键正被手指按着的时候把它关掉，
@@ -889,6 +868,153 @@ public class ChatActivity extends Activity {
     /** 会话类型定下来之后再同步一次（进来时 kind 可能要靠接口才知道）。 */
     private void syncSide() {
         applyComposer();
+    }
+
+    /** 语种按钮上的字：短到不挤，又能一眼认出是哪种语言。 */
+    private static String shortName(AsrModel m) {
+        String n = m == null ? "" : m.name;
+        if (n.startsWith("中文")) return "中文";
+        if (n.startsWith("英文")) return "英文";
+        if (n.startsWith("中英")) return "中英";
+        if (n.startsWith("多语种")) return "多语种";
+        return n.length() > 4 ? n.substring(0, 4) : n;
+    }
+
+    private void syncLangBtn() {
+        if (langBtn == null) return;
+        langBtn.setText(shortName(AsrModel.sel(this)) + " ▾");
+    }
+
+    /** 底栏点语种：常说的几种列出来，已下载的点了立刻生效，没下的就地开始下。 */
+    private void openLangPop() {
+        if (langBtn == null) return;
+        final String[] ids = {"tiny-zh", "tiny-yue", "tiny-ja", "tiny-ko",
+                "bien", "en", "tiny-en-es-it-pt", "whisper"};
+        final LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 16, this));
+        card.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        final String cur = AsrModel.selId(this);
+        final int w = Ui.dp(this, 236);
+        final android.widget.PopupWindow pop = new android.widget.PopupWindow(
+                card, w, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        pop.setBackgroundDrawable(Ui.round(0xFFFFFFFF, 16, this));
+        pop.setOutsideTouchable(true);
+        pop.setElevation(Ui.dp(this, 12));
+        for (int i = 0; i < ids.length; i++) {
+            final AsrModel m = AsrModel.byId(ids[i]);
+            final boolean on = m.id.equals(cur);
+            final boolean has = AsrDownload.complete(this, m);
+            LinearLayout r = Ui.row(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
+            if (on) r.setBackground(Ui.round(0xFFF1F7F4, 12, this));
+            TextView n = Ui.text(this, m.name, 14.5f, on ? Ui.ACCENT : Ui.TEXT,
+                    on ? Typeface.BOLD : Typeface.NORMAL);
+            r.addView(n, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            String tag = has ? (on ? "使用中" : "") : AsrDownload.human(m.total());
+            if (!tag.isEmpty()) {
+                TextView st = Ui.text(this, tag, 11.5f, Ui.SUB, Typeface.NORMAL);
+                st.setPadding(Ui.dp(this, 8), 0, 0, 0);
+                r.addView(st);
+            }
+            r.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    pop.dismiss();
+                    if (has) {
+                        switchAsrModel(m);
+                    } else {
+                        confirmDownload(m);
+                    }
+                }
+            });
+            card.addView(r);
+        }
+        card.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        pop.showAsDropDown(langBtn, 0, -(langBtn.getHeight() + card.getMeasuredHeight()));
+    }
+
+    /** 切语种：引擎按新模型重建；正在录音也不打断采集，已出的字留在输入框里接着说。 */
+    private void switchAsrModel(final AsrModel m) {
+        if (m == null || m.id.equals(AsrModel.selId(this))) {
+            syncLangBtn();
+            return;
+        }
+        if (!AsrDownload.complete(this, m)) {
+            confirmDownload(m);
+            return;
+        }
+        AsrModel.select(this, m.id);
+        SherpaAsr.dropCache();
+        if (asr != null) {
+            try {
+                asr.liveAbort();
+            } catch (Throwable ignored) {
+            }
+        }
+        asr = null;
+        if (recording) {
+            livePrefix = input == null ? "" : input.getText().toString().trim();
+            liveAsr = SherpaAsr.liveReady(this);
+            if (liveAsr) {
+                asr = new SherpaAsr(this, asrListener);
+                asr.liveStart();
+                tip("已切到" + m.name + "，接着说", 1600);
+            } else {
+                tip("已切到" + m.name + "（整段识别，松手才出字）", 1800);
+            }
+            applyComposer();
+        } else {
+            tip("语音已切到" + m.name, 1400);
+            // 进页面时的预热是按旧模型做的，这里重新热一遍，点话筒就不用等
+            asr = new SherpaAsr(this, asrListener);
+            asr.warm();
+        }
+        syncLangBtn();
+    }
+
+    private void confirmDownload(final AsrModel m) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.round(0xFFFFFFFF, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 10));
+        card.addView(Ui.text(this, "切换到「" + m.name + "」？", 16.5f, Ui.TEXT, Typeface.BOLD));
+        TextView body = Ui.text(this, "这个语种还没下载，要先下 " + AsrDownload.human(m.total())
+                + "。下完自动切过去，识别全在本机跑，音频不出设备。", 13.5f, Ui.SUB, Typeface.NORMAL);
+        body.setLineSpacing(Ui.dp(this, 5), 1f);
+        body.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 14));
+        card.addView(body);
+        TextView go = Ui.text(this, "下载并切换（" + AsrDownload.human(m.total()) + "）",
+                14.5f, 0xFFFFFFFF, Typeface.BOLD);
+        go.setGravity(Gravity.CENTER);
+        go.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        go.setBackground(Ui.pressable(Ui.ACCENT, 0xFF24493C, 14, this));
+        go.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+                downloadModel(m);
+            }
+        });
+        card.addView(go);
+        TextView later = Ui.text(this, "再说", 13.5f, Ui.SUB, Typeface.NORMAL);
+        later.setGravity(Gravity.CENTER);
+        later.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+        later.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        card.addView(later);
+        d.setContentView(card);
+        d.show();
+        if (d.getWindow() != null) {
+            d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            d.getWindow().setLayout(Ui.dp(this, 320), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     /** 真进到录音态才返回 true；权限没给、模型没下全都返回 false（弹层自己弹）。 */
@@ -1222,7 +1348,7 @@ public class ChatActivity extends Activity {
             @Override
             public void onClick(View v) {
                 d.dismiss();
-                downloadModel();
+                downloadModel(AsrModel.sel(ChatActivity.this));
             }
         });
         card.addView(go);
@@ -1244,14 +1370,14 @@ public class ChatActivity extends Activity {
         }
     }
 
-    private void downloadModel() {
-        tip("开始下载语音模型…", 0);
+    private void downloadModel(final AsrModel m) {
+        tip("开始下载 " + m.name + "…", 0);
         Ui.io.execute(new Runnable() {
             @Override
             public void run() {
                 final int[] lastPct = {-1};
                 try {
-                    AsrDownload.download(ChatActivity.this, AsrModel.sel(ChatActivity.this), new AsrDownload.Progress() {
+                    AsrDownload.download(ChatActivity.this, m, new AsrDownload.Progress() {
                         @Override
                         public void onTick(long done, long total, int index, String name) {
                             final int pct = (int) (done * 100 / Math.max(1, total));
@@ -1261,7 +1387,7 @@ public class ChatActivity extends Activity {
                             Ui.ui.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    tip("下载语音模型 " + (idx + 1) + "/" + AsrModel.sel(ChatActivity.this).files.length
+                                    tip("下载语音模型 " + (idx + 1) + "/" + m.files.length
                                             + " · " + pct + "%", 0);
                                 }
                             });
@@ -1280,7 +1406,7 @@ public class ChatActivity extends Activity {
                     Ui.ui.post(new Runnable() {
                         @Override
                         public void run() {
-                            tip("语音模型已就绪", 1400);
+                            switchAsrModel(m);
                         }
                     });
                 } catch (final Exception e) {
