@@ -150,8 +150,8 @@ addEventListener('unhandledrejection', (e) => {
   /* 录音面板：红点闪烁 + 实时波形 + 0:00,0 计时（照 tweb 的 voice-recording-panel） */
   /* 底栏两行：上行「语种 + 输入框 + 发送」，下行「垃圾桶 + 波形 + 方块」（录音时出现） */
   .composer{position:relative}
-  .lang-wrap{position:relative;flex:0 0 auto;visibility:hidden}
-  .composer.recording .lang-wrap{visibility:visible}
+  .lang-wrap{position:relative;flex:0 0 auto;display:none}
+  .composer.recording .lang-wrap{display:block}
   .lang-btn{height:42px;padding:0 13px;border-radius:15px;border:0;background:var(--accent-soft);color:var(--accent);
     font-weight:600;font-size:13px;font-family:inherit;transition:transform .12s}
   .lang-btn:active{transform:scale(.95)}

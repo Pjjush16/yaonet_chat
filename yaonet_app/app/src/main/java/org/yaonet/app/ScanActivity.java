@@ -36,7 +36,11 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
 import com.google.zxing.MultiFormatReader;
+import com.google.zxing.LuminanceSource;
 import com.google.zxing.PlanarYUVLuminanceSource;
+import com.google.zxing.RGBLuminanceSource;
+import com.google.zxing.common.GlobalHistogramBinarizer;
+import androidx.camera.core.FocusMeteringAction;
 import com.google.zxing.Result;
 import com.google.zxing.common.HybridBinarizer;
 
@@ -64,6 +68,13 @@ public class ScanActivity extends Activity implements LifecycleOwner {
     private boolean handled = false;
     private ImApi api;
     private Session session;
+    private androidx.camera.core.Camera cam;      // 对焦、手电都要碰它
+    private boolean torch;
+    private int missFrames;
+    private final android.os.Handler focusTick = new android.os.Handler(android.os.Looper.getMainLooper());
+    private TextView albumBtn;
+    private TextView torchBtn;
+    private static final int REQ_PICK = 77;
 
     @Override
     public Lifecycle getLifecycle() {
@@ -146,7 +157,39 @@ public class ScanActivity extends Activity implements LifecycleOwner {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hl.gravity = Gravity.BOTTOM;
         hl.bottomMargin = Ui.dp(this, 56);
+        hl.bottomMargin = Ui.dp(this, 78);
         root.addView(hint, hl);
+
+        // 底部两颗兜底：拍不到就选相册里的图；暗光二维码要补光
+        LinearLayout tools = Ui.row(this);
+        tools.setGravity(Gravity.CENTER);
+        albumBtn = pill("从相册选图");
+        albumBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickAlbum();
+            }
+        });
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        al.rightMargin = Ui.dp(this, 10);
+        tools.addView(albumBtn, al);
+
+        torchBtn = pill("打开手电");
+        torchBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleTorch();
+            }
+        });
+        tools.addView(torchBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams tl2 = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl2.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        tl2.bottomMargin = Ui.dp(this, 20);
+        root.addView(tools, tl2);
 
         setContentView(root);
 
@@ -193,13 +236,15 @@ public class ScanActivity extends Activity implements LifecycleOwner {
                     analysis.setAnalyzer(io, new ImageAnalysis.Analyzer() {
                         @Override
                         public void analyze(@NonNull ImageProxy img) {
+                            boolean tookCode = false;
                             try {
-                                if (handled || !busy.compareAndSet(false, true)) return;
+                                if (handled) return;
                                 Result r = decode(img);
                                 if (r != null && r.getText() != null) {
                                     String token = tokenOf(r.getText());
                                     if (token != null) {
                                         handled = true;
+                                        tookCode = true;
                                         final String tk = token;
                                         runOnUiThread(new Runnable() {
                                             @Override
@@ -207,18 +252,35 @@ public class ScanActivity extends Activity implements LifecycleOwner {
                                                 askJoin(tk);
                                             }
                                         });
+                                        return;
                                     }
                                 }
-                            } catch (Exception ignored) {
+                                // 一直扫不到就换个说法，别让人死盯着一个不动的提示
+                                if (!handled && ++missFrames == 40) {
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (!handled) {
+                                                hint.setText("还没扫到：靠近一点，或者调亮对方屏幕");
+                                                hint.setTextColor(0xFFFFE0A3);
+                                            }
+                                        }
+                                    });
+                                }
+                            } catch (Throwable ignored) {
                             } finally {
-                                busy.set(false);
+                                // 以前这里在 busy 竞争失败时直接 return，帧不还回去，几次之后相机就卡死了
                                 img.close();
+                                if (tookCode) missFrames = 0;
                             }
                         }
                     });
 
                     provider.unbindAll();
-                    provider.bindToLifecycle(ScanActivity.this, CameraSelector.DEFAULT_BACK_CAMERA, pv, analysis);
+                    cam = provider.bindToLifecycle(
+                            ScanActivity.this, CameraSelector.DEFAULT_BACK_CAMERA, pv, analysis);
+                    focusTick.removeCallbacks(focusLoop);
+                    focusTick.post(focusLoop);      // 近距扫码靠的就是不停重新对焦
                 } catch (Exception e) {
                     hint.setText("相机打不开：" + e.getMessage());
                 }
@@ -228,23 +290,68 @@ public class ScanActivity extends Activity implements LifecycleOwner {
 
     /** 帧里找二维码：只取 Y 平面做灰度，够 QR 用，也省一次彩色转换。 */
     private Result decode(ImageProxy img) {
-        ImageProxy.PlaneProxy[] planes = img.getPlanes();
-        if (planes.length == 0) return null;
-        ByteBuffer buf = planes[0].getBuffer();
-        int rowStride = planes[0].getRowStride();
-        int w = img.getWidth(), h = img.getHeight();
-        if (rowStride < w) rowStride = w;
-        byte[] data = new byte[buf.remaining()];
-        buf.get(data);
-        PlanarYUVLuminanceSource src = new PlanarYUVLuminanceSource(data, rowStride, h, 0, 0, w, h, false);
-        BinaryBitmap bmp = new BinaryBitmap(new HybridBinarizer(src));
+        if (img.getFormat() == android.graphics.ImageFormat.YUV_420_888) {
+            ImageProxy.PlaneProxy[] planes = img.getPlanes();
+            if (planes.length > 0) {
+                ByteBuffer buf = planes[0].getBuffer();
+                int rowStride = planes[0].getRowStride();
+                int w = img.getWidth(), h = img.getHeight();
+                if (rowStride < w) rowStride = w;
+                byte[] data = new byte[buf.remaining()];
+                buf.get(data);
+                int rows = data.length / Math.max(1, rowStride);
+                if (rows < h) h = rows;                       // 缓冲比声明的高度短时，别越界
+                PlanarYUVLuminanceSource src =
+                        new PlanarYUVLuminanceSource(data, rowStride, h, 0, 0, w, h, false);
+                Result r = tryDecode(src);
+                if (r != null) return r;
+                // 少数设备把帧给成横的，转一次再试
+                try {
+                    r = tryDecode(src.rotateCounterClockwise());
+                } catch (Throwable ignored) {
+                }
+                return r;
+            }
+        }
+        // 万一是 RGBA 输出（预览共用 surface 时会发生）：直接按像素转灰度
         try {
-            return reader.decodeWithState(bmp);
-        } catch (Exception e) {
+            int w = img.getWidth(), h = img.getHeight();
+            ByteBuffer b = img.getPlanes()[0].getBuffer();
+            int rowStride = img.getPlanes()[0].getRowStride();
+            byte[] row = new byte[rowStride];
+            int[] px = new int[w * h];
+            for (int y = 0; y < h; y++) {
+                b.position(y * rowStride);
+                b.get(row, 0, Math.min(rowStride, b.remaining()));
+                for (int x = 0; x < w; x++) {
+                    int i = x * 4;
+                    if (i + 2 < row.length) {
+                        int r0 = row[i] & 0xFF, g0 = row[i + 1] & 0xFF, b0 = row[i + 2] & 0xFF;
+                        px[y * w + x] = 0xFF000000 | ((r0 * 77 + g0 * 150 + b0 * 29) >> 8) * 0x010101;
+                    }
+                }
+            }
+            return tryDecode(new RGBLuminanceSource(w, h, px));
+        } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    /** 两种二值化都试一遍：印刷/屏幕码对它们的敏感度不一样，单靠 Hybrid 会漏。 */
+    private Result tryDecode(LuminanceSource src) {
+        try {
+            return reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(src)));
+        } catch (Throwable ignored) {
         } finally {
             reader.reset();
         }
+        try {
+            return reader.decodeWithState(new BinaryBitmap(new GlobalHistogramBinarizer(src)));
+        } catch (Throwable ignored) {
+        } finally {
+            reader.reset();
+        }
+        return null;
     }
 
     /** 只认自家的东西：邀请链接里的 ?join=，或者是有人直接把令牌发你。 */
@@ -450,6 +557,101 @@ public class ScanActivity extends Activity implements LifecycleOwner {
         return b;
     }
 
+    /** 取景页底部那颗胶囊按钮。 */
+    private TextView pill(String text) {
+        TextView t = Ui.text(this, text, 13, 0xFFFFFFFF, Ui.W600);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(Ui.pressable(0x33FFFFFF, 0x66FFFFFF, 20, this));
+        t.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        return t;
+    }
+
+    /**
+     * 手机对着另一台手机的屏幕扫，距离通常在 10–25cm，正是最容易失焦的区间。
+     * 每 1.5 秒重新触发一次中心对焦（AF+AE），比指望连续对焦自己认准更靠谱。
+     */
+    private final Runnable focusLoop = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                if (cam != null && preview != null) {
+                    FocusMeteringAction act = new FocusMeteringAction.Builder(
+                            preview.getMeteringPointFactory().createPoint(0.5f, 0.5f),
+                            FocusMeteringAction.FLAG_AF | FocusMeteringAction.FLAG_AE)
+                            .setAutoCancelDuration(2, java.util.concurrent.TimeUnit.SECONDS)
+                            .build();
+                    cam.getCameraControl().startFocusAndMetering(act);
+                }
+            } catch (Throwable ignored) {
+            }
+            focusTick.postDelayed(this, 1500);
+        }
+    };
+
+    private void toggleTorch() {
+        try {
+            if (cam == null) {
+                toast("相机还没准备好");
+                return;
+            }
+            torch = !torch;
+            cam.getCameraControl().enableTorch(torch);
+            if (torchBtn != null) torchBtn.setText(torch ? "关闭手电" : "打开手电");
+        } catch (Throwable t) {
+            torch = false;
+            toast("这台设备的相机不支持手电");
+        }
+    }
+
+    private void pickAlbum() {
+        try {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.setType("image/*");
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(i, REQ_PICK);
+        } catch (Throwable t) {
+            toast("打不开相册");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_PICK || res != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            android.graphics.Bitmap bmp = android.provider.MediaStore.Images.Media
+                    .getBitmap(getContentResolver(), data.getData());
+            if (bmp == null) {
+                toast("这张图读不出来");
+                return;
+            }
+            int w = bmp.getWidth(), h = bmp.getHeight();
+            if (w > 1400 || h > 1400) {
+                float f = 1400f / Math.max(w, h);
+                bmp = android.graphics.Bitmap.createScaledBitmap(bmp,
+                        Math.max(1, (int) (w * f)), Math.max(1, (int) (h * f)), true);
+                w = bmp.getWidth();
+                h = bmp.getHeight();
+            }
+            int[] px = new int[w * h];
+            bmp.getPixels(px, 0, w, 0, 0, w, h);
+            Result r = tryDecode(new RGBLuminanceSource(w, h, px));
+            String token = r == null || r.getText() == null ? null : tokenOf(r.getText());
+            if (token == null) {
+                toast("图里没找到可用的邀请码");
+                return;
+            }
+            handled = true;
+            askJoin(token);
+        } catch (Throwable t) {
+            toast("这张图读不出来");
+        }
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
     private void stopCamera() {
         try {
             if (analysis != null) analysis.clearAnalyzer();
@@ -483,6 +685,7 @@ public class ScanActivity extends Activity implements LifecycleOwner {
 
     @Override
     protected void onDestroy() {
+        focusTick.removeCallbacksAndMessages(null);
         stopCamera();
         lifecycle.setCurrentState(Lifecycle.State.DESTROYED);
         io.shutdownNow();

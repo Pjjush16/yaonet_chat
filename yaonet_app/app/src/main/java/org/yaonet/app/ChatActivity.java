@@ -830,7 +830,7 @@ public class ChatActivity extends Activity {
         }
         if (langBtn != null) {
             // 平时不占视线，录音时才在垃圾桶正上方露出来（INVISIBLE 占位，输入框宽度不跳）
-            langBtn.setVisibility(recording ? View.VISIBLE : View.INVISIBLE);
+            langBtn.setVisibility(recording ? View.VISIBLE : View.GONE);
         }
         showRecRow(recording);
         // recBar 建的时候是 GONE（当时它还挂在输入栏里），挪进第二行后必须跟着放出来，
