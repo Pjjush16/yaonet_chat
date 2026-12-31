@@ -50,8 +50,8 @@ public class MsgService extends Service {
     private static volatile boolean uiVisible = false;
     private static volatile MsgService instance;
 
-    private Session session;
-    private ImApi api;
+    private volatile Session session;
+    private volatile ImApi api;
     private Ws ws;
     private volatile boolean stopped = false;
     private long lastNotifyAt = 0;
@@ -165,6 +165,8 @@ public class MsgService extends Service {
         syncNow();
     }
 
+    private int beats = 0;
+
     /** 每 30 秒留一个时间戳：回到界面时能看出服务在后台到底活到了几点。 */
     private void startBeat() {
         Ui.ui.postDelayed(new Runnable() {
@@ -173,6 +175,14 @@ public class MsgService extends Service {
                 prefs(MsgService.this).edit()
                         .putLong(K_BEAT, System.currentTimeMillis())
                         .apply();
+                beats++;
+                // 长连接要是建不起来（国内网络干扰 wss 很常见），每 60 秒用普通 HTTP 补一次。
+                // 通知必须到，不能等用户自己回到界面才发现有人找过他。
+                if (beats % 2 == 0 && !uiVisible && !stopped && isEnabled(MsgService.this)
+                        && (ws == null || !ws.isOpen())) {
+                    if (session == null) session = Session.load();
+                    if (session != null) catchUp();
+                }
                 Ui.ui.postDelayed(this, 30000);
             }
         }, 1000);
@@ -302,6 +312,17 @@ public class MsgService extends Service {
         }
         if (session == null) session = Session.load();
         if (session == null) return;
+        // 手上的票可能是登录时那张短效票，界面后来换成了 30 天的 sid 并写盘。
+        // 服务是长活的，不重新读一次就会一直拿着一把作废的钥匙去握手，每次都 401。
+        Session fresh = Session.load();
+        if (fresh != null && fresh.accessToken != null
+                && !fresh.accessToken.equals(session.accessToken)) {
+            closeWs();
+            session = fresh;
+            synchronized (this) {
+                api = null;
+            }
+        }
         if (ws == null || !ws.isOpen()) {
             closeWs();
             openWs();
@@ -337,6 +358,10 @@ public class MsgService extends Service {
                             if (sender.equals(session.userId)) continue;        // 自己在别的设备发的
                             String[] p = PushPreview.resolve(api, session, cid,
                                     Json.num(m.get("seq"), lastSeq), sender);
+                            prefs(MsgService.this).edit()
+                                    .putLong(K_SIG, System.currentTimeMillis())
+                                    .putString(K_SIG_NOTE, "后台轮询补到")
+                                    .apply();
                             Notifier.message(MsgService.this, cid, p[0], p[1]);
                             break;
                         }

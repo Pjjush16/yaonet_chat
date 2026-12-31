@@ -1049,6 +1049,7 @@ public class MainActivity extends Activity {
         final long beatAt = MsgService.lastBeat(this);
         String bgSub = (MsgService.isRunning() ? "服务在跑" : "服务没在跑")
                 + " · 心跳 " + bgTime(beatAt)
+                + " · 连 " + bgTime(MsgService.lastUpAt(this))
                 + " · 推送 " + bgTime(sigAt);
         g4.addView(meRow3(Ui.IC_CHAT, "后台连接", bgSub, bgRight, bgColor,
                 new View.OnClickListener() {
