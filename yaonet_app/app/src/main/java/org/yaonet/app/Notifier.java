@@ -150,9 +150,10 @@ final class Notifier {
         boolean fsOk = true;
         if (Build.VERSION.SDK_INT >= 34) {
             try {
-                fsOk = nm.canUseFullScreenIntent();
+                Object v = NotificationManager.class.getMethod("canUseFullScreenIntent").invoke(nm);
+                fsOk = !(v instanceof Boolean) || (Boolean) v;
             } catch (Throwable ignored) {
-                fsOk = true;
+                // 反射失败就当可用，让系统自己决定
             }
         }
         if (fsOk) {
