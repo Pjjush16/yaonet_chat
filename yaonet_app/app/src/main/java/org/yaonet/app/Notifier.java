@@ -138,18 +138,31 @@ final class Notifier {
     }
 
     static Notification idleNotification(Context c) {
-        // 别写「当前没有新消息」：这条常驻通知是后台服务活着的凭证，它并不知道有没有新消息，
-        // 一旦真有消息弹在旁边，就变成「没有新消息 + 三条新消息」自相矛盾。
-        return build(c, CH_BG, "YAONET", "正在后台监听", null, false, true);
+        return idleNotification(c, null);
+    }
+
+    /**
+     * 别写「当前没有新消息」：这条常驻通知是后台服务活着的凭证，它并不知道有没有新消息，
+     * 一旦真有消息弹在旁边，就变成「没有新消息 + 三条新消息」自相矛盾。
+     * sub 非空时用它（断开时把原因直接写到通知栏，不用开 App 才看得到）。
+     */
+    static Notification idleNotification(Context c, String sub) {
+        String text = (sub == null || sub.isEmpty()) ? "正在后台监听" : sub;
+        return build(c, CH_BG, "YAONET", text, null, false, true);
     }
 
     /** 空闲态：没消息，或者用户已经进会话看了。 */
     static void idle(Context c) {
+        idle(c, null);
+    }
+
+    /** sub 非空时把它当副标题：长连接断了就把原因摆到通知栏上。 */
+    static void idle(Context c, String sub) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         ensureChannels(c);
         try {
-            nm.notify(ID, idleNotification(c));
+            nm.notify(ID, idleNotification(c, sub));
         } catch (Exception ignored) {
         }
     }

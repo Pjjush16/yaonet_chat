@@ -181,7 +181,10 @@ public class MsgService extends Service {
                 if (beats % 2 == 0 && !uiVisible && !stopped && isEnabled(MsgService.this)
                         && (ws == null || !ws.isOpen())) {
                     if (session == null) session = Session.load();
-                    if (session != null) catchUp();
+                    if (session != null) {
+                        syncNow();                                  // 先把长连接重新建起来
+                        if (ws == null || !ws.isOpen()) catchUp();  // 还是不成，这一轮才用 HTTP 兜底
+                    }
                 }
                 Ui.ui.postDelayed(this, 30000);
             }
@@ -397,6 +400,7 @@ public class MsgService extends Service {
                             .putLong(K_UP, upAt)
                             .remove(K_WHY)
                             .apply();
+                    idleText(null);
                     // 重新接上就可能漏了消息：立刻拉一次，别等用户点进来
                     catchUp();
                 }
@@ -415,20 +419,40 @@ public class MsgService extends Service {
                             .putLong(K_DOWN, System.currentTimeMillis())
                             .putString(K_WHY, lastErr)
                             .apply();
-                    if (stopped || uiVisible) return;
-                    // 退避重连：5s → 10s → 20s → 40s → 60s 封顶。
-                    // 以前固定 5 秒，弱网或服务端抖动时会一直高频重试，也更容易被系统限流。
-                    int n = Math.min(fails, 4);
-                    fails++;
-                    long delay = Math.min(60000L, 5000L << n);
-                    Ui.ui.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            syncNow();
-                        }
-                    }, delay);
+                    retryLater();
                 }
             });
+        } catch (Exception e) {
+            // 这里是过去最要命的一段静默：建连本身抛异常时既不记原因、也不重连，
+            // 从此就只剩心跳里那 60 秒一次的 HTTP 补拉——用户看到的就是「服务器推不到，只能轮询」。
+            lastErr = "连接失败：" + e;
+            prefs(this).edit()
+                    .putLong(K_DOWN, System.currentTimeMillis())
+                    .putString(K_WHY, lastErr)
+                    .apply();
+            idleText("未连接 · " + e.getClass().getSimpleName());
+            retryLater();
+        }
+    }
+
+    /** 退避重连：5s → 10s → 20s → 40s → 60s 封顶（固定 5 秒会在弱网下把系统限流招来）。 */
+    private void retryLater() {
+        if (stopped || uiVisible) return;
+        int n = Math.min(fails, 4);
+        fails++;
+        long delay = Math.min(60000L, 5000L << n);
+        Ui.ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                syncNow();
+            }
+        }, delay);
+    }
+
+    /** 常驻通知的副标题：连上了就说监听中，断了就把原因直接写出来。 */
+    private void idleText(String sub) {
+        try {
+            Notifier.idle(this, sub);
         } catch (Exception ignored) {
         }
     }
