@@ -535,17 +535,21 @@ public final class CallCenter {
     }
 
     private void openIncomingUi() {
-        boolean opened = false;
+        // 先把通知发出去：这是唯一不会被系统静默拦掉的通道。
+        // 后台启动 Activity 被拦时 startActivity() 不抛异常、只是没反应，
+        // 以前靠 try/catch 判断「有没有打开」会误判成成功，于是通知也被跳过 —— 结果什么都没有。
+        try {
+            Notifier.incomingCall(app, peerName, media);
+        } catch (Throwable ignored) {
+        }
         try {
             android.content.Intent i = new android.content.Intent(app, CallActivity.class);
             i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
             i.putExtra("mode", "in");
             app.startActivity(i);
-            opened = true;
-        } catch (Exception ignored) {
-            // 后台启动 Activity 被系统拦下（Android 10+）
+        } catch (Throwable ignored) {
+            // 真正的拦下（部分 ROM 会抛 SecurityException）也不要紧，上面那条通知还在
         }
-        if (!opened) Notifier.incomingCall(app, peerName, media);
     }
 
     // ================= 内部：媒体 =================
