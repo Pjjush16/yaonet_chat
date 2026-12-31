@@ -22,7 +22,12 @@ import javax.net.ssl.SSLSocketFactory;
  */
 public final class Ws {
 
-    private static final int READ_TIMEOUT_MS = 75000;
+    // 30 秒 = 2.5 个心跳。以前是 75 秒 / 25 秒心跳：手机侧连接一旦半开（NAT 老化、切网、
+    // 系统把无线电压到低功耗），服务端推来的帧会停在黑洞里，最长要等 75 秒才判死重连，
+    // 用户看到的就是「来消息了但二三十秒才响」。心跳放到 12 秒、判死压到 30 秒，
+    // 既能把休眠的连接捅醒，也能更快发现真死的连接。
+    private static final int READ_TIMEOUT_MS = 30000;
+    static final int PING_INTERVAL_MS = 12000;
 
     public interface Listener {
         void onOpen();
@@ -260,7 +265,7 @@ public final class Ws {
             public void run() {
                 while (!stopped && open) {
                     try {
-                        Thread.sleep(25000);
+                        Thread.sleep(PING_INTERVAL_MS);
                         sendFrame(0x9, new byte[]{'h', 'b'});
                     } catch (Exception e) {
                         // 心跳写不出去 = 这条连接已经废了：直接掐 socket，

@@ -186,7 +186,47 @@ final class Notifier {
         if (body != null && !body.isEmpty()) lines.add(body);
         while (lines.size() > 5) lines.remove(0);
         try {
-            nm.notify(convId(convId), buildStyled(c, CH_MSG, title, null, convId, true, false, lines));
+            nm.notify(convId(convId), buildStyled(c, CH_MSG, title, null, convId, true, false, lines, false));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 收到推送先响一声，不等解密。
+     * 正文要靠一次额外的拉取 + 解密才能出来，移动网络下这一步可能好几秒；
+     * 让用户先知道「有人找你」，比等正文凑齐再一起弹要快得多。
+     */
+    static void peep(Context c, String convId) {
+        String mv = LocalStore.get(c).getKv("mute:" + convId);
+        if (mv != null && !mv.isEmpty()) return;
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        ensureChannels(c);
+        try {
+            nm.notify(convId(convId),
+                    buildStyled(c, CH_MSG, null, "新消息", convId, true, false, null, false));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 正文解出来了：更新同一条通知，但不再响第二声。 */
+    static void update(Context c, String convId, String title, String body) {
+        String mv = LocalStore.get(c).getKv("mute:" + convId);
+        if (mv != null && !mv.isEmpty()) return;
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        ensureChannels(c);
+        String key = (convId == null || convId.isEmpty()) ? "_misc" : convId;
+        List<String> lines = RECENT.get(key);
+        if (lines == null) {
+            lines = new ArrayList<>();
+            RECENT.put(key, lines);
+        }
+        if (body != null && !body.isEmpty()) lines.add(body);
+        while (lines.size() > 5) lines.remove(0);
+        try {
+            nm.notify(convId(convId),
+                    buildStyled(c, CH_MSG, title, null, convId, true, false, lines, true));
         } catch (Exception ignored) {
         }
     }
@@ -254,13 +294,13 @@ final class Notifier {
 
     private static Notification build(Context c, String channel, String title, String text,
                                       String convId, boolean alert, boolean ongoing) {
-        return buildStyled(c, channel, title, text, convId, alert, ongoing, null);
+        return buildStyled(c, channel, title, text, convId, alert, ongoing, null, !alert);
     }
 
     /** lines 不为 null 时折成多行：同一会话连发几条，展开能看到每一条，而不是只剩最后一条。 */
     private static Notification buildStyled(Context c, String channel, String title, String text,
                                             String convId, boolean alert, boolean ongoing,
-                                            List<String> lines) {
+                                            List<String> lines, boolean onlyOnce) {
         String headline = text;
         if (lines != null && !lines.isEmpty()) {
             headline = lines.size() == 1 ? lines.get(0) : (lines.size() + " 条新消息");
@@ -302,7 +342,7 @@ final class Notifier {
                 // 前台服务那条必须常驻（它是服务合法性的凭证）；消息通知要能被划掉
                 .setOngoing(ongoing)
                 .setAutoCancel(!ongoing)
-                .setOnlyAlertOnce(!alert);
+                .setOnlyAlertOnce(onlyOnce);
         if (!alert) {
             b.setPriority(Notification.PRIORITY_LOW);
             // Notification.Builder 没有 setSilent（那是 Compat 版的方法）：

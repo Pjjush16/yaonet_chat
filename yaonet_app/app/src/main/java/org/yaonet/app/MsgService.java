@@ -602,6 +602,8 @@ public class MsgService extends Service {
         if (now - lastNotifyAt < 1200) return;                            // 多路推送去重
         lastNotifyAt = now;
 
+        // 先响一声：正文还要额外拉一次、解一次密，移动网络下这几秒不该让用户干等。
+        Notifier.peep(this, convId);
         runIo(new Runnable() {
             @Override
             public void run() {
@@ -614,7 +616,7 @@ public class MsgService extends Service {
                     pz[1] = p[1];
                 } catch (Exception ignored) {
                 }
-                Notifier.message(MsgService.this, convId, pz[0], pz[1]);
+                Notifier.update(MsgService.this, convId, pz[0], pz[1]);
                 prefs(MsgService.this).edit()
                         .putString(K_SIG_NOTE, notifyBlockedReason(MsgService.this))
                         .apply();
