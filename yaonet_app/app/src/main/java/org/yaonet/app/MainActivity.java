@@ -415,6 +415,22 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
+    /**
+     * 自己在 manifest 里声明了 configChanges，横竖屏不再把整个界面拆了重搭。
+     * 以前转一下方向 Activity 就重建，底栏那条「发现新版本」要重新发现一次，
+     * 表现就是横屏后绿条消失、转回竖屏也不回来。现在换方向只重排，条跟着重新摆。
+     */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration cfg) {
+        super.onConfigurationChanged(cfg);
+        restoreUpdate();
+        if (updateBar == null || updateBar.getVisibility() != View.VISIBLE) return;
+        int pct = Updater.Chunk.pct;
+        if (pct >= 100) paintUpdate("点击安装 " + updVer, -1);
+        else if (pct >= 0) paintUpdate("正在下载 " + pct + "%", pct);
+        else paintUpdate(updateTip(), -1);
+    }
+
     @Override
     protected void onDestroy() {
         if (CURRENT == this) CURRENT = null;
@@ -3681,8 +3697,17 @@ public class MainActivity extends Activity {
             hideUpdateBar();
             return;
         }
-        if (Updater.Chunk.pct >= 0) return;   // 正在下载/已下好，界面维持当时那态
+        // 下载中 / 已下好也照样把条摆出来：这里是「重画界面」不是「头一次发现」。
+        // 以前这里 return 掉，横竖屏一转（Activity 重建）绿条就再也回不来了。
         showUpdateBar(m);
+        int pct = Updater.Chunk.pct;
+        if (pct >= 100) {
+            paintUpdate("点击安装 " + updVer, -1);
+        } else if (pct >= 0) {
+            paintUpdate("正在下载 " + pct + "%", pct);
+            Ui.ui.removeCallbacks(updPoll);
+            Ui.ui.postDelayed(updPoll, 400);
+        }
     }
 
     /** 撤掉绿条。它占着 34dp，没新版本时不该留在那儿。 */
@@ -3783,13 +3808,21 @@ public class MainActivity extends Activity {
                 .start();
     }
 
-    private void paintUpdate(String text, int pct) {
+    private void paintUpdate(final String text, final int pct) {
         if (updateText != null) updateText.setText(text);
         if (updateProg == null || updateBar == null) return;
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) updateProg.getLayoutParams();
-        int w = updateBar.getWidth();
-        lp.width = (pct < 0 || w <= 0) ? 0 : (int) (w * Math.min(100, pct) / 100f);
-        updateProg.setLayoutParams(lp);
+        // 刚重建/刚换方向时父容器还没量过一次，宽度是 0，进度线会被画成 0 宽；
+        // 排一次布局再量，横竖屏都不会丢进度。
+        updateBar.post(new Runnable() {
+            @Override
+            public void run() {
+                if (updateProg == null || updateBar == null) return;
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) updateProg.getLayoutParams();
+                int w = updateBar.getWidth();
+                lp.width = (pct < 0 || w <= 0) ? 0 : (int) (w * Math.min(100, pct) / 100f);
+                updateProg.setLayoutParams(lp);
+            }
+        });
     }
 
     /**
