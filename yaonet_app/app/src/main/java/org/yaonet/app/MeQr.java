@@ -14,6 +14,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.yaonet.core.Session;
+
 /**
  * 「我的二维码」：一张名片码，别人用扫一扫对着它扫就能加你。
  * 群二维码不属于这里 —— 那是某个群的入口，挂在聊天信息页；名片码是「我」的东西，
