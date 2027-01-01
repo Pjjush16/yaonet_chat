@@ -241,15 +241,16 @@ public class ScanActivity extends Activity implements LifecycleOwner {
                                 if (handled) return;
                                 Result r = decode(img);
                                 if (r != null && r.getText() != null) {
-                                    String token = tokenOf(r.getText());
-                                    if (token != null) {
+                                    String[] hit = parseCode(r.getText());
+                                    if (hit != null) {
                                         handled = true;
                                         tookCode = true;
-                                        final String tk = token;
+                                        final String kind = hit[0], val = hit[1];
                                         runOnUiThread(new Runnable() {
                                             @Override
                                             public void run() {
-                                                askJoin(tk);
+                                                if ("add".equals(kind)) askAdd(val);
+                                                else askJoin(val);
                                             }
                                         });
                                         return;
@@ -352,6 +353,145 @@ public class ScanActivity extends Activity implements LifecycleOwner {
             reader.reset();
         }
         return null;
+    }
+
+    /**
+     * 一张码可能是两种东西：群邀请（?join=）或者个人名片（?add=）。
+     * 返回 {类型, 值}，认不出就 null。
+     */
+    private String[] parseCode(String text) {
+        if (text == null) return null;
+        String t = text.trim();
+        int ji = t.indexOf("?join=");
+        int ai = t.indexOf("?add=");
+        if (ji < 0) ji = t.indexOf("&join=");
+        if (ai < 0) ai = t.indexOf("&add=");
+        if (ai >= 0 && (ji < 0 || ai < ji)) {
+            String v = cutField(t, ai + 5);
+            return v == null ? null : new String[]{"add", v};
+        }
+        if (ji >= 0) {
+            String v = cutField(t, ji + 6);
+            return v == null ? null : new String[]{"join", v};
+        }
+        if (t.contains("/join/")) {
+            String v = cutField(t, t.indexOf("/join/") + 6);
+            return v == null ? null : new String[]{"join", v};
+        }
+        // 有人直接把 id 发过来
+        return t.matches("[A-Za-z0-9_-]{8,64}") ? new String[]{"join", t} : null;
+    }
+
+    private String cutField(String t, int from) {
+        if (from >= t.length()) return null;
+        String v = t.substring(from);
+        int amp = v.indexOf('&');
+        if (amp >= 0) v = v.substring(0, amp);
+        int q = v.indexOf('?');
+        if (q >= 0) v = v.substring(0, q);
+        v = v.trim();
+        return v.matches("[A-Za-z0-9_-]{4,64}") ? v : null;
+    }
+
+    /** 扫到的是个人名片：先查出昵称，再让用户自己点发送。 */
+    private void askAdd(final String uid) {
+        if (session != null && uid.equals(session.userId)) {
+            hint.setText("这是你自己的二维码");
+            hint.setTextColor(0xFFFFE0A3);
+            handled = false;
+            return;
+        }
+        stopCamera();
+        hint.setText("识别到了，正在查这个人…");
+        hint.setTextColor(0xCCFFFFFF);
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                String name = uid;
+                String avatar = "";
+                try {
+                    java.util.List<Object> r = apiOf().searchUsers(uid);
+                    if (r != null && !r.isEmpty()) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> u = (Map<String, Object>) r.get(0);
+                        String n = Json.str(u.get("nickname"), "");
+                        if (n.isEmpty()) n = Json.str(u.get("name"), "");
+                        if (!n.isEmpty()) name = n;
+                        avatar = Json.str(u.get("avatar"), "");
+                    }
+                } catch (Exception ignored) {
+                }
+                final String fn = name, fa = avatar;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        showAdd(fn, uid, fa);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showAdd(String name, final String uid, String avatar) {
+        final Ui.Sheet sh = Ui.newSheet(this);
+        sh.body.addView(Ui.text(this, "加「" + name + "」为好友", 17.5f, Ui.TEXT, Ui.W800));
+        TextView sub = Ui.text(this, "扫码添加。对方同意后就能开始聊天。", 13.5f, Ui.SUB, Typeface.NORMAL);
+        sub.setPadding(0, Ui.dp(this, 8), 0, 0);
+        sub.setLineSpacing(Ui.dp(this, 2), 1f);
+        sh.body.addView(sub);
+
+        LinearLayout btns = Ui.row(this);
+        TextView cancel = actionBtn("取消", false);
+        final TextView ok = actionBtn("发送申请", true);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bl.rightMargin = Ui.dp(this, 8);
+        LinearLayout.LayoutParams br = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        btns.addView(cancel, bl);
+        btns.addView(ok, br);
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cl.topMargin = Ui.dp(this, 16);
+        sh.body.addView(btns, cl);
+        sh.show();
+
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sh.d.dismiss();
+                finish();
+            }
+        });
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ok.setText("正在发送…");
+                ok.setEnabled(false);
+                io.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        String err;
+                        try {
+                            err = apiOf().sendFriendRequest(uid, "扫二维码添加", "", null);
+                        } catch (Exception e) {
+                            err = e.getMessage() == null ? "发送失败" : e.getMessage();
+                        }
+                        final String fe = err;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                sh.d.dismiss();
+                                if (fe == null) {
+                                    Toast.makeText(ScanActivity.this, "申请已发出，等对方同意", Toast.LENGTH_SHORT).show();
+                                } else {
+                                    Toast.makeText(ScanActivity.this, fe, Toast.LENGTH_SHORT).show();
+                                }
+                                finish();
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 
     /** 只认自家的东西：邀请链接里的 ?join=，或者是有人直接把令牌发你。 */
@@ -636,13 +776,14 @@ public class ScanActivity extends Activity implements LifecycleOwner {
             int[] px = new int[w * h];
             bmp.getPixels(px, 0, w, 0, 0, w, h);
             Result r = tryDecode(new RGBLuminanceSource(w, h, px));
-            String token = r == null || r.getText() == null ? null : tokenOf(r.getText());
-            if (token == null) {
-                toast("图里没找到可用的邀请码");
+            String[] hit = r == null || r.getText() == null ? null : parseCode(r.getText());
+            if (hit == null) {
+                toast("图里没找到邀请码，也没有名片码");
                 return;
             }
             handled = true;
-            askJoin(token);
+            if ("add".equals(hit[0])) askAdd(hit[1]);
+            else askJoin(hit[1]);
         } catch (Throwable t) {
             toast("这张图读不出来");
         }

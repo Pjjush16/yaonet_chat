@@ -546,16 +546,104 @@ public class ChatInfoActivity extends Activity {
                 }));
         body.addView(card);
 
-        if (iAmAdmin) {
-            LinearLayout qr = card();
-            qr.addView(row("群二维码 / 邀请链接", "7 天有效", true, false, new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    openGroupQr();
+        // 两个入口并排：左边群码、右边我的码。竖着堆会让右下角空出一大块。
+        LinearLayout qrBtns = Ui.row(this);
+        LinearLayout.LayoutParams ql = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ql.topMargin = Ui.dp(this, 14);
+        body.addView(qrBtns, ql);
+
+        TextView gQr = actionBtn("群二维码", true);
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        gl.rightMargin = Ui.dp(this, 5);
+        qrBtns.addView(gQr, gl);
+        gQr.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!iAmAdmin) {
+                    toast("只有群主和管理员能生成群二维码");
+                    return;
                 }
-            }));
-            body.addView(qr);
-        }
+                openGroupQr();
+            }
+        });
+
+        TextView mQr = actionBtn("我的二维码", false);
+        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ml.leftMargin = Ui.dp(this, 5);
+        qrBtns.addView(mQr, ml);
+        mQr.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openMyQr();
+            }
+        });
+    }
+
+    /** 我的名片码：扫了就能加我好友。跟群码一样本地画，链接里带的是我的账号 id。 */
+    private void openMyQr() {
+        final Ui.Sheet sh = Ui.newSheet(this);
+        TextView title = Ui.text(this, "我的二维码", 17.5f, Ui.TEXT, Ui.W800);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.bottomMargin = Ui.dp(this, 6);
+        sh.body.addView(title, tl);
+        sh.body.addView(Ui.text(this, "别人扫这个码就能加你为好友",
+                12.5f, Ui.SUB, Typeface.NORMAL));
+
+        final String link = "https://chat.yaonet.de5.net/?add=" + session.userId;
+        final ImageView img = new ImageView(this);
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 200));
+        il.gravity = Gravity.CENTER_HORIZONTAL;
+        il.topMargin = Ui.dp(this, 12);
+        sh.body.addView(img, il);
+
+        final TextView url = Ui.text(this, link, 11.5f, Ui.SUB, Typeface.NORMAL);
+        url.setGravity(Gravity.CENTER);
+        url.setPadding(0, Ui.dp(this, 10), 0, 0);
+        sh.body.addView(url);
+
+        TextView copy = actionBtn("复制链接", true);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bl.topMargin = Ui.dp(this, 14);
+        sh.body.addView(copy, bl);
+        copy.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                            getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("me", link));
+                    toast("链接已复制");
+                } catch (Exception e) {
+                    toast("复制失败");
+                }
+            }
+        });
+
+        sh.show();
+        Ui.io.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final Bitmap bm = qrBitmap(link, Ui.dp(ChatInfoActivity.this, 200));
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            img.setImageBitmap(bm);
+                        }
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            url.setText("二维码画不出来，复制链接发给对方吧");
+                        }
+                    });
+                }
+            }
+        });
     }
 
     /** 群二维码：微信那套——管理员生成、7 天有效、重新生成就换一张，扫的人自己点加入。 */
@@ -582,12 +670,18 @@ public class ChatInfoActivity extends Activity {
 
         final TextView copy = actionBtn("复制链接", true);
         final TextView regen = actionBtn("重新生成", false);
+        // 左右各一半：两个竖着摞的话右下角会空出一大块
+        LinearLayout btns = Ui.row(this);
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bl.topMargin = Ui.dp(this, 14);
-        bl.leftMargin = Ui.dp(this, 8);
-        sh.body.addView(copy, bl);
-        sh.body.addView(regen, bl);
+        sh.body.addView(btns, bl);
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        l1.rightMargin = Ui.dp(this, 5);
+        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        l2.leftMargin = Ui.dp(this, 5);
+        btns.addView(copy, l1);
+        btns.addView(regen, l2);
 
         sh.show();
         fetchQr(img, url);
