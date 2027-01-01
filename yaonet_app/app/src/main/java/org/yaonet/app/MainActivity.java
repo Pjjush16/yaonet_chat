@@ -639,7 +639,24 @@ public class MainActivity extends Activity {
         bar.setBackgroundColor(Ui.CARD);
         TextView t = Ui.text(this, "我", 20.8f, Ui.TEXT, Typeface.BOLD);
         t.setLetterSpacing(-0.02f);
-        bar.addView(t);
+        bar.addView(t, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 名片码就放在资料卡上面这一行，不用再往下翻
+        Ui.Icon qrIco = Ui.icon(this, Ui.IC_QR, 17, Ui.SUB);
+        android.widget.FrameLayout qrBox = new android.widget.FrameLayout(this);
+        qrBox.setBackground(Ui.pressable(0x00000000, 0x11000000, 18, this));
+        qrBox.addView(qrIco, new android.widget.FrameLayout.LayoutParams(
+                Ui.dp(this, 17), Ui.dp(this, 17), Gravity.CENTER));
+        qrBox.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MeQr.show(MainActivity.this);
+            }
+        });
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 36), Ui.dp(this, 36));
+        qlp.leftMargin = Ui.dp(this, 10);
+        bar.addView(qrBox, qlp);
         pane.addView(bar);
         pane.addView(Ui.hLine(this));
 

@@ -546,7 +546,7 @@ public class ChatInfoActivity extends Activity {
                 }));
         body.addView(card);
 
-        // 两个入口并排：左边群码、右边我的码。竖着堆会让右下角空出一大块。
+        // 群码单独一行、占满宽度：名片码是「我」的东西，挪去扫一扫页和我页了。
         LinearLayout qrBtns = Ui.row(this);
         LinearLayout.LayoutParams ql = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -568,87 +568,6 @@ public class ChatInfoActivity extends Activity {
             }
         });
 
-        // 页面底色本身是浅灰，次要按钮再用灰底就看不见了：改成白底绿字
-        TextView mQr = Ui.text(this, "我的二维码", 13.5f, Ui.ACCENT, Ui.W700);
-        mQr.setGravity(Gravity.CENTER);
-        mQr.setBackground(Ui.pressable(0xFFFFFFFF, 0xFFEDEAE3, 12, this));
-        mQr.setPadding(Ui.dp(this, 18), Ui.dp(this, 9), Ui.dp(this, 18), Ui.dp(this, 9));
-        mQr.setClickable(true);
-        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ml.leftMargin = Ui.dp(this, 5);
-        qrBtns.addView(mQr, ml);
-        mQr.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openMyQr();
-            }
-        });
-    }
-
-    /** 我的名片码：扫了就能加我好友。跟群码一样本地画，链接里带的是我的账号 id。 */
-    private void openMyQr() {
-        final Ui.Sheet sh = Ui.newSheet(this);
-        TextView title = Ui.text(this, "我的二维码", 17.5f, Ui.TEXT, Ui.W800);
-        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tl.bottomMargin = Ui.dp(this, 6);
-        sh.body.addView(title, tl);
-        sh.body.addView(Ui.text(this, "别人扫这个码就能加你为好友",
-                12.5f, Ui.SUB, Typeface.NORMAL));
-
-        final String link = "https://chat.yaonet.de5.net/?add=" + session.userId;
-        final ImageView img = new ImageView(this);
-        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 200));
-        il.gravity = Gravity.CENTER_HORIZONTAL;
-        il.topMargin = Ui.dp(this, 12);
-        sh.body.addView(img, il);
-
-        final TextView url = Ui.text(this, link, 11.5f, Ui.SUB, Typeface.NORMAL);
-        url.setGravity(Gravity.CENTER);
-        url.setPadding(0, Ui.dp(this, 10), 0, 0);
-        sh.body.addView(url);
-
-        TextView copy = actionBtn("复制链接", true);
-        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bl.topMargin = Ui.dp(this, 14);
-        sh.body.addView(copy, bl);
-        copy.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                try {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                            getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("me", link));
-                    toast("链接已复制");
-                } catch (Exception e) {
-                    toast("复制失败");
-                }
-            }
-        });
-
-        sh.show();
-        Ui.io.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    final Bitmap bm = qrBitmap(link, Ui.dp(ChatInfoActivity.this, 200));
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            img.setImageBitmap(bm);
-                        }
-                    });
-                } catch (Exception e) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            url.setText("二维码画不出来，复制链接发给对方吧");
-                        }
-                    });
-                }
-            }
-        });
     }
 
     /** 群二维码：微信那套——管理员生成、7 天有效、重新生成就换一张，扫的人自己点加入。 */

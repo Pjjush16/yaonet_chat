@@ -182,7 +182,19 @@ public class ScanActivity extends Activity implements LifecycleOwner {
                 toggleTorch();
             }
         });
-        tools.addView(torchBtn, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.rightMargin = Ui.dp(this, 10);
+        tools.addView(torchBtn, tlp);
+
+        TextView myQrBtn = pill("我的二维码");
+        myQrBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MeQr.show(ScanActivity.this);
+            }
+        });
+        tools.addView(myQrBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout.LayoutParams tl2 = new FrameLayout.LayoutParams(
@@ -702,7 +714,7 @@ public class ScanActivity extends Activity implements LifecycleOwner {
         TextView t = Ui.text(this, text, 13, 0xFFFFFFFF, Ui.W600);
         t.setGravity(Gravity.CENTER);
         t.setBackground(Ui.pressable(0x33FFFFFF, 0x66FFFFFF, 20, this));
-        t.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        t.setPadding(Ui.dp(this, 13), Ui.dp(this, 10), Ui.dp(this, 13), Ui.dp(this, 10));
         return t;
     }
 
