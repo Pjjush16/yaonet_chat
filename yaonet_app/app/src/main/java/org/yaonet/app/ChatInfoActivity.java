@@ -568,7 +568,12 @@ public class ChatInfoActivity extends Activity {
             }
         });
 
-        TextView mQr = actionBtn("我的二维码", false);
+        // 页面底色本身是浅灰，次要按钮再用灰底就看不见了：改成白底绿字
+        TextView mQr = Ui.text(this, "我的二维码", 13.5f, Ui.ACCENT, Ui.W700);
+        mQr.setGravity(Gravity.CENTER);
+        mQr.setBackground(Ui.pressable(0xFFFFFFFF, 0xFFEDEAE3, 12, this));
+        mQr.setPadding(Ui.dp(this, 18), Ui.dp(this, 9), Ui.dp(this, 18), Ui.dp(this, 9));
+        mQr.setClickable(true);
         LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         ml.leftMargin = Ui.dp(this, 5);
         qrBtns.addView(mQr, ml);
