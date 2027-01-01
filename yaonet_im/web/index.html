@@ -749,6 +749,7 @@ addEventListener('unhandledrejection', (e) => {
 </div>
 
 <script src="/qrcode.min.js"></script>
+<script src="/jsqr.js"></script>
 <script>
 'use strict';
 
@@ -2939,8 +2940,29 @@ function copyMeQr() {
 // 认得出 ?join=（进群）和 ?add=（加人）。不支持这接口的浏览器会提示改用相册或让对方发链接。
 let scanStream = null, scanTimer = null, scanBusy = false, scanDone = false;
 
+// 浏览器自带的 BarcodeDetector 只有 Chrome / Edge 100+ 有，桌面 Firefox、Safari 都没有。
+// 所以随站点下发一份 jsQR 兜底：一帧画到 canvas 上逐像素解，慢一点但哪都能用。
+const scanCv = document.createElement('canvas');
+const scanCtx = scanCv.getContext('2d', { willReadFrequently: true });
+
 function scanSupported() {
-  return typeof window.BarcodeDetector !== 'undefined';
+  return true;
+}
+
+/** 把 video 的一帧画到 canvas 上解一次；解出来返回字符串，没有就 null。 */
+function scanFrameText(v) {
+  const vw = v.videoWidth || 0, vh = v.videoHeight || 0;
+  if (!vw || !vh) return null;
+  const w = Math.min(vw, 720);
+  const h = Math.max(1, Math.round(w * vh / vw));
+  scanCv.width = w; scanCv.height = h;
+  scanCtx.drawImage(v, 0, 0, w, h);
+  const d = scanCtx.getImageData(0, 0, w, h);
+  if (window.jsQR) {
+    const r = jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
+    return r && r.data ? r.data : null;
+  }
+  return null;
 }
 
 function scanStop() {
@@ -2984,7 +3006,7 @@ async function scanHit(text) {
   $('#sheetScan').classList.remove('open');
   if (hit[0] === 'join') { showJoinSheet(hit[1]); return; }
   // 名片码：先问服务器这人叫什么，再进「添加朋友」那张表里让人写招呼语
-  let u = { id: hit[1], nickname: '账号 ' + hit[1] };
+  let u = { id: hit[1], username: hit[1] };
   try {
     const { users } = await api('/users?q=' + encodeURIComponent(hit[1]));
     if (users && users.length) u = users.find((x) => x.id === hit[1]) || users[0];
@@ -2996,20 +3018,30 @@ async function scanHit(text) {
 
 async function scanLoop() {
   const v = $('#scanVideo');
-  if (!scanSupported() || !v) return;
+  if (!v) return;
   let det = null;
-  try { det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { return; }
+  // 有原生检测器就先问它（几十毫秒），没有或没结果再退回 jsQR
+  if (typeof window.BarcodeDetector !== 'undefined') {
+    try { det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { det = null; }
+  }
   scanTimer = setInterval(async () => {
     if (scanBusy || scanDone || !v || v.readyState < 2) return;
     scanBusy = true;
     try {
-      const codes = await det.detect(v);
-      if (codes && codes.length && codes[0].rawValue) { await scanHit(codes[0].rawValue); }
+      let txt = null;
+      if (det) {
+        try {
+          const codes = await det.detect(v);
+          if (codes && codes.length && codes[0].rawValue) txt = codes[0].rawValue;
+        } catch (e) {}
+      }
+      if (!txt) txt = scanFrameText(v);
+      if (txt) await scanHit(txt);
     } catch (e) {
     } finally {
       scanBusy = false;
     }
-  }, 400);
+  }, 380);
 }
 
 async function openScan() {
@@ -3017,13 +3049,6 @@ async function openScan() {
   $('#scanHint').textContent = '把群二维码或者名片码放进框里，认出来会自动停下。';
   $('#sheetScan').classList.add('open');
   const empty = $('#scanEmpty');
-  if (!scanSupported()) {
-    empty.hidden = false;
-    empty.textContent = '这个浏览器没有内置扫码能力（Chrome / Edge 100+ 才有）。' +
-      '可以用「从相册选图」，或者让对方把链接发你。';
-    $('#scanVideo').style.display = 'none';
-    return;
-  }
   empty.hidden = true;
   $('#scanVideo').style.display = '';
   try {
@@ -3037,19 +3062,33 @@ async function openScan() {
   } catch (e) {
     empty.hidden = false;
     empty.textContent = '打不开摄像头：' + (e && e.message ? e.message : '没有权限') +
-      '。可以直接用「从相册选图」。';
+      '。可以直接用「从相册选图」，或者让对方把链接发你。';
     $('#scanVideo').style.display = 'none';
   }
 }
 
 async function scanFromFile(file) {
   if (!file) return;
-  if (!scanSupported()) { toast('这个浏览器不支持识图扫码'); return; }
   try {
     const bmp = await createImageBitmap(file);
-    const det = new BarcodeDetector({ formats: ['qr_code'] });
-    const codes = await det.detect(bmp);
-    if (codes && codes.length && codes[0].rawValue) { await scanHit(codes[0].rawValue); return; }
+    const w = Math.min(bmp.width || 640, 1200);
+    const h = Math.max(1, Math.round(w * (bmp.height || 640) / (bmp.width || 640)));
+    scanCv.width = w; scanCv.height = h;
+    scanCtx.drawImage(bmp, 0, 0, w, h);
+    const d = scanCtx.getImageData(0, 0, w, h);
+    let txt = null;
+    if (window.jsQR) {
+      const r = jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
+      if (r && r.data) txt = r.data;
+    }
+    if (!txt && typeof window.BarcodeDetector !== 'undefined') {
+      try {
+        const det = new BarcodeDetector({ formats: ['qr_code'] });
+        const codes = await det.detect(bmp);
+        if (codes && codes.length && codes[0].rawValue) txt = codes[0].rawValue;
+      } catch (e) {}
+    }
+    if (txt) { await scanHit(txt); return; }
     $('#scanHint').textContent = '这张图里没认出二维码，换一张试试。';
   } catch (e) {
     $('#scanHint').textContent = '这张图读不出来：' + (e && e.message ? e.message : '格式不支持');
@@ -3771,8 +3810,14 @@ function wireUI() {
   if ($('#qrRegen')) $('#qrRegen').onclick = () => regenQr();
   if ($('#qrCopy')) $('#qrCopy').onclick = () => copyQr();
   if ($('#meQrCopy')) $('#meQrCopy').onclick = copyMeQr;
-  if ($('#addScan')) $('#addScan').onclick = openScan;
-  if ($('#addMeQr')) $('#addMeQr').onclick = openMeQr;
+  if ($('#addScan')) $('#addScan').onclick = () => {
+    $('#sheetAdd').classList.remove('open');   // 别让两张纸叠在一起，扫一扫要占满屏
+    openScan();
+  };
+  if ($('#addMeQr')) $('#addMeQr').onclick = () => {
+    $('#sheetAdd').classList.remove('open');
+    openMeQr();
+  };
   if ($('#scanClose')) $('#scanClose').onclick = () => { scanStop(); $('#sheetScan').classList.remove('open'); };
   if ($('#scanAlbum')) $('#scanAlbum').onclick = () => $('#scanFile').click();
   if ($('#scanFile')) $('#scanFile').onchange = (e) => {
