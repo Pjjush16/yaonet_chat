@@ -351,6 +351,22 @@ addEventListener('unhandledrejection', (e) => {
   .add-quick{display:flex;flex-wrap:wrap;gap:8px;margin:-2px 0 12px}
   .add-quick button{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:6px 11px;font-size:12.5px;cursor:pointer;font-family:inherit}
   .add-quick button:active{background:var(--accent-soft)}
+  /* 添加朋友页顶上这两颗：和手机上「扫一扫」页底部那排胶囊一个意思 */
+  .add-acts{display:flex;gap:10px;margin:2px 0 12px}
+  .add-act{flex:1;height:40px;border:1px solid var(--line);background:#fff;color:var(--ink);
+    border-radius:12px;font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit}
+  .add-act:active{background:var(--accent-soft)}
+  /* 扫一扫：摄像头铺满一块方框，四个角用边框描出来 */
+  .scan-stage{position:relative;width:100%;aspect-ratio:1/1;border-radius:16px;overflow:hidden;
+    background:#141614;display:flex;align-items:center;justify-content:center}
+  .scan-stage video{width:100%;height:100%;object-fit:cover}
+  .scan-frame{position:absolute;inset:16%;pointer-events:none}
+  .scan-frame i{position:absolute;width:26px;height:26px;border:2.5px solid #fff;border-radius:8px}
+  .scan-frame i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0}
+  .scan-frame i:nth-child(2){right:0;top:0;border-left:0;border-bottom:0}
+  .scan-frame i:nth-child(3){right:0;bottom:0;border-left:0;border-top:0}
+  .scan-frame i:nth-child(4){left:0;bottom:0;border-right:0;border-top:0}
+  .scan-stage .scan-empty{color:#9aa39d;font-size:13px;padding:0 24px;text-align:center;line-height:1.7}
   .me-card{padding:22px 16px 8px;display:flex;align-items:center;gap:14px}
   .me-card .avatar{width:56px;height:56px;border-radius:18px;font-size:22px}
   .me-name{font-size:17px;font-weight:750;letter-spacing:-.01em}
@@ -572,7 +588,7 @@ addEventListener('unhandledrejection', (e) => {
     <div class="hint" id="groupEpoch" style="margin:0 0 10px"></div>
     <div id="groupQr" hidden>
       <div class="me-sec">邀请</div>
-      <div class="me-row"><span>群二维码 / 邀请链接</span><span><button class="sheet-link" id="groupQrBtn">查看</button></span></div>
+      <div class="me-row"><span>群二维码</span><span><button class="sheet-link" id="groupQrBtn">查看</button></span></div>
     </div>
     <div id="groupApproval" hidden></div>
     <div id="groupInvites"></div>
@@ -598,6 +614,33 @@ addEventListener('unhandledrejection', (e) => {
   </div>
 </div>
 
+<div class="sheet" id="sheetMeQr">
+  <div class="sheet-card">
+    <div class="sheet-head"><h3>我的二维码</h3></div>
+    <p class="hint" style="margin:0 0 10px">别人用扫一扫对着这个码扫，就能在 YAONET 里加你为好友。码里只有你的账号 ID。</p>
+    <div id="meQrBox" style="display:flex;justify-content:center;padding:6px 0 10px"></div>
+    <div class="hint" id="meQrUrl" style="word-break:break-all"></div>
+    <button class="primary" id="meQrCopy" style="margin-top:12px">复制链接</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetScan">
+  <div class="sheet-card">
+    <div class="sheet-head"><h3>扫一扫</h3><button class="sheet-link" id="scanClose">关闭</button></div>
+    <div class="scan-stage" id="scanStage">
+      <video id="scanVideo" playsinline muted autoplay></video>
+      <div class="scan-frame"><i></i><i></i><i></i><i></i></div>
+      <div class="scan-empty" id="scanEmpty" hidden></div>
+    </div>
+    <div class="hint" id="scanHint" style="margin:10px 0 0">把群二维码或者名片码放进框里，认出来会自动停下。</div>
+    <div style="display:flex;gap:10px;margin-top:12px">
+      <button class="add-act" id="scanAlbum">从相册选图</button>
+      <button class="add-act" id="scanMe">我的二维码</button>
+    </div>
+    <input type="file" id="scanFile" accept="image/*" hidden>
+  </div>
+</div>
+
 <div class="sheet" id="sheetJoin">
   <div class="sheet-card">
     <h3 id="joinTitle">加入群聊</h3>
@@ -619,9 +662,13 @@ addEventListener('unhandledrejection', (e) => {
   <div class="sheet-card">
     <div class="sheet-head"><h3>添加朋友</h3><button class="sheet-link" id="btnAddBack" hidden>换个人</button></div>
     <div id="addSearchWrap">
+      <div class="add-acts">
+        <button class="add-act" id="addScan">扫一扫</button>
+        <button class="add-act" id="addMeQr">我的二维码</button>
+      </div>
       <input class="field" id="addQuery" placeholder="输入用户名或昵称" autocomplete="off">
       <div id="addResults"></div>
-      <div class="hint">只能搜到登录过 IM 的账号。</div>
+      <div class="hint">只能搜到登录过 IM 的账号，或者让对方把二维码给你扫。</div>
     </div>
     <div id="addForm" hidden>
       <div class="add-peer" id="addPeer"></div>
@@ -1978,6 +2025,13 @@ async function boot() {
     try { history.replaceState(null, '', location.pathname + location.hash); } catch {}
     try { await showJoinSheet(jt); } catch (e) { console.error('[boot] join', e); }
   }
+  // 名片码被当链接发过来时：?add=<账号ID>，同样是直接进「添加朋友」
+  const at = new URLSearchParams(location.search).get('add');
+  if (at) {
+    try { history.replaceState(null, '', location.pathname + location.hash); } catch {}
+    try { await scanHit('https://chat.yaonet.de5.net/?add=' + encodeURIComponent(at)); }
+    catch (e) { console.error('[boot] add', e); }
+  }
   window.BOOTED = 'app'; // 只有这里才算真正进到应用（登录页/恢复页会写别的值）
 }
 
@@ -2570,6 +2624,7 @@ function renderMePane() {
 
     <div class="me-sec">账号</div>
     <div class="me-group">
+      <div class="me-row clickable" id="meQrRow"><span class="me-label">${ico('qr')}我的二维码</span><span style="color:var(--accent);font-weight:700">查看</span></div>
       <div class="me-row clickable" id="rowUid"><span class="me-label">${ico('user')}账号 ID</span><span>${escapeHtml(ME.id)}</span></div>
       <div class="me-row"><span class="me-label">${ico('lock')}统一账号</span><span>OIDC · 已登录</span></div>
       <div class="me-row"><span class="me-label">${ico('phone')}本机设备</span><span id="meDevice">读取中…</span></div>
@@ -2617,6 +2672,8 @@ function renderMePane() {
     </div>`;
   if (DEVICE) $('#meDevice').textContent = DEVICE.id;
   $('#pfCard').onclick = () => openProfileEdit();
+  const mq = $('#meQrRow');
+  if (mq) mq.onclick = openMeQr;
   const ru = $('#rowUid');
   if (ru) ru.onclick = async () => {
     try { await navigator.clipboard.writeText(ME.id); toast('账号 ID 已复制'); }
@@ -2792,8 +2849,9 @@ async function patchPrefs(convId, patch) {
 
 let QR_URL = '';
 
-function drawQr(text) {
-  const box = $('#qrBox');
+function drawQr(text, sel) {
+  const box = $(sel || '#qrBox');
+  if (!box) return;
   try {
     // 这份 qrcode.js 不认 typeNumber=0（不会自动选版本），从 3 往上试到能装下为止
     let qr = null;
@@ -2849,6 +2907,155 @@ function copyQr() {
     prompt('复制这个链接：', QR_URL);
   }
 }
+
+// ---------------- 我的二维码（名片码） ----------------
+// 和安卓端 MeQr 同一套：链接里带账号 ID，别人扫到就是「加这个人」，不涉及任何密钥。
+let ME_QR_URL = '';
+
+function meQrLink() {
+  return 'https://chat.yaonet.de5.net/?add=' + encodeURIComponent(ME ? ME.id : '');
+}
+
+function openMeQr() {
+  if (!ME) return;
+  ME_QR_URL = meQrLink();
+  drawQr(ME_QR_URL, '#meQrBox');
+  $('#meQrUrl').textContent = ME_QR_URL;
+  $('#sheetMeQr').classList.add('open');
+}
+
+function copyMeQr() {
+  if (!ME_QR_URL) return;
+  const done = () => toast('链接已复制');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(ME_QR_URL).then(done, () => prompt('复制这个链接：', ME_QR_URL));
+  } else {
+    prompt('复制这个链接：', ME_QR_URL);
+  }
+}
+
+// ---------------- 扫一扫 ----------------
+// 手机上有摄像头扫码，网页这边用浏览器自带的 BarcodeDetector：不引第三方库，
+// 认得出 ?join=（进群）和 ?add=（加人）。不支持这接口的浏览器会提示改用相册或让对方发链接。
+let scanStream = null, scanTimer = null, scanBusy = false, scanDone = false;
+
+function scanSupported() {
+  return typeof window.BarcodeDetector !== 'undefined';
+}
+
+function scanStop() {
+  scanDone = true;
+  if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+  const v = $('#scanVideo');
+  if (v) { try { v.pause(); } catch (e) {} v.srcObject = null; }
+  if (scanStream) {
+    scanStream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+    scanStream = null;
+  }
+}
+
+function scanParse(text) {
+  if (!text) return null;
+  const t = String(text).trim();
+  const ai = t.indexOf('?add=') >= 0 ? t.indexOf('?add=') : t.indexOf('&add=');
+  const ji = t.indexOf('?join=') >= 0 ? t.indexOf('?join=') : t.indexOf('&join=');
+  const cut = (from) => {
+    let v = t.slice(from);
+    const a = v.indexOf('&');
+    if (a >= 0) v = v.slice(0, a);
+    return /^[A-Za-z0-9_-]{3,64}$/.test(v) ? v : null;
+  };
+  if (ai >= 0 && (ji < 0 || ai < ji)) { const v = cut(ai + 5); return v ? ['add', v] : null; }
+  if (ji >= 0) { const v = cut(ji + 6); return v ? ['join', v] : null; }
+  if (t.indexOf('/join/') >= 0) {
+    let v = t.slice(t.indexOf('/join/') + 6);
+    const q = v.indexOf('?');
+    if (q >= 0) v = v.slice(0, q);
+    return /^[A-Za-z0-9_-]{3,64}$/.test(v) ? ['join', v] : null;
+  }
+  return null;
+}
+
+async function scanHit(text) {
+  const hit = scanParse(text);
+  if (!hit) return;
+  scanDone = true;
+  scanStop();
+  $('#sheetScan').classList.remove('open');
+  if (hit[0] === 'join') { showJoinSheet(hit[1]); return; }
+  // 名片码：先问服务器这人叫什么，再进「添加朋友」那张表里让人写招呼语
+  let u = { id: hit[1], nickname: '账号 ' + hit[1] };
+  try {
+    const { users } = await api('/users?q=' + encodeURIComponent(hit[1]));
+    if (users && users.length) u = users.find((x) => x.id === hit[1]) || users[0];
+  } catch (e) {}
+  if (ME && u.id === ME.id) { toast('这是你自己的二维码'); return; }
+  openAddSheet();
+  pickAddPeer(u);
+}
+
+async function scanLoop() {
+  const v = $('#scanVideo');
+  if (!scanSupported() || !v) return;
+  let det = null;
+  try { det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { return; }
+  scanTimer = setInterval(async () => {
+    if (scanBusy || scanDone || !v || v.readyState < 2) return;
+    scanBusy = true;
+    try {
+      const codes = await det.detect(v);
+      if (codes && codes.length && codes[0].rawValue) { await scanHit(codes[0].rawValue); }
+    } catch (e) {
+    } finally {
+      scanBusy = false;
+    }
+  }, 400);
+}
+
+async function openScan() {
+  scanDone = false;
+  $('#scanHint').textContent = '把群二维码或者名片码放进框里，认出来会自动停下。';
+  $('#sheetScan').classList.add('open');
+  const empty = $('#scanEmpty');
+  if (!scanSupported()) {
+    empty.hidden = false;
+    empty.textContent = '这个浏览器没有内置扫码能力（Chrome / Edge 100+ 才有）。' +
+      '可以用「从相册选图」，或者让对方把链接发你。';
+    $('#scanVideo').style.display = 'none';
+    return;
+  }
+  empty.hidden = true;
+  $('#scanVideo').style.display = '';
+  try {
+    scanStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+    const v = $('#scanVideo');
+    v.srcObject = scanStream;
+    await v.play().catch(() => {});
+    scanLoop();
+  } catch (e) {
+    empty.hidden = false;
+    empty.textContent = '打不开摄像头：' + (e && e.message ? e.message : '没有权限') +
+      '。可以直接用「从相册选图」。';
+    $('#scanVideo').style.display = 'none';
+  }
+}
+
+async function scanFromFile(file) {
+  if (!file) return;
+  if (!scanSupported()) { toast('这个浏览器不支持识图扫码'); return; }
+  try {
+    const bmp = await createImageBitmap(file);
+    const det = new BarcodeDetector({ formats: ['qr_code'] });
+    const codes = await det.detect(bmp);
+    if (codes && codes.length && codes[0].rawValue) { await scanHit(codes[0].rawValue); return; }
+    $('#scanHint').textContent = '这张图里没认出二维码，换一张试试。';
+  } catch (e) {
+    $('#scanHint').textContent = '这张图读不出来：' + (e && e.message ? e.message : '格式不支持');
+  }
+}
+
 
 // ---------------- 扫码 / 点链接进来 ----------------
 // URL 上是 ?join=<token>：先问服务器这个群叫什么、要不要审核，再让本人点加入。
@@ -3563,6 +3770,21 @@ function wireUI() {
   if ($('#groupQrBtn')) $('#groupQrBtn').onclick = () => openGroupQr();
   if ($('#qrRegen')) $('#qrRegen').onclick = () => regenQr();
   if ($('#qrCopy')) $('#qrCopy').onclick = () => copyQr();
+  if ($('#meQrCopy')) $('#meQrCopy').onclick = copyMeQr;
+  if ($('#addScan')) $('#addScan').onclick = openScan;
+  if ($('#addMeQr')) $('#addMeQr').onclick = openMeQr;
+  if ($('#scanClose')) $('#scanClose').onclick = () => { scanStop(); $('#sheetScan').classList.remove('open'); };
+  if ($('#scanAlbum')) $('#scanAlbum').onclick = () => $('#scanFile').click();
+  if ($('#scanFile')) $('#scanFile').onchange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) scanFromFile(f);
+  };
+  if ($('#scanMe')) $('#scanMe').onclick = () => {
+    scanStop();
+    $('#sheetScan').classList.remove('open');
+    openMeQr();
+  };
   if ($('#btnJoinCancel')) $('#btnJoinCancel').onclick = () => $('#sheetJoin').classList.remove('open');
   $('#btnNew').onclick = openNew;
   $('#groupRename').onclick = openRenameSheet;
@@ -3720,7 +3942,11 @@ function wireUI() {
   }, true);
 
   document.querySelectorAll('.sheet').forEach((sheet) => {
-    sheet.onclick = (e) => { if (e.target === sheet) sheet.classList.remove('open'); };
+    sheet.onclick = (e) => {
+      if (e.target !== sheet) return;
+      sheet.classList.remove('open');
+      if (sheet.id === 'sheetScan') scanStop();   // 点空白关掉，别让摄像头一直亮着
+    };
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;

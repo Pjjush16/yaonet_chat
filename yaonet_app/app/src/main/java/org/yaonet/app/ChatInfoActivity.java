@@ -546,18 +546,9 @@ public class ChatInfoActivity extends Activity {
                 }));
         body.addView(card);
 
-        // 群码单独一行、占满宽度：名片码是「我」的东西，挪去扫一扫页和我页了。
-        LinearLayout qrBtns = Ui.row(this);
-        LinearLayout.LayoutParams ql = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ql.topMargin = Ui.dp(this, 14);
-        body.addView(qrBtns, ql);
-
-        TextView gQr = actionBtn("群二维码", true);
-        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        gl.rightMargin = Ui.dp(this, 5);
-        qrBtns.addView(gQr, gl);
-        gQr.setOnClickListener(new View.OnClickListener() {
+        // 群码就是这张卡里的一行，和「成员管理」同款：绿实心按钮夹在一摞白卡片中间太扎眼。
+        LinearLayout qrCard = card();
+        qrCard.addView(row("群二维码", "7 天内有效", true, false, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (!iAmAdmin) {
@@ -566,7 +557,8 @@ public class ChatInfoActivity extends Activity {
                 }
                 openGroupQr();
             }
-        });
+        }));
+        body.addView(qrCard);
 
     }
 
